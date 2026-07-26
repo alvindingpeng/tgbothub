@@ -32,7 +32,7 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 		 WHERE r.tenant_id = $1
 		 ORDER BY r.priority DESC, r.created_at DESC`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -136,7 +136,7 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -145,7 +145,7 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
 	if err != nil || ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -200,18 +200,18 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	}
 
 	if len(setClauses) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "没有提供要更新的字段"})
+		Error(c, http.StatusBadRequest, "没有提供要更新的字段")
 		return
 	}
 
 	query := fmt.Sprintf("UPDATE rules SET %s, updated_at = NOW() WHERE id = $1", strings.Join(setClauses, ", "))
 	_, err = database.Pool.Exec(context.Background(), query, args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新失败"})
+		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "规则已更新"})
+	OKMessage(c, "规则已更新")
 }
 
 // DeleteRule 删除规则
@@ -223,18 +223,18 @@ func (h *RuleHandler) DeleteRule(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
 	if err != nil || ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	_, err = database.Pool.Exec(context.Background(),
 		`DELETE FROM rules WHERE id = $1`, ruleID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
+		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "规则已删除"})
+	OKMessage(c, "规则已删除")
 }
 
 // ToggleRule 开���规则
@@ -246,7 +246,7 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 		Enabled bool `json:"enabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -254,7 +254,7 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
 	if err != nil || ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -262,11 +262,11 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 		`UPDATE rules SET enabled = $2, updated_at = NOW() WHERE id = $1`,
 		ruleID, req.Enabled)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "操作失败"})
+		Error(c, http.StatusInternalServerError, "操作失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "ok"})
+	OKMessage(c, "ok")
 }
 
 // GetRuleLogs 获取规则执行日志
@@ -278,7 +278,7 @@ func (h *RuleHandler) GetRuleLogs(c *gin.Context) {
 		 FROM rule_logs WHERE rule_id = $1
 		 ORDER BY created_at DESC LIMIT 100`, ruleID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()

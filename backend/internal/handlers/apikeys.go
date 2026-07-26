@@ -29,7 +29,7 @@ func (h *APIKeyHandler) ListKeys(c *gin.Context) {
 		 FROM api_keys WHERE tenant_id = $1
 		 ORDER BY created_at DESC`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -76,7 +76,7 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -133,18 +133,18 @@ func (h *APIKeyHandler) DeleteKey(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM api_keys WHERE id = $1`, keyID).Scan(&ownerID)
 	if err != nil || ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	_, err = database.Pool.Exec(context.Background(),
 		`DELETE FROM api_keys WHERE id = $1`, keyID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
+		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "已删除"})
+	OKMessage(c, "已删除")
 }
 
 // ToggleKey 开关 API Key
@@ -156,7 +156,7 @@ func (h *APIKeyHandler) ToggleKey(c *gin.Context) {
 		Enabled bool `json:"enabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -164,18 +164,18 @@ func (h *APIKeyHandler) ToggleKey(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM api_keys WHERE id = $1`, keyID).Scan(&ownerID)
 	if err != nil || ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	_, err = database.Pool.Exec(context.Background(),
 		`UPDATE api_keys SET enabled = $2 WHERE id = $1`, keyID, req.Enabled)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "操作失败"})
+		Error(c, http.StatusInternalServerError, "操作失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "ok"})
+	OKMessage(c, "ok")
 }
 
 // ValidateKey 验证 API Key（内部使用）

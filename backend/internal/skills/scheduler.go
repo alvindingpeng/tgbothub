@@ -44,6 +44,7 @@ func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis
 		}()
 		(&ScheduledMessages{}).TickSendDue(botID, db, rdb, bot, schedLogger)
 		(&Reminder{}).TickSendDue(botID, db, rdb, bot, schedLogger)
+		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger)
 	}
 
 	runTick() // 首次立即扫描

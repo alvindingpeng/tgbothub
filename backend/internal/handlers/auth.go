@@ -29,18 +29,18 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`, req.Email).Scan(&exists)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "服务器错误"})
+		Error(c, http.StatusInternalServerError, "服务器错误")
 		return
 	}
 	if exists {
-		c.JSON(http.StatusConflict, gin.H{"error": "该邮箱已注册"})
+		Error(c, http.StatusConflict, "该邮箱已注册")
 		return
 	}
 
 	// 加密密码
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+		Error(c, http.StatusInternalServerError, "密码加密失败")
 		return
 	}
 
@@ -59,7 +59,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	// 生成 JWT（含 role）
 	token, err := middleware.GenerateToken(user.ID, user.Email, user.Role)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成 token 失败"})
+		Error(c, http.StatusInternalServerError, "生成 token 失败")
 		return
 	}
 
@@ -70,7 +70,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req models.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -81,20 +81,20 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		 FROM users WHERE email = $1`,
 		req.Email).Scan(&user.ID, &user.Email, &passwordHash, &user.Name, &user.Role, &user.Plan, &user.PlanExpiresAt, &user.CreatedAt, &user.UpdatedAt)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "邮箱或密码错误"})
+		Error(c, http.StatusUnauthorized, "邮箱或密码错误")
 		return
 	}
 
 	// 验证密码
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(req.Password)); err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "邮箱或密码错误"})
+		Error(c, http.StatusUnauthorized, "邮箱或密码错误")
 		return
 	}
 
 	// 生成 JWT（含 role）
 	token, err := middleware.GenerateToken(user.ID, user.Email, user.Role)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成 token 失败"})
+		Error(c, http.StatusInternalServerError, "生成 token 失败")
 		return
 	}
 
@@ -111,7 +111,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		 FROM users WHERE id = $1`, userID).
 		Scan(&user.ID, &user.Email, &user.Name, &user.Role, &user.Plan, &user.PlanExpiresAt, &user.CreatedAt, &user.UpdatedAt)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		Error(c, http.StatusNotFound, "用户不存在")
 		return
 	}
 

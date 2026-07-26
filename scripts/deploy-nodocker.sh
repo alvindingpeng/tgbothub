@@ -61,7 +61,11 @@ run_remote "mkdir -p $OPT_DIR/migrations && cp -f $OPT_DIR/server $OPT_DIR/serve
 copy_to "$REPO_ROOT/dist/bot-server" "$OPT_DIR/server.new"
 copy_to "$REPO_ROOT/dist/bot-worker" "$OPT_DIR/bot-worker.new"
 run_remote "mv -f $OPT_DIR/server.new $OPT_DIR/server && mv -f $OPT_DIR/bot-worker.new $OPT_DIR/bot-worker && chmod +x $OPT_DIR/server $OPT_DIR/bot-worker && echo MOVED"
-copy_to "$REPO_ROOT/backend/migrations/006_scheduled_tasks.sql" "$OPT_DIR/migrations/006_scheduled_tasks.sql"
+# 复制全部迁移文件（database.Migrate 启动时会扫描 ./migrations/*.sql 全部重跑，
+# 幂等；缺任一文件（如 007_rss_feeds.sql）都会导致对应表不创建、功能运行时报错）
+for m in "$REPO_ROOT"/backend/migrations/*.sql; do
+  copy_to "$m" "$OPT_DIR/migrations/$(basename "$m")"
+done
 copy_to /tmp/tbh-frontend.tgz "/tmp/tbh-frontend.tgz"
 echo "  ✅ 上传完成"
 
@@ -80,7 +84,7 @@ run_remote "curl -fsS -o /dev/null -w 'frontend_http=%{http_code}\n' http://127.
 
 echo ""
 echo "============================================================"
-echo "✅ 部署完成（P1: 独立调度器 + 前端 Mock 清理已上线）"
+echo "✅ 部署完成（P1 调度器 + P1-4 RSS + P2-8 统一响应 + P3-14 CI 已上线）"
 echo "🌐 访问:      http://${SSH_HOST}"
 echo "📊 API:       http://${SSH_HOST}/api"
 echo "💡 健康检查:  http://${SSH_HOST}/health"

@@ -150,7 +150,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 
 	var req models.CreateBotRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -159,7 +159,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 	botUsername, botFirstName, err := validateBotToken(c.Request.Context(), req.Token)
 	if err != nil {
 		log.Printf("🤖 token 验证失败: %v", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	log.Printf("🤖 token 验证成功, username=@%s, first_name=%s", botUsername, botFirstName)
@@ -167,7 +167,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 	// 加密 token
 	encToken, err := middleware.EncryptToken(req.Token)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Token 加密失败"})
+		Error(c, http.StatusInternalServerError, "Token 加密失败")
 		return
 	}
 
@@ -183,7 +183,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 		maxBots := 0
 		fmt.Sscanf(maxBotsStr, "%d", &maxBots)
 		if currentBots >= maxBots {
-			c.JSON(http.StatusForbidden, gin.H{"error": fmt.Sprintf("已达到 %s 等级的 Bot 数量上限（%d 个），请升级会员等级", plan, maxBots)})
+			Errorf(c, http.StatusForbidden, "已达到 %s 等级的 Bot 数量上限（%d 个），请升级会员等级", plan, maxBots)
 			return
 		}
 	}
@@ -229,11 +229,11 @@ func (h *BotHandler) Delete(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -244,11 +244,11 @@ func (h *BotHandler) Delete(c *gin.Context) {
 	_, err = database.Pool.Exec(context.Background(),
 		`DELETE FROM bots WHERE id = $1`, botID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
+		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "已删除"})
+	OKMessage(c, "已删除")
 }
 
 // GetProcessStatus 返回 Bot 子进程状态
@@ -261,11 +261,11 @@ func (h *BotHandler) GetProcessStatus(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -283,11 +283,11 @@ func (h *BotHandler) RestartBot(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -296,7 +296,7 @@ func (h *BotHandler) RestartBot(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "重启成功"})
+	OKMessage(c, "重启成功")
 }
 
 // GetChats 获取 bot 所在的群组列表
@@ -309,11 +309,11 @@ func (h *BotHandler) GetChats(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -321,7 +321,7 @@ func (h *BotHandler) GetChats(c *gin.Context) {
 		`SELECT id, bot_id, title, type, member_count, created_at
 		 FROM chats WHERE bot_id = $1 ORDER BY created_at DESC`, botID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -351,11 +351,11 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -363,14 +363,14 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 		ChatID int64 `json:"chat_id" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效: 需要 chat_id"})
+		Error(c, http.StatusBadRequest, "参数无效: 需要 chat_id")
 		return
 	}
 
 	// 通过 IPC 调用 worker 解析群组
 	chatInfo, err := h.engine.IPCChatByID(botID, req.ChatID)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无法获取群组信息，请确认 Bot 已运行且 Chat ID 正确"})
+		Error(c, http.StatusBadRequest, "无法获取群组信息，请确认 Bot 已运行且 Chat ID 正确")
 		return
 	}
 
@@ -386,7 +386,7 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, updated_at=NOW()`,
 		chatInfo.ID, botID, title, chatInfo.Type, 0)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存群组失败"})
+		Error(c, http.StatusInternalServerError, "保存群组失败")
 		return
 	}
 
@@ -409,11 +409,11 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT user_id, status FROM bots WHERE id = $1`, botID).Scan(&ownerID, &currentStatus)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Bot 不存在"})
+		Error(c, http.StatusNotFound, "Bot 不存在")
 		return
 	}
 	if ownerID != userID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -436,7 +436,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 	err = database.Pool.QueryRow(context.Background(),
 		`SELECT token_enc FROM bots WHERE id = $1`, botID).Scan(&encToken)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 
@@ -457,7 +457,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "active"})
 
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效操作"})
+		Error(c, http.StatusBadRequest, "无效操作")
 	}
 }
 
@@ -468,7 +468,7 @@ func (h *BotHandler) Webhook(c *gin.Context) {
 	if secret != "" {
 		token := c.GetHeader("X-Telegram-Bot-Api-Secret-Token")
 		if token != secret {
-			c.JSON(http.StatusForbidden, gin.H{"error": "无效的 webhook secret"})
+			Error(c, http.StatusForbidden, "无效的 webhook secret")
 			return
 		}
 	}

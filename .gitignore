@@ -9,3 +9,7 @@ backend/bot-worker
 .DS_Store
 *.log
 env
+
+# build artifacts
+dist/
+*.tsbuildinfo

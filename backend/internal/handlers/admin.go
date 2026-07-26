@@ -30,7 +30,7 @@ func (h *AdminHandler) GetUsers(c *gin.Context) {
 
 	rows, err := database.Pool.Query(context.Background(), query, args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -55,7 +55,7 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 	currentUserID := middleware.GetUserID(c)
 
 	if userID == currentUserID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不能修改自己的角色"})
+		Error(c, http.StatusBadRequest, "不能修改自己的角色")
 		return
 	}
 
@@ -63,21 +63,21 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		Role string `json:"role" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 	if req.Role != "admin" && req.Role != "user" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "角色无效"})
+		Error(c, http.StatusBadRequest, "角色无效")
 		return
 	}
 
 	_, err := database.Pool.Exec(context.Background(),
 		`UPDATE users SET role=$2, updated_at=NOW() WHERE id=$1`, userID, req.Role)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新失败"})
+		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "角色已更新"})
+	OKMessage(c, "角色已更新")
 }
 
 // UpdateUserPlan 修改用户会员等级
@@ -89,11 +89,11 @@ func (h *AdminHandler) UpdateUserPlan(c *gin.Context) {
 		ExpiresAt *string `json:"expires_at"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 	if req.Plan != "trial" && req.Plan != "silver" && req.Plan != "gold" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "等级无效"})
+		Error(c, http.StatusBadRequest, "等级无效")
 		return
 	}
 
@@ -106,10 +106,10 @@ func (h *AdminHandler) UpdateUserPlan(c *gin.Context) {
 		`UPDATE users SET plan=$2, plan_expires_at=$3, updated_at=NOW() WHERE id=$1`,
 		userID, req.Plan, expiresStr)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新失败"})
+		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "等级已更新"})
+	OKMessage(c, "等级已更新")
 }
 
 // GetAllBots 获取所有用户的 Bot 列表
@@ -119,7 +119,7 @@ func (h *AdminHandler) GetAllBots(c *gin.Context) {
 		 FROM bots b JOIN users u ON b.user_id = u.id
 		 ORDER BY b.created_at DESC`)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -181,7 +181,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT key, value FROM system_settings ORDER BY key`)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -205,7 +205,7 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 		Settings []models.SystemSetting `json:"settings"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -216,7 +216,7 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 			 ON CONFLICT (key) DO UPDATE SET value=$2, updated_by=$3, updated_at=NOW()`,
 			s.Key, s.Value, userID)
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "设置已更新"})
+	OKMessage(c, "设置已更新")
 }
 
 // DeleteUser 删除用户
@@ -225,15 +225,15 @@ func (h *AdminHandler) DeleteUser(c *gin.Context) {
 	currentUserID := middleware.GetUserID(c)
 
 	if userID == currentUserID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不能删除自己"})
+		Error(c, http.StatusBadRequest, "不能删除自己")
 		return
 	}
 
 	_, err := database.Pool.Exec(context.Background(),
 		`DELETE FROM users WHERE id = $1`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除失败"})
+		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "用户已删除"})
+	OKMessage(c, "用户已删除")
 }

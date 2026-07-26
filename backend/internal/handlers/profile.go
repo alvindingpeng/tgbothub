@@ -24,7 +24,7 @@ func (h *ProfileHandler) ChangePassword(c *gin.Context) {
 		NewPassword string `json:"new_password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -33,19 +33,19 @@ func (h *ProfileHandler) ChangePassword(c *gin.Context) {
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&passwordHash)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		Error(c, http.StatusNotFound, "用户不存在")
 		return
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(req.OldPassword)); err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "旧密码错误"})
+		Error(c, http.StatusUnauthorized, "旧密码错误")
 		return
 	}
 
 	// 加密新密码
 	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+		Error(c, http.StatusInternalServerError, "密码加密失败")
 		return
 	}
 
@@ -53,11 +53,11 @@ func (h *ProfileHandler) ChangePassword(c *gin.Context) {
 		`UPDATE users SET password_hash=$2, updated_at=NOW() WHERE id=$1`,
 		userID, string(newHash))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新失败"})
+		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "密码已修改"})
+	OKMessage(c, "密码已修改")
 }
 
 // UpdateProfile 更新个人资料
@@ -69,7 +69,7 @@ func (h *ProfileHandler) UpdateProfile(c *gin.Context) {
 		Email *string `json:"email"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -79,7 +79,7 @@ func (h *ProfileHandler) UpdateProfile(c *gin.Context) {
 		database.Pool.QueryRow(context.Background(),
 			`SELECT EXISTS(SELECT 1 FROM users WHERE email=$1 AND id != $2)`, *req.Email, userID).Scan(&exists)
 		if exists {
-			c.JSON(http.StatusConflict, gin.H{"error": "该邮箱已被使用"})
+			Error(c, http.StatusConflict, "该邮箱已被使用")
 			return
 		}
 	}

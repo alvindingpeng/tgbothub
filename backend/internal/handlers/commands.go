@@ -41,13 +41,13 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 	chatIDStr := c.Param("chatId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id 无效"})
+		Error(c, http.StatusBadRequest, "chat_id 无效")
 		return
 	}
 
@@ -104,13 +104,13 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 	chatIDStr := c.Param("chatId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id 无效"})
+		Error(c, http.StatusBadRequest, "chat_id 无效")
 		return
 	}
 
@@ -118,7 +118,7 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 		Commands []CommandSettingItem `json:"commands"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -134,7 +134,7 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "更新成功"})
+	OKMessage(c, "更新成功")
 }
 
 // SyncCommands 同步命令到 Telegram setMyCommands
@@ -144,13 +144,13 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 	chatIDStr := c.Param("chatId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id 无效"})
+		Error(c, http.StatusBadRequest, "chat_id 无效")
 		return
 	}
 
@@ -231,13 +231,13 @@ func (h *CommandHandler) GetButtonPanel(c *gin.Context) {
 	chatIDStr := c.Param("chatId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id 无效"})
+		Error(c, http.StatusBadRequest, "chat_id 无效")
 		return
 	}
 
@@ -275,13 +275,13 @@ func (h *CommandHandler) UpdateButtonPanel(c *gin.Context) {
 	chatIDStr := c.Param("chatId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "chat_id 无效"})
+		Error(c, http.StatusBadRequest, "chat_id 无效")
 		return
 	}
 
@@ -294,7 +294,7 @@ func (h *CommandHandler) UpdateButtonPanel(c *gin.Context) {
 		} `json:"buttons"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -311,7 +311,7 @@ func (h *CommandHandler) UpdateButtonPanel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "保存成功"})
+	OKMessage(c, "保存成功")
 }
 
 func (h *CommandHandler) verifyBotOwnership(botID, userID string) bool {

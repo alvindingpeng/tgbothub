@@ -64,7 +64,7 @@ func (h *DashboardHandler) RecentActivity(c *gin.Context) {
 		 ORDER BY ml.created_at DESC
 		 LIMIT 20`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -101,7 +101,7 @@ func (h *DashboardHandler) MessageTrend(c *gin.Context) {
 		 GROUP BY DATE(ml.created_at)
 		 ORDER BY date`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -144,7 +144,7 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 		 GROUP BY b.id
 		 ORDER BY b.created_at DESC`, userID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()

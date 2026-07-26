@@ -21,7 +21,7 @@ func (h *PlanHandler) GetPlans(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT plan, feature_key, feature_value FROM plan_features ORDER BY plan, feature_key`)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -59,7 +59,7 @@ func (h *PlanHandler) UpdatePlanFeatures(c *gin.Context) {
 		Features []models.PlanFeature `json:"features"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -70,7 +70,7 @@ func (h *PlanHandler) UpdatePlanFeatures(c *gin.Context) {
 			 ON CONFLICT (plan, feature_key) DO UPDATE SET feature_value=$3`,
 			f.Plan, f.FeatureKey, f.FeatureValue)
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "更新成功"})
+	OKMessage(c, "更新成功")
 }
 
 // GetPaymentConfigs 获取支付配置（管理员可看完整，用户看已启用的渠道列表）
@@ -80,7 +80,7 @@ func (h *PlanHandler) GetPaymentConfigs(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT id, channel, enabled, config FROM payment_configs ORDER BY channel`)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -126,7 +126,7 @@ func (h *PlanHandler) UpdatePaymentConfig(c *gin.Context) {
 		Config  map[string]interface{} `json:"config"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -144,7 +144,7 @@ func (h *PlanHandler) UpdatePaymentConfig(c *gin.Context) {
 			`UPDATE payment_configs SET enabled=$2, config=$3, updated_at=NOW() WHERE channel=$1`,
 			req.Channel, req.Enabled, string(cfgBytes))
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "配置已保存"})
+	OKMessage(c, "配置已保存")
 }
 
 // GetOrders 获取订单列表（管理员看所有，用户看自己的）
@@ -165,7 +165,7 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 
 	rows, err := database.Pool.Query(context.Background(), query, args...)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -209,13 +209,13 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		Channel string  `json:"channel" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
 	// 检查等级是否有效
 	if req.Plan != "silver" && req.Plan != "gold" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "等级无效"})
+		Error(c, http.StatusBadRequest, "等级无效")
 		return
 	}
 
@@ -236,7 +236,7 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		Scan(&order.ID, &order.UserID, &order.Plan, &order.Amount, &order.Currency,
 			&order.Channel, &order.Status, &order.PaidAt, &order.CreatedAt)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建订单失败"})
+		Error(c, http.StatusInternalServerError, "创建订单失败")
 		return
 	}
 

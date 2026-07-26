@@ -1,10 +1,13 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -242,15 +245,33 @@ func main() {
 		api.POST("/webhook/:botId", botHandler.Webhook)
 	}
 
-	// 启动 HTTP 服务
+	// 启动 HTTP 服务（支持优雅关闭）
 	port := cfg.Port
-	log.Printf("🚀 服务启动 ? :%s", port)
+	srv := &http.Server{Addr: ":" + port, Handler: r}
+	log.Printf("🚀 服务启动中 :%s", port)
 	log.Printf("📊 API 地址: http://localhost:%s/api", port)
-	log.Printf("💡 健康检 ?: http://localhost:%s/health", port)
+	log.Printf("💡 健康检查: http://localhost:%s/health", port)
 
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf(" ? 服务启动失败: %v", err)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("❌ HTTP 服务异常退出: %v", err)
+		}
+	}()
+
+	// 优雅关闭：捕获 SIGINT/SIGTERM，先停 worker 子进程再关 HTTP 服务
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("🛑 收到关闭信号，开始优雅关闭...")
+
+	// 先停掉所有 bot worker 子进程（SIGTERM + 等待退出），避免被直接 SIGKILL 导致消息丢失
+	engine.StopAll()
+
+	// 关闭 HTTP 服务（最多等待 15s 让在途请求完成）
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("⚠️ HTTP 服务关闭出错: %v", err)
 	}
-
-	fmt.Println("服务已停 ?")
+	log.Println("✅ 服务已停止")
 }

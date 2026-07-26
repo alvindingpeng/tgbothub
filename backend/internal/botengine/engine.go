@@ -1,12 +1,8 @@
 package botengine
 
 import (
-	"context"
-	"fmt"
-	"log"
 	"sync"
 
-	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
@@ -80,17 +76,3 @@ func (e *Engine) StopAll() {
 func (e *Engine) Registry() *skills.SkillRegistry {
 	return e.registry
 }
-
-// 保留以下方法签名以兼容旧代码，但返回空值（supervisor 不直接持有 telebot 实例）
-
-// GetInstance 已弃用 — 多进程模式下 supervisor 不持有 telebot 实例
-// 使用 IPCChatByID / IPCSyncCommands 替代
-func (e *Engine) GetInstance(botID string) *Instance {
-	return nil
-}
-
-// 避免未使用导入
-var _ = fmt.Sprintf
-var _ = context.Background
-var _ = log.Printf
-var _ = database.Pool

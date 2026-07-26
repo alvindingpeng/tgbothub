@@ -192,9 +192,10 @@ func (r *SkillRegistry) Register(s Skill) error {
 
 	skillID := s.Manifest().ID
 
-	// 检查技能 ID 冲突
+	// 技能 ID 必须全局唯一。注意: 群规技能 ID "rules" 与 internal/ruleengine
+	// 自动化规则引擎包是两个独立命名空间(后者不在本注册表登记), 不要混淆。
 	if _, exists := r.skills[skillID]; exists {
-		return fmt.Errorf("技能 %s 已注册", skillID)
+		return fmt.Errorf("技能 ID %q 已被注册，请更换一个全局唯一的 ID（注意与 ruleengine 包区分）", skillID)
 	}
 
 	// 注册技能命令（带冲突检测）

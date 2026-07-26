@@ -4,6 +4,11 @@ package skills
 // 功能: 订阅 RSS/Atom 源，定时检查新条目并推送到群组
 // 类别: notification
 // 命令: rss_add (admin), rss_remove (admin), rss_list (user), rss_check (admin)
+//
+// 持久化: 订阅以 PostgreSQL (rss_feeds 表) 为准，Redis 仅作读缓存。
+// Redis 重启/丢失后首次访问会自动从数据库恢复缓存，订阅不再丢失。
+// 调度: 由 bot-worker 内的独立调度器 (scheduler.go) 调用 TickCheck 主动扫描
+// 到期的 RSS 订阅并推送，摆脱"惰性求值"对消息流量的依赖（P1-4）。
 
 import (
 	"context"
@@ -16,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	telebot "gopkg.in/telebot.v3"
 )
@@ -60,7 +66,7 @@ type atomEntry struct {
 	Updated string `xml:"updated"`
 }
 
-// rssSubscription 存储在 Redis 中的订阅信息
+// rssSubscription 订阅信息（同时存于 PG 与 Redis 缓存）
 type rssSubscription struct {
 	URL           string `json:"url"`
 	Title         string `json:"title"`
@@ -107,11 +113,10 @@ func (s *RSSFeed) Commands() []SkillCommand {
 // ============ 事件处理 ============
 
 func (s *RSSFeed) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
-	if msg == nil || msg.Chat == nil || ctx.Redis == nil {
+	if msg == nil || msg.Chat == nil || (ctx.Redis == nil && ctx.DB == nil) {
 		return nil
 	}
-
-	// 惰性检查: 检查间隔是否已过
+	// 惰性检查（活跃群组消息频繁，延迟极小）；调度器兜底不活跃群组
 	s.lazyCheck(ctx, msg.Chat)
 	return nil
 }
@@ -130,18 +135,26 @@ func (s *RSSFeed) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) erro
 
 // ============ 核心逻辑 ============
 
-// lazyCheck 惰性检查所有订阅是否有新条目
+// lazyCheck 消息路径：按本群组配置的检查间隔推动 RSS 检查
 func (s *RSSFeed) lazyCheck(ctx SkillContext, chat *telebot.Chat) {
-	subs := s.loadSubscriptions(ctx.Redis, ctx.BotID, ctx.ChatID)
-	if len(subs) == 0 {
-		return
-	}
-
 	interval := getIntConfig(ctx.Config, "check_interval_minutes", 30)
 	intervalSeconds := int64(interval) * 60
-	now := time.Now().Unix()
+	s.processFeeds(ctx, chat, intervalSeconds)
+}
 
+// processFeeds 检查所有到期订阅、推送新条目并持久化。
+// intervalSeconds 控制"两次检查的最小间隔"（消息路径用群组配置，调度路径用下限）。
+// 返回本次推送的新条目数。
+func (s *RSSFeed) processFeeds(ctx SkillContext, chat *telebot.Chat, intervalSeconds int64) int {
+	subs := s.loadSubscriptions(ctx)
+	if len(subs) == 0 {
+		return 0
+	}
+
+	now := time.Now().Unix()
 	changed := false
+	newTotal := 0
+
 	for url, sub := range subs {
 		// 检查是否到了检查时间
 		if sub.LastChecked > 0 && (now-sub.LastChecked) < intervalSeconds {
@@ -171,7 +184,7 @@ func (s *RSSFeed) lazyCheck(ctx SkillContext, chat *telebot.Chat) {
 
 		// 发送新条目
 		if len(newEntries) > 0 && ctx.Bot != nil {
-			// 倒序发送（最新的先发），但先标记 last GUID 为最新条目
+			// 倒序发送（最新的先发），标记 last GUID 为最新条目
 			sub.LastEntryGUID = newEntries[0].GUID
 
 			// 正序发送（旧到新）
@@ -186,6 +199,7 @@ func (s *RSSFeed) lazyCheck(ctx SkillContext, chat *telebot.Chat) {
 			}
 
 			ctx.Logger("sent", "rss-feed", fmt.Sprintf("推送 %d 条新条目: %s", len(newEntries), sub.URL))
+			newTotal += len(newEntries)
 		}
 
 		subs[url] = sub
@@ -193,8 +207,9 @@ func (s *RSSFeed) lazyCheck(ctx SkillContext, chat *telebot.Chat) {
 	}
 
 	if changed {
-		s.saveSubscriptions(ctx.Redis, ctx.BotID, ctx.ChatID, subs)
+		s.saveSubscriptions(ctx, subs)
 	}
+	return newTotal
 }
 
 // fetchAndParse 获取并解析 RSS/Atom feed
@@ -249,7 +264,6 @@ func (s *RSSFeed) parseFeed(data []byte) []rssFeedEntry {
 		var entries []rssFeedEntry
 		for _, entry := range atom.Entries {
 			link := ""
-			// Atom link 是元素，href 是属性，这里用简单解析
 			if entry.Link != "" {
 				link = entry.Link
 			}
@@ -281,7 +295,7 @@ func (s *RSSFeed) handleAdd(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
@@ -298,7 +312,7 @@ func (s *RSSFeed) handleAdd(c telebot.Context) error {
 
 	// 检查数量限制
 	maxFeeds := getIntConfig(skillCtx.Config, "max_feeds", 10)
-	subs := s.loadSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	subs := s.loadSubscriptions(skillCtx)
 	if len(subs) >= maxFeeds {
 		return c.Reply(fmt.Sprintf("⚠️ 已达到最大订阅数 (%d)", maxFeeds))
 	}
@@ -315,7 +329,6 @@ func (s *RSSFeed) handleAdd(c telebot.Context) error {
 			return c.Reply(fmt.Sprintf("⚠️ 无法获取 RSS 源: %v", err))
 		}
 		if len(entries) > 0 {
-			// 使用 feed 标题（如果能获取到）
 			title = feedURL
 		} else {
 			return c.Reply("⚠️ RSS 源无内容或格式不支持")
@@ -330,7 +343,7 @@ func (s *RSSFeed) handleAdd(c telebot.Context) error {
 	}
 	subs[feedURL] = sub
 
-	if err := s.saveSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, subs); err != nil {
+	if err := s.saveSubscriptions(skillCtx, subs); err != nil {
 		return c.Reply("⚠️ 保存失败: " + err.Error())
 	}
 
@@ -349,7 +362,7 @@ func (s *RSSFeed) handleRemove(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
@@ -363,7 +376,7 @@ func (s *RSSFeed) handleRemove(c telebot.Context) error {
 		return c.Reply("⚠️ 请输入有效的序号")
 	}
 
-	subs := s.loadSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	subs := s.loadSubscriptions(skillCtx)
 	if index > len(subs) {
 		return c.Reply(fmt.Sprintf("⚠️ 序号超出范围，当前共 %d 个订阅", len(subs)))
 	}
@@ -374,12 +387,8 @@ func (s *RSSFeed) handleRemove(c telebot.Context) error {
 	removed := subs[removedKey]
 	delete(subs, removedKey)
 
-	if len(subs) == 0 {
-		skillCtx.Redis.Del(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID))
-	} else {
-		if err := s.saveSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, subs); err != nil {
-			return c.Reply("⚠️ 删除失败: " + err.Error())
-		}
+	if err := s.saveSubscriptions(skillCtx, subs); err != nil {
+		return c.Reply("⚠️ 删除失败: " + err.Error())
 	}
 
 	return c.Reply(fmt.Sprintf("✅ 已删除 RSS 订阅:\n%s", escapeMarkdown(removed.Title)),
@@ -393,11 +402,11 @@ func (s *RSSFeed) handleList(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
-	subs := s.loadSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	subs := s.loadSubscriptions(skillCtx)
 	if len(subs) == 0 {
 		return c.Reply("📭 暂无 RSS 订阅\n使用 `/rss_add <url>` 添加", &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 	}
@@ -435,112 +444,118 @@ func (s *RSSFeed) handleCheck(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
-	subs := s.loadSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
-	if len(subs) == 0 {
-		return c.Reply("📭 暂无 RSS 订阅")
-	}
-
-	// 强制检查所有订阅
-	now := time.Now().Unix()
-	totalNew := 0
-	changed := false
-
-	for url, sub := range subs {
-		entries, err := s.fetchAndParse(sub.URL)
-		if err != nil {
-			continue
-		}
-
-		sub.LastChecked = now
-
-		var newEntries []rssFeedEntry
-		for _, entry := range entries {
-			if entry.GUID == "" {
-				entry.GUID = entry.Link
-			}
-			if sub.LastEntryGUID != "" && entry.GUID == sub.LastEntryGUID {
-				break
-			}
-			newEntries = append(newEntries, entry)
-		}
-
-		if len(newEntries) > 0 {
-			sub.LastEntryGUID = newEntries[0].GUID
-			totalNew += len(newEntries)
-
-			if skillCtx.Bot != nil {
-				for i := len(newEntries) - 1; i >= 0; i-- {
-					entry := newEntries[i]
-					text := fmt.Sprintf("📢 *%s*\n[%s](%s)",
-						escapeMarkdown(sub.Title),
-						escapeMarkdown(entry.Title),
-						entry.Link,
-					)
-					_, _ = skillCtx.Bot.Send(msg.Chat, text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown, DisableWebPagePreview: true})
-				}
-			}
-		}
-
-		subs[url] = sub
-		changed = true
-	}
-
-	if changed {
-		s.saveSubscriptions(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, subs)
-	}
-
+	// 手动检查：下限用 0，强制立即检查所有订阅
+	totalNew := s.processFeeds(skillCtx, msg.Chat, 0)
 	return c.Reply(fmt.Sprintf("✅ 检查完成，共发现 %d 条新内容", totalNew))
 }
 
-// ============ Redis 辅助 ============
+// ============ 持久化层 (PostgreSQL 为准, Redis 作缓存) ============
 
 func (s *RSSFeed) redisKey(botID string, chatID int64) string {
 	return fmt.Sprintf("rss:%s:%d", botID, chatID)
 }
 
-// loadSubscriptions 从 Redis hash 加载所有订阅
-func (s *RSSFeed) loadSubscriptions(rdb *redis.Client, botID string, chatID int64) map[string]rssSubscription {
-	key := s.redisKey(botID, chatID)
+// loadSubscriptions 读取订阅: Redis 缓存优先; 未命中回源数据库并重建缓存。
+func (s *RSSFeed) loadSubscriptions(ctx SkillContext) map[string]rssSubscription {
 	cctx := context.Background()
+	key := s.redisKey(ctx.BotID, ctx.ChatID)
 
-	result, err := rdb.HGetAll(cctx, key).Result()
-	if err != nil {
-		return make(map[string]rssSubscription)
+	// 1. Redis 缓存
+	if ctx.Redis != nil {
+		if data, err := ctx.Redis.Get(cctx, key).Result(); err == nil {
+			var subs map[string]rssSubscription
+			if json.Unmarshal([]byte(data), &subs) == nil && subs != nil {
+				return subs
+			}
+		}
 	}
 
-	subs := make(map[string]rssSubscription)
-	for url, data := range result {
-		var sub rssSubscription
-		if err := json.Unmarshal([]byte(data), &sub); err == nil {
-			subs[url] = sub
+	// 2. 回源数据库
+	subs := s.loadSubscriptionsFromDB(ctx)
+
+	// 3. 重建缓存
+	if ctx.Redis != nil {
+		if jsonData, err := json.Marshal(subs); err == nil {
+			_ = ctx.Redis.Set(cctx, key, jsonData, 0).Err()
 		}
 	}
 	return subs
 }
 
-// saveSubscriptions 保存所有订阅到 Redis hash
-func (s *RSSFeed) saveSubscriptions(rdb *redis.Client, botID string, chatID int64, subs map[string]rssSubscription) error {
-	key := s.redisKey(botID, chatID)
-	cctx := context.Background()
-
-	if len(subs) == 0 {
-		return rdb.Del(cctx, key).Err()
+// loadSubscriptionsFromDB 从数据库读取本群组全部订阅
+func (s *RSSFeed) loadSubscriptionsFromDB(ctx SkillContext) map[string]rssSubscription {
+	subs := make(map[string]rssSubscription)
+	if ctx.DB == nil {
+		return subs
 	}
-
-	values := make(map[string]interface{})
-	for url, sub := range subs {
-		data, err := json.Marshal(sub)
-		if err != nil {
+	rows, err := ctx.DB.Query(context.Background(),
+		`SELECT url, title, last_entry_guid, last_checked
+		 FROM rss_feeds WHERE bot_id = $1 AND chat_id = $2`,
+		ctx.BotID, ctx.ChatID)
+	if err != nil {
+		return subs
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var url, title, guid string
+		var lastChecked int64
+		if err := rows.Scan(&url, &title, &guid, &lastChecked); err != nil {
 			continue
 		}
-		values[url] = string(data)
+		subs[url] = rssSubscription{URL: url, Title: title, LastEntryGUID: guid, LastChecked: lastChecked}
+	}
+	return subs
+}
+
+// saveSubscriptions 写穿透: 逐条 upsert 到数据库 + 刷新 Redis 缓存。
+// 空订阅集合会清空该群组在 DB 与 Redis 中的记录。
+func (s *RSSFeed) saveSubscriptions(ctx SkillContext, subs map[string]rssSubscription) error {
+	cctx := context.Background()
+
+	// 1. 写数据库
+	if ctx.DB != nil {
+		for url, sub := range subs {
+			if _, err := ctx.DB.Exec(cctx,
+				`INSERT INTO rss_feeds (bot_id, chat_id, url, title, last_entry_guid, last_checked)
+				 VALUES ($1, $2, $3, $4, $5, $6)
+				 ON CONFLICT (bot_id, chat_id, url)
+				 DO UPDATE SET title = EXCLUDED.title,
+				               last_entry_guid = EXCLUDED.last_entry_guid,
+				               last_checked = EXCLUDED.last_checked`,
+				ctx.BotID, ctx.ChatID, url, sub.Title, sub.LastEntryGUID, sub.LastChecked); err != nil {
+				return err
+			}
+		}
+		if len(subs) == 0 {
+			if _, err := ctx.DB.Exec(cctx,
+				`DELETE FROM rss_feeds WHERE bot_id = $1 AND chat_id = $2`,
+				ctx.BotID, ctx.ChatID); err != nil {
+				return err
+			}
+		}
 	}
 
-	return rdb.HSet(cctx, key, values).Err()
+	// 2. 刷新缓存
+	if ctx.Redis != nil {
+		key := s.redisKey(ctx.BotID, ctx.ChatID)
+		if len(subs) == 0 {
+			return ctx.Redis.Del(cctx, key).Err()
+		}
+		values := make(map[string]interface{})
+		for url, sub := range subs {
+			data, err := json.Marshal(sub)
+			if err != nil {
+				continue
+			}
+			values[url] = string(data)
+		}
+		return ctx.Redis.HSet(cctx, key, values).Err()
+	}
+	return nil
 }
 
 // sortedSubKeys 返回按 URL 排序的 key 列表（保证列表顺序稳定）
@@ -549,7 +564,6 @@ func (s *RSSFeed) sortedSubKeys(subs map[string]rssSubscription) []string {
 	for k := range subs {
 		keys = append(keys, k)
 	}
-	// 简单排序
 	for i := 0; i < len(keys); i++ {
 		for j := i + 1; j < len(keys); j++ {
 			if keys[i] > keys[j] {
@@ -558,4 +572,74 @@ func (s *RSSFeed) sortedSubKeys(subs map[string]rssSubscription) []string {
 		}
 	}
 	return keys
+}
+
+// ============ 独立调度器支持 (P1: 摆脱"惰性求值") ============
+
+// rssIntervalMinutes 读取某群组 RSS 技能配置中的检查间隔（分钟），缺省 30。
+func rssIntervalMinutes(db *pgxpool.Pool, botID string, chatID int64) int {
+	if db == nil {
+		return 30
+	}
+	var cfgJSON []byte
+	err := db.QueryRow(context.Background(),
+		`SELECT config FROM skill_instances WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'rss-feed'`,
+		botID, chatID).Scan(&cfgJSON)
+	if err != nil {
+		return 30
+	}
+	var cfg map[string]interface{}
+	if json.Unmarshal(cfgJSON, &cfg) != nil {
+		return 30
+	}
+	if v, ok := cfg["check_interval_minutes"]; ok {
+		switch n := v.(type) {
+		case float64:
+			return int(n)
+		case int:
+			return n
+		}
+	}
+	return 30
+}
+
+// TickCheck 由独立调度器调用：扫描本 bot 所有 chat 中"到期应检查"的 RSS 订阅并主动推送。
+// 不再依赖"消息到达"才触发，保证不活跃群组也能按时收到 RSS 更新。
+func (s *RSSFeed) TickCheck(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+	if db == nil || bot == nil {
+		return
+	}
+	ctx := context.Background()
+
+	// 找出本 bot 所有有订阅的 chat
+	rows, err := db.Query(ctx, `SELECT DISTINCT chat_id FROM rss_feeds WHERE bot_id = $1`, botID)
+	if err != nil {
+		return
+	}
+	chatIDs := make([]int64, 0)
+	for rows.Next() {
+		var cid int64
+		if err := rows.Scan(&cid); err == nil {
+			chatIDs = append(chatIDs, cid)
+		}
+	}
+	rows.Close()
+
+	for _, cid := range chatIDs {
+		mins := rssIntervalMinutes(db, botID, cid)
+		floor := int64(mins) * 60
+		if floor < 300 {
+			floor = 300 // 调度器最低检查间隔 5 分钟，避免频繁请求源站
+		}
+		sk := SkillContext{
+			BotID:  botID,
+			ChatID: cid,
+			Config: map[string]interface{}{"check_interval_minutes": mins},
+			Bot:    bot,
+			DB:     db,
+			Redis:  rdb,
+			Logger: logger,
+		}
+		s.processFeeds(sk, &telebot.Chat{ID: cid}, floor)
+	}
 }

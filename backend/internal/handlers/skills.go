@@ -34,7 +34,7 @@ func (h *SkillHandler) GetInstances(c *gin.Context) {
 
 	// 验证 bot 所有权
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -42,7 +42,7 @@ func (h *SkillHandler) GetInstances(c *gin.Context) {
 		`SELECT id, bot_id, chat_id, skill_id, config, enabled, created_at
 		 FROM skill_instances WHERE bot_id = $1 AND chat_id = $2`, botID, chatID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败"})
+		Error(c, http.StatusInternalServerError, "查询失败")
 		return
 	}
 	defer rows.Close()
@@ -75,19 +75,19 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 
 	// 验证 bot 所有权
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	// 验证技能存在
 	if _, ok := h.registry.Get(skillID); !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "技能不存在"})
+		Error(c, http.StatusNotFound, "技能不存在")
 		return
 	}
 
 	var req models.ToggleSkillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -122,13 +122,13 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 	skillID := c.Param("skillId")
 
 	if !h.verifyBotOwnership(botID, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权操作"})
+		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
 	var req map[string]interface{}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
 
@@ -139,11 +139,11 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = $3`,
 		botID, chatID, skillID, configJSON)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新失败"})
+		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "配置已更新"})
+	OKMessage(c, "配置已更新")
 }
 
 // verifyBotOwnership 验证 bot 所有权
