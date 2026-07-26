@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.git/
+*.tar.gz
+.env
+backend/server
+backend/bot-worker
+/tmp/
+.DS_Store
+*.log
+env

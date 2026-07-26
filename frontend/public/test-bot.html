@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bot 创建测试</title>
+<script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+<style>
+body { font-family: -apple-system, sans-serif; max-width: 500px; margin: 50px auto; padding: 20px; }
+input, button { width: 100%; padding: 10px; margin: 8px 0; border-radius: 8px; border: 1px solid #ccc; font-size: 14px; box-sizing: border-box; }
+button { background: #0070f3; color: white; border: none; cursor: pointer; }
+button:disabled { opacity: 0.5; }
+.log { background: #f5f5f5; padding: 12px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; margin: 12px 0; max-height: 300px; overflow-y: auto; font-family: monospace; }
+h2 { margin-top: 0; }
+</style>
+</head>
+<body>
+<h2>Bot 创建测试</h2>
+
+<div>
+  <label>Email</label>
+  <input id="email" type="email" value="admin@test.com">
+</div>
+<div>
+  <label>Password</label>
+  <input id="password" type="password" value="admin123">
+</div>
+<button onclick="doLogin()">1. 登录</button>
+
+<div>
+  <label>Bot Token</label>
+  <input id="token" type="text" placeholder="从 @BotFather 获取的 Token">
+</div>
+<button id="createBtn" onclick="doCreate()">2. 创建机器人</button>
+
+<div id="log" class="log">等待操作...</div>
+
+<script>
+var logEl = document.getElementById('log');
+var jwt = '';
+
+function log(msg) {
+  logEl.textContent += msg + '\n';
+  logEl.scrollTop = logEl.scrollHeight;
+  console.log(msg);
+}
+
+async function doLogin() {
+  logEl.textContent = '';
+  log('=== 登录 ===');
+  try {
+    var resp = await axios.post('/api/auth/login', {
+      email: document.getElementById('email').value,
+      password: document.getElementById('password').value
+    });
+    jwt = resp.data.token;
+    log('OK 登录成功, token: ' + jwt.substring(0, 30) + '...');
+    localStorage.setItem('token', jwt);
+  } catch (err) {
+    log('FAIL 登录失败: ' + (err.response && err.response.data && err.response.data.error || err.message));
+  }
+}
+
+async function doCreate() {
+  log('=== 创建机器人 ===');
+  var token = document.getElementById('token').value;
+  if (!token) { log('FAIL 请先输入 Token'); return; }
+  
+  var btn = document.getElementById('createBtn');
+  btn.disabled = true;
+  btn.textContent = '创建中...';
+  
+  try {
+    log('发送 POST /api/bots, token: ' + token.substring(0, 15) + '...');
+    
+    var resp = await axios.post('/api/bots', { token: token }, {
+      headers: { 'Authorization': 'Bearer ' + jwt }
+    });
+    
+    log('OK 创建成功! HTTP ' + resp.status);
+    log('响应: ' + JSON.stringify(resp.data));
+  } catch (err) {
+    log('FAIL 创建失败');
+    log('HTTP状态: ' + (err.response ? err.response.status : '无'));
+    log('错误数据: ' + JSON.stringify(err.response ? err.response.data : {}));
+    log('错误消息: ' + (err.response && err.response.data && err.response.data.error || err.message));
+    log('错误码: ' + (err.code || '无'));
+    if (err.code === 'ERR_NETWORK') {
+      log('WARN 网络错误 - 请求可能被浏览器阻止或服务器无响应');
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '2. 创建机器人';
+  }
+}
+
+window.addEventListener('DOMContentLoaded', function() {
+  var saved = localStorage.getItem('token');
+  if (saved) {
+    jwt = saved;
+    log('从 localStorage 恢复了 token');
+  }
+});
+</script>
+</body>
+</html>

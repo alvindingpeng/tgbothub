@@ -1,0 +1,93 @@
+services:
+  # ============ 基础设施 ============
+  postgres:
+    image: postgres:16-alpine
+    container_name: tbh-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: telegrambothub
+      POSTGRES_USER: ${DB_USER:-tbh}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?err}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-tbh}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: tbh-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ============ 后端 ============
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tbh-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-tbh}
+      - DB_PASSWORD=${DB_PASSWORD:?err}
+      - DB_NAME=telegrambothub
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET:?err}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?err}
+      - BOT_WEBHOOK_DOMAIN=${BOT_WEBHOOK_DOMAIN:-}
+      - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
+      - GIN_MODE=release
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend/migrations:/app/migrations:ro
+
+  # ============ 前端 ============
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: tbh-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      - NEXT_PUBLIC_API_BASE=/api
+    ports:
+      - "3000:3000"
+
+  # ============ Nginx 反向代理 ============
+  nginx:
+    image: nginx:alpine
+    container_name: tbh-nginx
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+
+volumes:
+  postgres_data:
+  redis_data:

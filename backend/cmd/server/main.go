@@ -1,0 +1,256 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/gin-contrib/cors"
+	"github.com/gin-gonic/gin"
+	"github.com/telegrambothub/backend/internal/botengine"
+	"github.com/telegrambothub/backend/internal/config"
+	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/handlers"
+	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/skills"
+)
+
+func main() {
+	// 加载配置
+	cfg := config.Load()
+
+	// 初始化加 ? & JWT
+	middleware.InitEncryption(cfg.EncryptionKey)
+	middleware.InitJWT(cfg.JWTSecret)
+
+	// 连接数据 ?
+	log.Println("📦 连接数据 ?...")
+	if err := database.Connect(cfg.DatabaseURL()); err != nil {
+		log.Fatalf(" ? 数据库连接失 ?: %v", err)
+	}
+	defer database.Close()
+	log.Println(" ? 数据库已连接")
+
+	// 连接 Redis
+	log.Println("📦 连接 Redis...")
+	if err := database.ConnectRedis(cfg.RedisAddr()); err != nil {
+		log.Fatalf(" ? Redis 连接失败: %v", err)
+	}
+	log.Println(" ? Redis 已连 ?")
+
+	// 执行迁移
+	log.Println("📋 执行数据库迁 ?...")
+	if err := database.Migrate(cfg.DatabaseURL()); err != nil {
+		log.Fatalf(" ? 迁移失败: %v", err)
+	}
+
+	// 初始化技能注册中 ?
+	registry := skills.NewRegistry()
+	skillsToRegister := []skills.Skill{
+		&skills.AntiSpam{},
+		&skills.AntiFlood{},
+		&skills.Captcha{},
+		&skills.Welcome{},
+		&skills.AutoReply{},
+		&skills.WarnSystem{},
+		&skills.Stats{},
+		&skills.Alert{},
+		&skills.AIAssistant{},
+		&skills.TypeLocks{},
+		&skills.ContentFilter{},
+		&skills.Rules{},
+		// 新增技 ?
+		&skills.ScheduledMessages{},
+		&skills.Reminder{},
+		&skills.Polls{},
+		&skills.CustomCommands{},
+		&skills.AFK{},
+		&skills.Tags{},
+		// 第二批技 ?
+		&skills.Translation{},
+		&skills.Quotes{},
+		&skills.Lottery{},
+		&skills.RSSFeed{},
+		&skills.Weather{},
+		&skills.Currency{},
+		&skills.AutoCleanup{},
+		&skills.VoiceTranscribe{},
+		&skills.MediaSaver{},
+	}
+	for _, s := range skillsToRegister {
+		if err := registry.Register(s); err != nil {
+			log.Printf("⚠️ 注册技 ? %s 失败: %v", s.Manifest().ID, err)
+		}
+	}
+	log.Printf("🧩 已注 ? %d 个技 ?", len(registry.All()))
+
+	// 初始 ? Bot 引擎（Supervisor 模式 ?
+	workerBin := os.Getenv("TBH_WORKER_BIN")
+	if workerBin == "" {
+		workerBin = "/opt/telegrambothub-native/bot-worker"
+	}
+	supervisorURL := "http://127.0.0.1:" + cfg.Port
+	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
+
+	// 启动所有已激活的 bot
+	log.Println("🤖 启动 Bot 引擎...")
+	if err := engine.StartAll(); err != nil {
+		log.Printf("⚠️ 启动 bot 失败: %v", err)
+	}
+
+	// 设置 Gin
+	if os.Getenv("GIN_MODE") == "release" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	r := gin.Default()
+
+	// CORS
+	r.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{
+			"http://localhost:3000",
+			"http://127.0.0.1:3000",
+			"http://194.59.204.87",
+			"http://194.59.204.87:3000",
+		},
+		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
+		AllowCredentials: true,
+	}))
+
+	// 健康检 ?
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok", "service": "telegrambothub-supervisor"})
+	})
+
+	// API 路由
+	api := r.Group("/api")
+	{
+		// 内部端点（仅 localhost，无需认证） ? Worker 心跳
+		api.POST("/internal/heartbeat", func(c *gin.Context) {
+			// 限制 localhost
+			ip := c.ClientIP()
+			if ip != "127.0.0.1" && ip != "::1" {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+				return
+			}
+			var req botengine.HeartbeatRequest
+			if err := c.ShouldBindJSON(&req); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid"})
+				return
+			}
+			engine.HandleHeartbeat(req)
+			c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		})
+
+		// 认证（无需 token ?
+		authHandler := handlers.NewAuthHandler()
+		api.POST("/auth/register", authHandler.Register)
+		api.POST("/auth/login", authHandler.Login)
+
+		// Handlers（在 authed group 外定义，以便 webhook 也能访问 ?
+		botHandler := handlers.NewBotHandler(engine)
+		planHandler := handlers.NewPlanHandler()
+
+		// 以下路由需要认 ?
+		authed := api.Group("")
+		authed.Use(middleware.AuthMiddleware())
+		{
+			authed.GET("/auth/me", authHandler.Me)
+
+			// Dashboard
+			dashHandler := handlers.NewDashboardHandler(engine)
+			authed.GET("/dashboard/stats", dashHandler.Stats)
+			authed.GET("/dashboard/activity", dashHandler.RecentActivity)
+			authed.GET("/dashboard/trend", dashHandler.MessageTrend)
+			authed.GET("/dashboard/bots", dashHandler.BotStatus)
+
+			// Bots
+			authed.GET("/bots", botHandler.List)
+			authed.POST("/bots", botHandler.Create)
+			authed.DELETE("/bots/:id", botHandler.Delete)
+			authed.GET("/bots/:id/chats", botHandler.GetChats)
+			authed.POST("/bots/:id/chats", botHandler.AddChat)
+			authed.POST("/bots/:id/toggle", botHandler.ToggleStatus)
+			authed.GET("/bots/:id/process", botHandler.GetProcessStatus)
+			authed.POST("/bots/:id/restart", botHandler.RestartBot)
+
+			// Skills
+			skillHandler := handlers.NewSkillHandler(registry)
+			authed.GET("/skills", skillHandler.ListDefinitions)
+			authed.GET("/bots/:id/chats/:chatId/skills", skillHandler.GetInstances)
+			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/toggle", skillHandler.ToggleSkill)
+			authed.PUT("/bots/:id/chats/:chatId/skills/:skillId/config", skillHandler.UpdateConfig)
+
+			// Commands (命令管理 + 按钮面板)
+			cmdHandler := handlers.NewCommandHandler(registry, engine)
+			authed.GET("/bots/:id/chats/:chatId/commands", cmdHandler.GetCommands)
+			authed.PUT("/bots/:id/chats/:chatId/commands", cmdHandler.UpdateCommands)
+			authed.POST("/bots/:id/chats/:chatId/commands/sync", cmdHandler.SyncCommands)
+			authed.GET("/bots/:id/chats/:chatId/button-panel", cmdHandler.GetButtonPanel)
+			authed.PUT("/bots/:id/chats/:chatId/button-panel", cmdHandler.UpdateButtonPanel)
+
+			// Rules (规则引擎)
+			ruleHandler := handlers.NewRuleHandler()
+			authed.GET("/rules", ruleHandler.ListRules)
+			authed.POST("/rules", ruleHandler.CreateRule)
+			authed.PUT("/rules/:id", ruleHandler.UpdateRule)
+			authed.DELETE("/rules/:id", ruleHandler.DeleteRule)
+			authed.POST("/rules/:id/toggle", ruleHandler.ToggleRule)
+			authed.GET("/rules/:id/logs", ruleHandler.GetRuleLogs)
+
+			// API Keys
+			apiKeyHandler := handlers.NewAPIKeyHandler()
+			authed.GET("/api-keys", apiKeyHandler.ListKeys)
+			authed.POST("/api-keys", apiKeyHandler.CreateKey)
+			authed.DELETE("/api-keys/:id", apiKeyHandler.DeleteKey)
+			authed.POST("/api-keys/:id/toggle", apiKeyHandler.ToggleKey)
+
+			// Profile（用户中心）
+			profileHandler := handlers.NewProfileHandler()
+			authed.PUT("/profile/password", profileHandler.ChangePassword)
+			authed.PUT("/profile", profileHandler.UpdateProfile)
+			authed.GET("/profile/usage", profileHandler.GetUsage)
+			authed.GET("/profile/orders", planHandler.GetOrders)
+			authed.POST("/orders", planHandler.CreateOrder)
+		}
+
+		// Plans（无需认证 ?
+		api.GET("/plans", planHandler.GetPlans)
+		api.GET("/payment/configs", planHandler.GetPaymentConfigs)
+
+		// Admin（管理后 ?  ? 需 ? AuthMiddleware + AdminMiddleware ?
+		admin := api.Group("/admin")
+		admin.Use(middleware.AuthMiddleware(), middleware.AdminMiddleware())
+		{
+			adminHandler := handlers.NewAdminHandler()
+			admin.GET("/users", adminHandler.GetUsers)
+			admin.DELETE("/users/:id", adminHandler.DeleteUser)
+			admin.PUT("/users/:id/role", adminHandler.UpdateUserRole)
+			admin.PUT("/users/:id/plan", adminHandler.UpdateUserPlan)
+			admin.GET("/bots", adminHandler.GetAllBots)
+			admin.GET("/stats", adminHandler.GetStats)
+			admin.GET("/settings", adminHandler.GetSettings)
+			admin.PUT("/settings", adminHandler.UpdateSettings)
+			admin.PUT("/plan-features", planHandler.UpdatePlanFeatures)
+			admin.GET("/payment/configs", planHandler.GetPaymentConfigs)
+			admin.PUT("/payment/configs", planHandler.UpdatePaymentConfig)
+			admin.GET("/orders", planHandler.GetOrders)
+		}
+
+		// Webhook（Telegram 回调，无需认证 ?
+		api.POST("/webhook/:botId", botHandler.Webhook)
+	}
+
+	// 启动 HTTP 服务
+	port := cfg.Port
+	log.Printf("🚀 服务启动 ? :%s", port)
+	log.Printf("📊 API 地址: http://localhost:%s/api", port)
+	log.Printf("💡 健康检 ?: http://localhost:%s/health", port)
+
+	if err := r.Run(":" + port); err != nil {
+		log.Fatalf(" ? 服务启动失败: %v", err)
+	}
+
+	fmt.Println("服务已停 ?")
+}

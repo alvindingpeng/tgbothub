@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/telegrambothub/backend/internal/botengine"
+	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/skills"
+	telebot "gopkg.in/telebot.v3"
+)
+
+func main() {
+	botID := os.Getenv("TBH_BOT_ID")
+	encToken := os.Getenv("TBH_BOT_TOKEN_ENC")
+	dbURL := os.Getenv("TBH_DB_URL")
+	redisAddr := os.Getenv("TBH_REDIS_ADDR")
+	encKey := os.Getenv("TBH_ENCRYPTION_KEY")
+	supervisorURL := os.Getenv("TBH_SUPERVISOR_URL")
+
+	if botID == "" || encToken == "" {
+		log.Fatalf("❌ 缺少必要环境变量 TBH_BOT_ID 或 TBH_BOT_TOKEN_ENC")
+	}
+
+	// 1. 初始化加密 & 解密 token
+	middleware.InitEncryption(encKey)
+	token, err := middleware.DecryptToken(encToken)
+	if err != nil {
+		log.Fatalf("❌ Token 解密失败: %v", err)
+	}
+
+	// 2. 连接数据库
+	if err := database.Connect(dbURL); err != nil {
+		log.Fatalf("❌ 数据库连接失败: %v", err)
+	}
+	defer database.Close()
+
+	// 3. 连接 Redis
+	if err := database.ConnectRedis(redisAddr); err != nil {
+		log.Fatalf("❌ Redis 连接失败: %v", err)
+	}
+
+	// 4. 注册技能
+	registry := skills.NewRegistry()
+	skillsToRegister := []skills.Skill{
+		&skills.AntiSpam{},
+		&skills.AntiFlood{},
+		&skills.Captcha{},
+		&skills.Welcome{},
+		&skills.AutoReply{},
+		&skills.WarnSystem{},
+		&skills.Stats{},
+		&skills.Alert{},
+		&skills.AIAssistant{},
+		&skills.TypeLocks{},
+		&skills.ContentFilter{},
+		&skills.Rules{},
+		// 新增技能
+		&skills.ScheduledMessages{},
+		&skills.Reminder{},
+		&skills.Polls{},
+		&skills.CustomCommands{},
+		&skills.AFK{},
+		&skills.Tags{},
+		// 第二批技能
+		&skills.Translation{},
+		&skills.Quotes{},
+		&skills.Lottery{},
+		&skills.RSSFeed{},
+		&skills.Weather{},
+		&skills.Currency{},
+		&skills.AutoCleanup{},
+		&skills.VoiceTranscribe{},
+		&skills.MediaSaver{},
+	}
+	for _, s := range skillsToRegister {
+		if err := registry.Register(s); err != nil {
+			log.Printf("⚠️ 注册技能 %s 失败: %v", s.Manifest().ID, err)
+		}
+	}
+	log.Printf("🧩 已注册 %d 个技能", len(registry.All()))
+
+	// 5. 创建 telebot 实例（LongPoller 模式）
+	tb, err := telebot.NewBot(telebot.Settings{
+		Token: token,
+		Poller: &telebot.LongPoller{
+			Timeout: 10 * time.Second,
+			AllowedUpdates: []string{
+				"message", "edited_message", "channel_post", "edited_channel_post",
+				"inline_query", "chosen_inline_result",
+				"callback_query", "shipping_query", "pre_checkout_query",
+				"poll", "poll_answer",
+				"my_chat_member", "chat_member", "chat_join_request",
+			},
+		},
+	})
+	if err != nil {
+		log.Fatalf("❌ 创建 telebot 失败: %v", err)
+	}
+
+	// 6. 创建 Instance 并注册 handler
+	inst := &botengine.Instance{
+		ID:       botID,
+		Bot:      tb,
+		Registry: registry,
+	}
+	inst.RegisterHandlers()
+
+	// 7. 启动 IPC 服务（随机端口）
+	ipcPort := startIPCServer(inst, botID)
+	log.Printf("📡 IPC 服务监听端口 %d", ipcPort)
+
+	// 8. 启动心跳
+	go startHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort)
+
+	// 9. 优雅关闭
+	go func() {
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+		<-sigCh
+		log.Printf("📥 收到停止信号，正在优雅关闭...")
+		tb.Stop()
+		// 发送最终心跳
+		sendHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort, "stopped")
+		time.Sleep(1 * time.Second)
+		database.Close()
+		os.Exit(0)
+	}()
+
+	// 10. 启动 telebot polling（阻塞）
+	log.Printf("🤖 Bot worker %s 已启动 (username: @%s)", botID, tb.Me.Username)
+	tb.Start()
+	log.Printf("🛑 Bot worker %s polling 已停止", botID)
+}
+
+// startIPCServer 启动 IPC HTTP 服务，返回监听的端口号
+func startIPCServer(inst *botengine.Instance, botID string) int {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("❌ IPC 监听失败: %v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+
+	mux := http.NewServeMux()
+
+	// 健康检查
+	mux.HandleFunc("/ipc/health", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+
+	// 解析群组
+	mux.HandleFunc("/ipc/chat-by-id", func(w http.ResponseWriter, r *http.Request) {
+		var req botengine.IPCChatByIDRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		chat, err := inst.Bot.ChatByID(req.ChatID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		title := chat.Title
+		if title == "" {
+			title = "Telegram Chat"
+		}
+		json.NewEncoder(w).Encode(botengine.IPCChatByIDResponse{
+			ID:    chat.ID,
+			Title: title,
+			Type:  string(chat.Type),
+		})
+	})
+
+	// 同步命令到 Telegram
+	mux.HandleFunc("/ipc/sync-commands", func(w http.ResponseWriter, r *http.Request) {
+		var req botengine.IPCSyncCommandsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		// 同步普通用户命令
+		if len(req.UserCmds) > 0 {
+			params := map[string]interface{}{
+				"commands": req.UserCmds,
+				"scope":    map[string]string{"type": "chat", "chat_id": strconv.FormatInt(req.ChatID, 10)},
+			}
+			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
+				log.Printf("⚠️ 同步普通用户命令失败: %v", err)
+			}
+		}
+
+		// 同步管理员命令
+		if len(req.AdminCmds) > 0 {
+			params := map[string]interface{}{
+				"commands": req.AdminCmds,
+				"scope":    map[string]string{"type": "chat_administrators", "chat_id": strconv.FormatInt(req.ChatID, 10)},
+			}
+			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
+				log.Printf("⚠️ 同步管理员命令失败: %v", err)
+			}
+		}
+
+		json.NewEncoder(w).Encode(botengine.IPCSyncCommandsResponse{
+			Success:   true,
+			Message:   "同步成功",
+			UserCmds:  len(req.UserCmds),
+			AdminCmds: len(req.AdminCmds),
+		})
+	})
+
+	go http.Serve(listener, mux)
+	return port
+}
+
+// startHeartbeat 定期向 supervisor 发送心跳
+func startHeartbeat(supervisorURL, botID string, pid, workerPort int) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		sendHeartbeat(supervisorURL, botID, pid, workerPort, "running")
+	}
+}
+
+func sendHeartbeat(supervisorURL, botID string, pid, workerPort int, status string) {
+	req := botengine.HeartbeatRequest{
+		BotID:      botID,
+		PID:        pid,
+		Status:     status,
+		WorkerPort: workerPort,
+	}
+	body, _ := json.Marshal(req)
+	resp, err := http.Post(supervisorURL+"/api/internal/heartbeat", "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf("⚠️ 心跳发送失败: %v", err)
+		return
+	}
+	resp.Body.Close()
+}
+
+// 避免未使用导入
+var _ = fmt.Sprintf
+var _ = context.Background
