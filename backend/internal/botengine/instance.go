@@ -316,11 +316,12 @@ func (i *Instance) ensureChatRegistered(msg *telebot.Message) {
 	if title == "" {
 		title = "Private Chat"
 	}
+	memberCount := skills.FetchChatMemberCount(i.Bot, msg.Chat.ID, string(msg.Chat.Type))
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, member_count=$5, updated_at=NOW()`,
-		msg.Chat.ID, i.ID, title, string(msg.Chat.Type), 0)
+		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
+		msg.Chat.ID, i.ID, title, string(msg.Chat.Type), memberCount)
 }
 
 // migrateChatID 处理群组从 group 升级为 supergroup 时的 chat_id 迁移
@@ -351,11 +352,12 @@ func (i *Instance) ensureChatRegisteredFromChatMember(chat *telebot.Chat) {
 	if title == "" {
 		title = "Telegram Chat"
 	}
+	memberCount := skills.FetchChatMemberCount(i.Bot, chat.ID, string(chat.Type))
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, updated_at=NOW()`,
-		chat.ID, i.ID, title, string(chat.Type), 0)
+		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
+		chat.ID, i.ID, title, string(chat.Type), memberCount)
 }
 
 // processMyChatMember 处理 my_chat_member 事件

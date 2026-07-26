@@ -253,7 +253,7 @@ func (s *Captcha) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 	}
 
 	// 注册群组
-	EnsureChatRegistered(ctx.BotID, msg.Chat)
+	EnsureChatRegistered(ctx.BotID, msg.Chat, ctx.Bot)
 
 	for _, member := range msg.UsersJoined {
 		// 管理员豁免

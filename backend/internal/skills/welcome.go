@@ -104,7 +104,7 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 	}
 
 	// 注册群组
-	EnsureChatRegistered(ctx.BotID, msg.Chat)
+	EnsureChatRegistered(ctx.BotID, msg.Chat, ctx.Bot)
 
 	// 获取欢迎语模板
 	template := "欢迎 {name} 加入 {chat_title}！"
