@@ -21,22 +21,6 @@ interface NotificationPref {
   enabled: boolean;
 }
 
-const mockKeys: ApiKey[] = [
-  {
-    id: '1',
-    name: 'Production API Key',
-    key_prefix: 'tbh_sk_a1b2c3',
-    created_at: '2026-06-15',
-    last_used_at: undefined,
-  },
-  {
-    id: '2',
-    name: 'Development Key',
-    key_prefix: 'tbh_dev_x1y2z3',
-    created_at: '2026-07-01',
-  },
-];
-
 export default function SettingsPage() {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,6 +30,7 @@ export default function SettingsPage() {
   const [createdKey, setCreatedKey] = useState('');
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const [notifications, setNotifications] = useState<NotificationPref[]>([
     { label: '拦截告警', description: '当消息被拦截时发送通知', enabled: true },
@@ -64,8 +49,9 @@ export default function SettingsPage() {
     try {
       const res = await api.get('/api-keys');
       setKeys(Array.isArray(res.data) ? res.data : []);
-    } catch {
-      setKeys(mockKeys);
+    } catch (e) {
+      setLoadError('⚠️ 加载 API 密钥失败：' + (e instanceof Error ? e.message : '请检查网络或后端服务'));
+      setKeys([]);
     } finally {
       setLoading(false);
     }
@@ -92,20 +78,8 @@ export default function SettingsPage() {
       setShowCreateModal(false);
       setShowKeyModal(true);
       setNewKeyName('');
-    } catch {
-      // Fallback: generate mock key
-      const mockKeyPrefix = 'tbh_sk_' + Math.random().toString(36).substring(2, 10);
-      const mockKeyFull = `tbh_sk_${Math.random().toString(36).substring(2, 18)}${Math.random().toString(36).substring(2, 18)}`;
-      setKeys((prev) => [...prev, {
-        id: Date.now().toString(),
-        name: newKeyName,
-        key_prefix: mockKeyPrefix,
-        created_at: new Date().toISOString().split('T')[0],
-      }]);
-      setCreatedKey(mockKeyFull);
-      setShowCreateModal(false);
-      setShowKeyModal(true);
-      setNewKeyName('');
+    } catch (e) {
+      setError('⚠️ 创建密钥失败：' + (e instanceof Error ? e.message : '请稍后重试'));
     }
   };
 
@@ -139,6 +113,9 @@ export default function SettingsPage() {
       <div className="space-y-6">
         {/* Section 1: API Keys */}
         <div className="bg-card border border-border rounded-card shadow-sm p-5">
+          {loadError && (
+            <div className="mb-4 p-3 rounded-lg bg-danger/10 text-danger text-sm">{loadError}</div>
+          )}
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Key className="w-4 h-4 text-accent" />

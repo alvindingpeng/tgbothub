@@ -28,32 +28,12 @@ const triggerLabel: Record<string, string> = {
   member_leave: '成员离开',
 };
 
-const mockRules: Rule[] = [
-  {
-    id: '1',
-    name: '广告链接自动删除',
-    trigger: 'message',
-    conditions: { type: 'contains_url', ignore_admin: true },
-    actions: { delete_message: true, warn_user: true, warning_text: '请勿发送广告链接' },
-    enabled: true,
-    created_at: '2026-07-01',
-  },
-  {
-    id: '2',
-    name: '新成员欢迎消息',
-    trigger: 'member_join',
-    conditions: { chat_type: 'group' },
-    actions: { send_message: '欢迎加入 {group}！请阅读群规。' },
-    enabled: true,
-    created_at: '2026-07-10',
-  },
-];
-
 export default function AutomationPage() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   // Form state
   const [name, setName] = useState('');
@@ -71,8 +51,9 @@ export default function AutomationPage() {
     try {
       const res = await api.get('/rules');
       setRules(Array.isArray(res.data) ? res.data : []);
-    } catch {
-      setRules(mockRules);
+    } catch (e) {
+      setLoadError('⚠️ 加载规则失败：' + (e instanceof Error ? e.message : '请检查网络或后端服务'));
+      setRules([]);
     } finally {
       setLoading(false);
     }
@@ -119,20 +100,8 @@ export default function AutomationPage() {
       setRules((prev) => [...prev, newRule]);
       setShowModal(false);
       resetForm();
-    } catch {
-      // Fallback: add locally
-      const newRule: Rule = {
-        id: Date.now().toString(),
-        name,
-        trigger,
-        conditions: parsedConditions as Record<string, unknown>,
-        actions: parsedActions as Record<string, unknown>,
-        enabled: false,
-        created_at: new Date().toISOString().split('T')[0],
-      };
-      setRules((prev) => [...prev, newRule]);
-      setShowModal(false);
-      resetForm();
+    } catch (e) {
+      setError('⚠️ 创建规则失败：' + (e instanceof Error ? e.message : '请稍后重试'));
     } finally {
       setCreating(false);
     }
@@ -182,6 +151,9 @@ export default function AutomationPage() {
 
   return (
     <AppShell title="自动化规则" subtitle="Trigger → Condition → Action 可视化编排">
+      {loadError && !loading && (
+        <div className="mb-4 p-3 rounded-lg bg-danger/10 text-danger text-sm">{loadError}</div>
+      )}
       {loading ? (
         <div className="text-sm text-text-muted">加载中...</div>
       ) : rules.length === 0 ? (

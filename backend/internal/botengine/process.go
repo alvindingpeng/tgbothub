@@ -100,8 +100,9 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		"TBH_SUPERVISOR_URL="+pm.supervisorURL,
 	)
 
-	cmd.Stdout = nil // 输出到 journal 通过 systemd
-	cmd.Stderr = nil
+	// 继承父进程(stdout/stderr)，由 systemd 捕获进 journal（此前设为 nil 会被导向 /dev/null，导致 worker 日志丢失）
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动 worker 进程失败: %w", err)

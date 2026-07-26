@@ -117,6 +117,10 @@ func main() {
 	}
 	inst.RegisterHandlers()
 
+	// 6.5 启动独立定时任务调度器 (P1: 主动扫描到期任务，不依赖消息流量)
+	stopScheduler := make(chan struct{})
+	go skills.StartScheduler(botID, tb, database.Pool, database.Redis, stopScheduler)
+
 	// 7. 启动 IPC 服务（随机端口）
 	ipcPort := startIPCServer(inst, botID)
 	log.Printf("📡 IPC 服务监听端口 %d", ipcPort)
@@ -130,6 +134,7 @@ func main() {
 		signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
 		<-sigCh
 		log.Printf("📥 收到停止信号，正在优雅关闭...")
+		close(stopScheduler)
 		tb.Stop()
 		// 发送最终心跳
 		sendHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort, "stopped")

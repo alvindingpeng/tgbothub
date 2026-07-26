@@ -8,6 +8,9 @@ package skills
 // 注意: 与定时消息类似，本技能采用"惰性求值"方式触发提醒。
 // 每次 HandleMessage 被调用时检查是否有到期提醒。
 // 活跃群组延迟很小，不活跃群组可能略有延迟。
+//
+// 持久化: 提醒以 PostgreSQL (reminders 表) 为准，Redis sorted set 作运行时索引。
+// Redis 重启后通过"再水合"机制自动从数据库恢复 (见 ensureHydrated)。
 
 import (
 	"context"
@@ -15,14 +18,17 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	telebot "gopkg.in/telebot.v3"
 )
 
 // ReminderEntry 提醒条目
 type ReminderEntry struct {
+	ID       int64  `json:"id,omitempty"` // 数据库主键，用于持久化删除
 	UserID   int64  `json:"user_id"`
 	Username string `json:"username"`
 	Text     string `json:"text"`
@@ -67,6 +73,9 @@ func (s *Reminder) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 		return nil
 	}
 
+	// 再水合: Redis 重启后从数据库恢复提醒索引
+	s.ensureHydrated(ctx)
+
 	// 惰性求值: 检查并发放到期提醒
 	s.checkAndSendDue(ctx, msg.Chat)
 	return nil
@@ -89,6 +98,10 @@ func (s *Reminder) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) err
 // checkAndSendDue 检查并发送到期的提醒
 // Redis sorted set: reminders:{botID}:{chatID}, score=unix_timestamp, member=JSON{userID, username, text, remind_at}
 func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
+	rMu.Lock()
+	defer rMu.Unlock()
+	// 调度器路径依赖 Redis 运行时索引，确保已从数据库水合（幂等）
+	s.ensureHydrated(ctx)
 	key := s.redisKey(ctx.BotID, ctx.ChatID)
 	cctx := context.Background()
 	now := float64(time.Now().Unix())
@@ -104,6 +117,7 @@ func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
 
 	prefix := getStringConfig(ctx.Config, "reminder_prefix", "⏰ 提醒")
 
+	var sentIDs []int64
 	for _, member := range results {
 		var entry ReminderEntry
 		if err := json.Unmarshal([]byte(member), &entry); err != nil {
@@ -125,11 +139,15 @@ func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
 			_, _ = ctx.Bot.Send(chat, msgText, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 		}
 
+		if entry.ID > 0 {
+			sentIDs = append(sentIDs, entry.ID)
+		}
 		ctx.Logger("sent", "reminder", fmt.Sprintf("提醒已发送给 %s: %s", entry.Username, entry.Text))
 	}
 
-	// 移除已发送的提醒
+	// 移除已发送的提醒（Redis 索引 + 数据库）
 	ctx.Redis.ZRemRangeByScore(cctx, key, "-inf", fmt.Sprintf("%d", int(now)))
+	s.deleteFromDB(ctx, sentIDs)
 }
 
 // parseReminderTime 解析提醒时间参数
@@ -171,6 +189,8 @@ func (s *Reminder) parseReminderTime(arg string) (int64, error) {
 // ============ 命令处理器 ============
 
 func (s *Reminder) handleRemind(c telebot.Context) error {
+	rMu.Lock()
+	defer rMu.Unlock()
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil || msg.Sender == nil {
 		return nil
@@ -208,7 +228,8 @@ func (s *Reminder) handleRemind(c telebot.Context) error {
 		return c.Reply("⚠️ " + err.Error())
 	}
 
-	// 检查数量限制
+	// 再水合后再检查数量限制
+	s.ensureHydrated(skillCtx)
 	maxReminders := getIntConfig(skillCtx.Config, "max_reminders", 20)
 	count := s.getReminderCount(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
 	if count >= int64(maxReminders) {
@@ -223,6 +244,18 @@ func (s *Reminder) handleRemind(c telebot.Context) error {
 		RemindAt: remindAt,
 	}
 
+	// 1. 先持久化到数据库，获取主键 ID（数据库不可用时降级为仅 Redis）
+	if skillCtx.DB != nil {
+		if err := skillCtx.DB.QueryRow(context.Background(),
+			`INSERT INTO reminders (bot_id, chat_id, user_id, username, text, remind_at)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			skillCtx.BotID, skillCtx.ChatID, entry.UserID, entry.Username,
+			entry.Text, entry.RemindAt).Scan(&entry.ID); err != nil {
+			return c.Reply("⚠️ 设置失败: " + err.Error())
+		}
+	}
+
+	// 2. 写入 Redis 运行时索引
 	member, _ := json.Marshal(entry)
 	key := s.redisKey(skillCtx.BotID, skillCtx.ChatID)
 	if err := skillCtx.Redis.ZAdd(context.Background(), key, redis.Z{
@@ -258,6 +291,7 @@ func (s *Reminder) handleList(c telebot.Context) error {
 	}
 
 	// 获取该用户的所有提醒
+	s.ensureHydrated(skillCtx)
 	key := s.redisKey(skillCtx.BotID, skillCtx.ChatID)
 	results, err := skillCtx.Redis.ZRangeWithScores(context.Background(), key, 0, -1).Result()
 	if err != nil || len(results) == 0 {
@@ -310,6 +344,8 @@ func (s *Reminder) handleList(c telebot.Context) error {
 }
 
 func (s *Reminder) handleCancel(c telebot.Context) error {
+	rMu.Lock()
+	defer rMu.Unlock()
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil || msg.Sender == nil {
 		return nil
@@ -331,6 +367,7 @@ func (s *Reminder) handleCancel(c telebot.Context) error {
 	}
 
 	// 获取用户提醒列表
+	s.ensureHydrated(skillCtx)
 	key := s.redisKey(skillCtx.BotID, skillCtx.ChatID)
 	results, err := skillCtx.Redis.ZRangeWithScores(context.Background(), key, 0, -1).Result()
 	if err != nil {
@@ -340,6 +377,7 @@ func (s *Reminder) handleCancel(c telebot.Context) error {
 	// 找到对应序号的用户提醒
 	currentIndex := 0
 	var targetMember string
+	var targetEntry ReminderEntry
 	for _, z := range results {
 		var entry ReminderEntry
 		if err := json.Unmarshal([]byte(z.Member.(string)), &entry); err != nil {
@@ -349,6 +387,7 @@ func (s *Reminder) handleCancel(c telebot.Context) error {
 			currentIndex++
 			if currentIndex == index {
 				targetMember = z.Member.(string)
+				targetEntry = entry
 				break
 			}
 		}
@@ -364,13 +403,71 @@ func (s *Reminder) handleCancel(c telebot.Context) error {
 		return c.Reply("⚠️ 取消失败，请稍后重试")
 	}
 
+	// 同步删除数据库记录
+	if targetEntry.ID > 0 {
+		s.deleteFromDB(skillCtx, []int64{targetEntry.ID})
+	}
+
 	return c.Reply("✅ 提醒已取消")
 }
 
-// ============ Redis 辅助 ============
+// ============ 持久化辅助 (PostgreSQL 为准, Redis 作运行时索引) ============
 
 func (s *Reminder) redisKey(botID string, chatID int64) string {
 	return fmt.Sprintf("reminders:%s:%d", botID, chatID)
+}
+
+func (s *Reminder) hydratedKey(botID string, chatID int64) string {
+	return fmt.Sprintf("reminders:hyd:%s:%d", botID, chatID)
+}
+
+// ensureHydrated 确保 Redis 索引已从数据库恢复。
+// Redis 重启后标记键丢失，触发一次从数据库到 sorted set 的全量重建。
+func (s *Reminder) ensureHydrated(ctx SkillContext) {
+	if ctx.Redis == nil || ctx.DB == nil {
+		return
+	}
+	cctx := context.Background()
+	markerKey := s.hydratedKey(ctx.BotID, ctx.ChatID)
+
+	// SetNX: 标记已存在则说明索引有效，直接返回
+	ok, err := ctx.Redis.SetNX(cctx, markerKey, "1", 0).Result()
+	if err != nil || !ok {
+		return
+	}
+
+	// 首次水合: 从数据库加载全部提醒到 sorted set
+	rows, err := ctx.DB.Query(cctx,
+		`SELECT id, user_id, username, text, remind_at
+		 FROM reminders WHERE bot_id = $1 AND chat_id = $2`,
+		ctx.BotID, ctx.ChatID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	key := s.redisKey(ctx.BotID, ctx.ChatID)
+	for rows.Next() {
+		var entry ReminderEntry
+		if err := rows.Scan(&entry.ID, &entry.UserID, &entry.Username,
+			&entry.Text, &entry.RemindAt); err != nil {
+			continue
+		}
+		member, _ := json.Marshal(entry)
+		_ = ctx.Redis.ZAdd(cctx, key, redis.Z{
+			Score:  float64(entry.RemindAt),
+			Member: string(member),
+		}).Err()
+	}
+}
+
+// deleteFromDB 从数据库删除指定 ID 的提醒
+func (s *Reminder) deleteFromDB(ctx SkillContext, ids []int64) {
+	if ctx.DB == nil || len(ids) == 0 {
+		return
+	}
+	_, _ = ctx.DB.Exec(context.Background(),
+		`DELETE FROM reminders WHERE id = ANY($1)`, ids)
 }
 
 func (s *Reminder) getReminderCount(rdb *redis.Client, botID string, chatID int64) int64 {
@@ -394,4 +491,56 @@ func formatDuration(d time.Duration) string {
 		return fmt.Sprintf("%d小时后", int(d.Hours()))
 	}
 	return fmt.Sprintf("%d天后", int(d.Hours()/24))
+}
+
+// ============ 独立调度器支持 (P1: 摆脱"惰性求值") ============
+
+// rMu 保护提醒的读改写，避免调度器 goroutine 与消息 handler 并发时
+// 对 Redis ZSet / 数据库产生竞态导致重复发送或丢失。
+var rMu sync.Mutex
+
+// TickSendDue 由独立调度器调用：扫描本 bot 所有 chat 中到期的提醒并主动发送。
+func (s *Reminder) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+	if db == nil || rdb == nil || bot == nil {
+		return
+	}
+	ctx := context.Background()
+	now := time.Now().Unix()
+
+	rows, err := db.Query(ctx,
+		`SELECT DISTINCT chat_id FROM reminders WHERE bot_id = $1 AND remind_at <= $2`,
+		botID, now)
+	if err != nil {
+		return
+	}
+	chatIDs := make([]int64, 0)
+	for rows.Next() {
+		var cid int64
+		if err := rows.Scan(&cid); err == nil {
+			chatIDs = append(chatIDs, cid)
+		}
+	}
+	rows.Close()
+
+	if len(chatIDs) == 0 {
+		return
+	}
+
+	cfg := map[string]interface{}{
+		"reminder_prefix": "⏰ 提醒",
+		"max_reminders":   20,
+	}
+	for _, cid := range chatIDs {
+		sk := SkillContext{
+			BotID:  botID,
+			ChatID: cid,
+			Config: cfg,
+			Bot:    bot,
+			DB:     db,
+			Redis:  rdb,
+			Logger: logger,
+		}
+		// checkAndSendDue 内部已加锁并负责 ensureHydrated，这里直接复用即可
+		s.checkAndSendDue(sk, &telebot.Chat{ID: cid})
+	}
 }

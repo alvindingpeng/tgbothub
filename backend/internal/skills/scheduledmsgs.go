@@ -8,6 +8,9 @@ package skills
 // 注意: 本技能采用"惰性求值"方式触发定时消息。即每次 HandleMessage 被调用时，
 // 检查是否有到期的定时任务。活跃群组中消息频繁，延迟很小；不活跃群组可能略有延迟。
 // 这是因为 Skill 接口没有 Init/Start 生命周期钩子，无法启动独立后台 goroutine。
+//
+// 持久化: 任务以 PostgreSQL (scheduled_messages 表) 为准，Redis 仅作读缓存。
+// Redis 重启/丢失后首次访问会自动从数据库恢复缓存，数据不再丢失。
 
 import (
 	"context"
@@ -15,8 +18,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	telebot "gopkg.in/telebot.v3"
 )
@@ -67,7 +72,7 @@ func (s *ScheduledMessages) Commands() []SkillCommand {
 // ============ 消息处理（惰性求值） ============
 
 func (s *ScheduledMessages) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
-	if msg == nil || msg.Chat == nil || ctx.Redis == nil {
+	if msg == nil || msg.Chat == nil || (ctx.Redis == nil && ctx.DB == nil) {
 		return nil
 	}
 
@@ -92,18 +97,13 @@ func (s *ScheduledMessages) HandleMemberLeave(ctx SkillContext, msg *telebot.Mes
 
 // checkAndSendDue 检查并发送到期的定时消息
 func (s *ScheduledMessages) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
-	key := s.redisKey(ctx.BotID, ctx.ChatID)
-	cctx := context.Background()
+	schedMu.Lock()
+	defer schedMu.Unlock()
 	now := time.Now().Unix()
 
-	// 读取所有定时任务
-	data, err := ctx.Redis.Get(cctx, key).Result()
-	if err != nil {
-		return
-	}
-
-	var tasks []ScheduledMessage
-	if err := json.Unmarshal([]byte(data), &tasks); err != nil {
+	// 读取所有定时任务（Redis 缓存优先，未命中回源数据库）
+	tasks := s.loadTasks(ctx)
+	if len(tasks) == 0 {
 		return
 	}
 
@@ -123,8 +123,10 @@ func (s *ScheduledMessages) checkAndSendDue(ctx SkillContext, chat *telebot.Chat
 				next := s.calcNextRun(tasks[i].TimeType, tasks[i].TimeValue, ctx.Config)
 				if next > 0 {
 					tasks[i].NextRun = next
-					changed = true
+				} else {
+					tasks[i].NextRun = 0 // 无法计算下次时间，移除
 				}
+				changed = true
 			}
 
 			ctx.Logger("sent", "scheduled-messages", fmt.Sprintf("定时消息已发送: %s", tasks[i].Text))
@@ -133,20 +135,27 @@ func (s *ScheduledMessages) checkAndSendDue(ctx SkillContext, chat *telebot.Chat
 
 	if changed {
 		// 移除已完成的 one-time 任务
-		var kept []ScheduledMessage
+		kept := make([]ScheduledMessage, 0, len(tasks))
 		for _, t := range tasks {
 			if t.NextRun > 0 {
 				kept = append(kept, t)
 			}
 		}
-
-		if len(kept) == 0 {
-			ctx.Redis.Del(cctx, key)
-		} else {
-			jsonData, _ := json.Marshal(kept)
-			ctx.Redis.Set(cctx, key, jsonData, 0)
-		}
+		s.persistTasks(ctx, kept)
 	}
+}
+
+// removeTaskAt 移除指定序号（1-based）的任务，返回新切片和被移除的任务。
+// index 越界时返回原切片和 nil。
+func removeTaskAt(tasks []ScheduledMessage, index int) ([]ScheduledMessage, *ScheduledMessage) {
+	if index < 1 || index > len(tasks) {
+		return tasks, nil
+	}
+	removed := tasks[index-1]
+	out := make([]ScheduledMessage, 0, len(tasks)-1)
+	out = append(out, tasks[:index-1]...)
+	out = append(out, tasks[index:]...)
+	return out, &removed
 }
 
 // calcNextRun 计算下次运行时间 (unix timestamp)
@@ -269,6 +278,8 @@ func (s *ScheduledMessages) parseTimeArg(arg string, config map[string]interface
 // ============ 命令处理器 ============
 
 func (s *ScheduledMessages) handleAdd(c telebot.Context) error {
+	schedMu.Lock()
+	defer schedMu.Unlock()
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil {
 		return nil
@@ -278,7 +289,7 @@ func (s *ScheduledMessages) handleAdd(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
@@ -311,7 +322,7 @@ func (s *ScheduledMessages) handleAdd(c telebot.Context) error {
 
 	// 检查数量限制
 	maxScheduled := getIntConfig(skillCtx.Config, "max_scheduled", 10)
-	tasks := s.loadTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	tasks := s.loadTasks(skillCtx)
 	if len(tasks) >= maxScheduled {
 		return c.Reply(fmt.Sprintf("⚠️ 已达到最大定时任务数 (%d)", maxScheduled))
 	}
@@ -328,7 +339,7 @@ func (s *ScheduledMessages) handleAdd(c telebot.Context) error {
 	}
 	tasks = append(tasks, task)
 
-	if err := s.saveTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, tasks); err != nil {
+	if err := s.persistTasks(skillCtx, tasks); err != nil {
 		return c.Reply("⚠️ 保存失败: " + err.Error())
 	}
 
@@ -362,11 +373,11 @@ func (s *ScheduledMessages) handleList(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
-	tasks := s.loadTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	tasks := s.loadTasks(skillCtx)
 	if len(tasks) == 0 {
 		return c.Reply("📭 暂无定时消息\n使用 `/sched_add` 添加", &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 	}
@@ -399,6 +410,8 @@ func (s *ScheduledMessages) handleList(c telebot.Context) error {
 }
 
 func (s *ScheduledMessages) handleRemove(c telebot.Context) error {
+	schedMu.Lock()
+	defer schedMu.Unlock()
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil {
 		return nil
@@ -408,7 +421,7 @@ func (s *ScheduledMessages) handleRemove(c telebot.Context) error {
 	}
 
 	skillCtx := getSkillCtx(c)
-	if skillCtx.Redis == nil {
+	if skillCtx.Redis == nil && skillCtx.DB == nil {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
@@ -422,20 +435,19 @@ func (s *ScheduledMessages) handleRemove(c telebot.Context) error {
 		return c.Reply("⚠️ 请输入有效的序号")
 	}
 
-	tasks := s.loadTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	tasks := s.loadTasks(skillCtx)
 	if index > len(tasks) {
 		return c.Reply(fmt.Sprintf("⚠️ 序号超出范围，当前共 %d 条定时消息", len(tasks)))
 	}
 
-	removed := tasks[index-1]
-	tasks = append(tasks[:index-1], tasks[index-1:]...)
+	// P0 修复: 原实现 append(tasks[:index-1], tasks[index-1:]...) 不会删除元素
+	tasks, removed := removeTaskAt(tasks, index)
+	if removed == nil {
+		return c.Reply("⚠️ 请输入有效的序号")
+	}
 
-	if len(tasks) == 0 {
-		skillCtx.Redis.Del(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID))
-	} else {
-		if err := s.saveTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, tasks); err != nil {
-			return c.Reply("⚠️ 删除失败: " + err.Error())
-		}
+	if err := s.persistTasks(skillCtx, tasks); err != nil {
+		return c.Reply("⚠️ 删除失败: " + err.Error())
 	}
 
 	return c.Reply(fmt.Sprintf("✅ 已删除定时消息:\n%s", escapeMarkdown(removed.Text)),
@@ -453,8 +465,8 @@ func (s *ScheduledMessages) handleStatus(c telebot.Context) error {
 	maxScheduled := getIntConfig(skillCtx.Config, "max_scheduled", 10)
 
 	taskCount := 0
-	if skillCtx.Redis != nil {
-		tasks := s.loadTasks(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	if skillCtx.Redis != nil || skillCtx.DB != nil {
+		tasks := s.loadTasks(skillCtx)
 		taskCount = len(tasks)
 	}
 
@@ -471,32 +483,108 @@ func (s *ScheduledMessages) handleStatus(c telebot.Context) error {
 	return c.Reply(text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 }
 
-// ============ Redis 辅助 ============
+// ============ 持久化层 (PostgreSQL 为准, Redis 作缓存) ============
 
 func (s *ScheduledMessages) redisKey(botID string, chatID int64) string {
 	return fmt.Sprintf("sched:%s:%d", botID, chatID)
 }
 
-func (s *ScheduledMessages) loadTasks(rdb *redis.Client, botID string, chatID int64) []ScheduledMessage {
-	key := s.redisKey(botID, chatID)
-	data, err := rdb.Get(context.Background(), key).Result()
-	if err != nil {
-		return nil
+// loadTasks 读取任务: Redis 缓存优先; 未命中则回源数据库并重建缓存。
+// 空列表也会以 "[]" 形式缓存，避免每条消息都打到数据库。
+func (s *ScheduledMessages) loadTasks(ctx SkillContext) []ScheduledMessage {
+	cctx := context.Background()
+	key := s.redisKey(ctx.BotID, ctx.ChatID)
+
+	// 1. Redis 缓存
+	if ctx.Redis != nil {
+		if data, err := ctx.Redis.Get(cctx, key).Result(); err == nil {
+			var tasks []ScheduledMessage
+			if json.Unmarshal([]byte(data), &tasks) == nil {
+				return tasks
+			}
+		}
 	}
-	var tasks []ScheduledMessage
-	if err := json.Unmarshal([]byte(data), &tasks); err != nil {
-		return nil
+
+	// 2. 回源数据库
+	tasks := s.loadTasksFromDB(ctx)
+
+	// 3. 重建缓存（含空列表）
+	if ctx.Redis != nil {
+		if jsonData, err := json.Marshal(tasks); err == nil {
+			_ = ctx.Redis.Set(cctx, key, jsonData, 0).Err()
+		}
 	}
 	return tasks
 }
 
-func (s *ScheduledMessages) saveTasks(rdb *redis.Client, botID string, chatID int64, tasks []ScheduledMessage) error {
-	key := s.redisKey(botID, chatID)
-	jsonData, err := json.Marshal(tasks)
-	if err != nil {
-		return err
+// loadTasksFromDB 从数据库读取本群组全部定时任务
+func (s *ScheduledMessages) loadTasksFromDB(ctx SkillContext) []ScheduledMessage {
+	tasks := []ScheduledMessage{}
+	if ctx.DB == nil {
+		return tasks
 	}
-	return rdb.Set(context.Background(), key, jsonData, 0).Err()
+	rows, err := ctx.DB.Query(context.Background(),
+		`SELECT id, text, time_type, time_value, next_run, created_by, created_at
+		 FROM scheduled_messages
+		 WHERE bot_id = $1 AND chat_id = $2
+		 ORDER BY created_at`, ctx.BotID, ctx.ChatID)
+	if err != nil {
+		return tasks
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t ScheduledMessage
+		if err := rows.Scan(&t.ID, &t.Text, &t.TimeType, &t.TimeValue,
+			&t.NextRun, &t.CreatedBy, &t.CreatedAt); err != nil {
+			continue
+		}
+		tasks = append(tasks, t)
+	}
+	return tasks
+}
+
+// persistTasks 全量写入数据库并刷新 Redis 缓存。
+// 单群组任务数上限 50，全量重写实现简单且原子（事务内 delete + insert）。
+func (s *ScheduledMessages) persistTasks(ctx SkillContext, tasks []ScheduledMessage) error {
+	cctx := context.Background()
+
+	// 1. 写数据库（事务全量重写）
+	if ctx.DB != nil {
+		tx, err := ctx.DB.Begin(cctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(cctx)
+
+		if _, err := tx.Exec(cctx,
+			`DELETE FROM scheduled_messages WHERE bot_id = $1 AND chat_id = $2`,
+			ctx.BotID, ctx.ChatID); err != nil {
+			return err
+		}
+		for _, t := range tasks {
+			if _, err := tx.Exec(cctx,
+				`INSERT INTO scheduled_messages
+				 (id, bot_id, chat_id, text, time_type, time_value, next_run, created_by, created_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				t.ID, ctx.BotID, ctx.ChatID, t.Text, t.TimeType, t.TimeValue,
+				t.NextRun, t.CreatedBy, t.CreatedAt); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(cctx); err != nil {
+			return err
+		}
+	}
+
+	// 2. 刷新缓存（含空列表，避免缓存穿透）
+	if ctx.Redis != nil {
+		jsonData, err := json.Marshal(tasks)
+		if err != nil {
+			return err
+		}
+		return ctx.Redis.Set(cctx, s.redisKey(ctx.BotID, ctx.ChatID), jsonData, 0).Err()
+	}
+	return nil
 }
 
 func (s *ScheduledMessages) getTimezone(config map[string]interface{}) *time.Location {
@@ -519,4 +607,66 @@ func getSkillCtx(c telebot.Context) SkillContext {
 	}
 	skillCtx, _ := val.(SkillContext)
 	return skillCtx
+}
+
+// ============ 独立调度器支持 (P1: 摆脱"惰性求值") ============
+
+// schedMu 保护定时消息的读改写，避免调度器 goroutine 与消息 handler 并发时
+// 对全量重写 (DELETE+INSERT) 产生竞态导致任务丢失。
+var schedMu sync.Mutex
+
+// defaultSchedulerConfig 调度器使用的默认配置。timezone 用于 daily/weekly 的
+// 下次运行时间计算。各群组的自定义 timezone 暂以默认值处理。
+func defaultSchedulerConfig() map[string]interface{} {
+	return map[string]interface{}{
+		"timezone":      "Asia/Shanghai",
+		"max_scheduled": 10,
+	}
+}
+
+// TickSendDue 由独立调度器调用：扫描本 bot 所有 chat 中到期的定时消息并主动发送。
+// 不再依赖"消息到达"才触发，保证不活跃群组也能按时送达。发送/持久化逻辑复用
+// checkAndSendDue，确保调度器与消息 handler 行为完全一致。
+func (s *ScheduledMessages) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+	if db == nil || bot == nil {
+		return
+	}
+	ctx := context.Background()
+	now := time.Now().Unix()
+
+	// 1. 找出所有存在到期任务的 chat（DISTINCT，避免重复处理）
+	rows, err := db.Query(ctx,
+		`SELECT DISTINCT chat_id FROM scheduled_messages
+		 WHERE bot_id = $1 AND next_run > 0 AND next_run <= $2`,
+		botID, now)
+	if err != nil {
+		return
+	}
+	chatIDs := make([]int64, 0)
+	for rows.Next() {
+		var cid int64
+		if err := rows.Scan(&cid); err == nil {
+			chatIDs = append(chatIDs, cid)
+		}
+	}
+	rows.Close()
+
+	if len(chatIDs) == 0 {
+		return
+	}
+
+	cfg := defaultSchedulerConfig()
+	for _, cid := range chatIDs {
+		// 复用既有发送/持久化逻辑：用临时 SkillContext 包裹该 chat
+		sk := SkillContext{
+			BotID:  botID,
+			ChatID: cid,
+			Config: cfg,
+			Bot:    bot,
+			DB:     db,
+			Redis:  rdb,
+			Logger: logger,
+		}
+		s.checkAndSendDue(sk, &telebot.Chat{ID: cid})
+	}
 }
