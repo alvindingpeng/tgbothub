@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
@@ -77,7 +79,7 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 		return nil
 	}
 
-	if ctx.Bot == nil {
+	if ctx.Bot == nil || cb.Sender == nil {
 		return nil
 	}
 
@@ -86,19 +88,25 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	if len(parts) < 3 {
 		return nil
 	}
+	chatID, err1 := strconv.ParseInt(parts[1], 10, 64)
+	expectedUserID, err2 := strconv.ParseInt(parts[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
 
-	// 验证用户身份
-	senderID := cb.Sender.ID
-	expectedUserID := parts[2]
+	// 校验点击者就是被要求确认的用户（防止他人代点）
+	if cb.Sender.ID != expectedUserID {
+		return nil
+	}
 
-	// 在回调中无法直接比较 int 和 string，但可以通过 context 获取
-	_ = senderID
-	_ = expectedUserID
+	// 标记已确认：清除待确认状态（让超时踢人定时器失效）
+	key := fmt.Sprintf("rules:accept:%d:%d", chatID, expectedUserID)
+	if ctx.Redis != nil {
+		ctx.Redis.Del(context.Background(), key)
+	}
 
-	// 删除确认消息
+	// 删除确认消息并提示已确认
 	_ = ctx.Bot.Delete(cb.Message)
-
-	// 发送确认成功通知
 	displayName := GetUserDisplayName(cb.Sender)
 	_, _ = ctx.Bot.Send(cb.Message.Chat, fmt.Sprintf("✅ %s 已确认阅读群规", displayName))
 
@@ -151,18 +159,52 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 		return err
 	}
 
-	// 自动删除欢迎消息
+	// 强制确认：记录待确认状态，超时未确认则踢出
+	if forceAccept {
+		acceptTimeout := 5
+		if at, ok := ctx.Config["accept_timeout"].(float64); ok && int(at) > 0 {
+			acceptTimeout = int(at)
+		}
+		linkWarn, _ := ctx.Config["link_warn_system"].(bool)
+		key := fmt.Sprintf("rules:accept:%d:%d", msg.Chat.ID, msg.Sender.ID)
+		if ctx.Redis != nil {
+			ctx.Redis.Set(context.Background(), key, "1", time.Duration(acceptTimeout)*time.Minute)
+		}
+		chat := msg.Chat
+		user := msg.Sender
+		bot := ctx.Bot
+		go func() {
+			time.AfterFunc(time.Duration(acceptTimeout)*time.Minute, func() {
+				confirmed := true
+				if ctx.Redis != nil {
+					if n, rerr := ctx.Redis.Exists(context.Background(), key).Result(); rerr == nil && n == 0 {
+						confirmed = false
+					} else if rerr == nil {
+						ctx.Redis.Del(context.Background(), key)
+					}
+				}
+				if confirmed {
+					return
+				}
+				// 超时未确认 → 踢出群组（封禁后立刻解封实现“踢人”效果）
+				bot.Ban(chat, &telebot.ChatMember{User: user}, false)
+				bot.Unban(chat, user, false)
+				if linkWarn {
+					bot.Send(chat, fmt.Sprintf("⚠️ %s 未在 %d 分钟内确认群规，已被移出群组。", displayName, acceptTimeout))
+				}
+				ctx.Logger("accept_timeout", "rules", fmt.Sprintf("用户 %s 超时未确认群规，已踢出", displayName))
+			})
+		}()
+	}
+
+	// 自动删除欢迎消息（clean_after 秒后）
 	cleanAfter := 0
 	if ca, ok := ctx.Config["clean_after"].(float64); ok {
 		cleanAfter = int(ca)
 	}
 	if cleanAfter > 0 && sentMsg != nil {
 		go func() {
-			// 使用简单的延迟删除
-			// time.Sleep 在 goroutine 中可用
-			for i := 0; i < cleanAfter; i++ {
-				// 简单的等待实现
-			}
+			time.Sleep(time.Duration(cleanAfter) * time.Second)
 			_ = ctx.Bot.Delete(sentMsg)
 		}()
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/middleware"
 )
 
 // ProcessStatus 进程状态类型
@@ -99,6 +101,16 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		"TBH_ENCRYPTION_KEY="+encKey,
 		"TBH_SUPERVISOR_URL="+pm.supervisorURL,
 	)
+
+	// Webhook 模式：若配置了 BOT_WEBHOOK_DOMAIN，则通知 worker 不走 Long Polling，
+	// 并异步向 Telegram 注册 Webhook 回调地址（更新由 Supervisor 转发给 worker）
+	webhookDomain := os.Getenv("BOT_WEBHOOK_DOMAIN")
+	if webhookDomain != "" {
+		cmd.Env = append(cmd.Environ(), "TBH_WEBHOOK_MODE=1")
+		if rawToken, derr := middleware.DecryptToken(encToken); derr == nil {
+			go setTelegramWebhook(rawToken, webhookDomain, os.Getenv("WEBHOOK_SECRET"), botID)
+		}
+	}
 
 	// 继承父进程(stdout/stderr)，由 systemd 捕获进 journal（此前设为 nil 会被导向 /dev/null，导致 worker 日志丢失）
 	cmd.Stdout = os.Stdout
@@ -201,6 +213,12 @@ func (pm *ProcessManager) autoRestart(proc *BotProcess) {
 // stopProcess 停止单个进程（内部方法，不持锁）
 func (pm *ProcessManager) stopProcess(proc *BotProcess) {
 	proc.Status = StatusStopped
+	// Webhook 模式下，停止前撤销 Telegram Webhook，避免回调继续发往已停止的实例
+	if os.Getenv("BOT_WEBHOOK_DOMAIN") != "" {
+		if rawToken, derr := middleware.DecryptToken(proc.EncToken); derr == nil {
+			deleteTelegramWebhook(rawToken)
+		}
+	}
 	if proc.Cmd != nil && proc.Cmd.Process != nil {
 		proc.Cmd.Process.Signal(syscall.SIGTERM)
 		// 等待最多 10 秒
@@ -419,6 +437,51 @@ func (pm *ProcessManager) IPCSyncCommands(botID string, req IPCSyncCommandsReque
 		return nil, err
 	}
 	return &result, nil
+}
+
+// ============ Telegram Webhook 注册（仅 Webhook 模式使用） ============
+
+func setTelegramWebhook(token, domain, secret, botID string) {
+	if token == "" || domain == "" {
+		return
+	}
+	payload := map[string]interface{}{
+		"url":                  fmt.Sprintf("https://%s/webhook/%s", domain, botID),
+		"drop_pending_updates": true,
+		"allowed_updates": []string{
+			"message", "edited_message", "channel_post", "edited_channel_post",
+			"callback_query", "my_chat_member", "chat_member", "chat_join_request",
+		},
+	}
+	if secret != "" {
+		payload["secret_token"] = secret
+	}
+	postTelegramWebhook(fmt.Sprintf("https://api.telegram.org/bot%s/setWebhook", token), payload)
+}
+
+func deleteTelegramWebhook(token string) {
+	if token == "" {
+		return
+	}
+	postTelegramWebhook(
+		fmt.Sprintf("https://api.telegram.org/bot%s/deleteWebhook", token),
+		map[string]interface{}{"drop_pending_updates": false},
+	)
+}
+
+func postTelegramWebhook(url string, payload map[string]interface{}) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf("⚠️ Telegram Webhook API 调用失败: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	log.Printf("🌐 Telegram Webhook API %s -> %s", url, string(respBody))
 }
 
 // 避免未使用导入

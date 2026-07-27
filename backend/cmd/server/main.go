@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -91,7 +92,7 @@ func main() {
 	// 初始 ? Bot 引擎（Supervisor 模式 ?
 	workerBin := os.Getenv("TBH_WORKER_BIN")
 	if workerBin == "" {
-		workerBin = "/opt/telegrambothub-native/bot-worker"
+		workerBin = "/opt/telegrambothub/bin/bot-worker"
 	}
 	supervisorURL := "http://127.0.0.1:" + cfg.Port
 	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
@@ -108,14 +109,21 @@ func main() {
 	}
 	r := gin.Default()
 
-	// CORS
+	// CORS：优先读取环境变量 CORS_ORIGINS（逗号分隔），未配置时默认允许本地及部署服务器
+	allowedOrigins := []string{"http://localhost:3000", "http://127.0.0.1:3000"}
+	if env := os.Getenv("CORS_ORIGINS"); env != "" {
+		for _, o := range strings.Split(env, ",") {
+			o = strings.TrimSpace(o)
+			if o != "" {
+				allowedOrigins = append(allowedOrigins, o)
+			}
+		}
+	} else {
+		// 默认部署服务器（可通过 CORS_ORIGINS 覆盖）
+		allowedOrigins = append(allowedOrigins, "http://194.59.204.87", "http://194.59.204.87:3000")
+	}
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{
-			"http://localhost:3000",
-			"http://127.0.0.1:3000",
-			"http://194.59.204.87",
-			"http://194.59.204.87:3000",
-		},
+		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		AllowCredentials: true,

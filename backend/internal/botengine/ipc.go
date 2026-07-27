@@ -48,3 +48,35 @@ type IPCSyncCommandsResponse struct {
 	UserCmds  int    `json:"user_cmds"`
 	AdminCmds int    `json:"admin_cmds"`
 }
+
+// ForwardWebhook Supervisor → Worker：将 Telegram Webhook 原始更新转发给 worker
+// 由 worker 的 /ipc/webhook 端点接收并喂给 telebot.ProcessUpdate 处理
+func (pm *ProcessManager) ForwardWebhook(botID string, body []byte) error {
+	pm.mu.RLock()
+	proc, ok := pm.processes[botID]
+	pm.mu.RUnlock()
+	if !ok || proc.WorkerPort == 0 {
+		return fmt.Errorf("bot 未运行或 IPC 端口未知")
+	}
+
+	resp, err := http.Post(
+		fmt.Sprintf("http://127.0.0.1:%d/ipc/webhook", proc.WorkerPort),
+		"application/json",
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return fmt.Errorf("IPC 转发失败: %w", err)
+	}
+	defer resp.Body.Close()
+	return nil
+}
+
+// GetWorkerPort 返回 bot 的 worker IPC 端口
+func (pm *ProcessManager) GetWorkerPort(botID string) int {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	if proc, ok := pm.processes[botID]; ok {
+		return proc.WorkerPort
+	}
+	return 0
+}

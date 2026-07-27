@@ -143,8 +143,13 @@ func main() {
 		os.Exit(0)
 	}()
 
-	// 10. 启动 telebot polling（阻塞）
-	log.Printf("🤖 Bot worker %s 已启动 (username: @%s)", botID, tb.Me.Username)
+	// 10. 启动 telebot（Webhook 模式不启用 Long Polling，更新由 Supervisor 转发）
+	webhookMode := os.Getenv("TBH_WEBHOOK_MODE") == "1"
+	if webhookMode {
+		log.Printf("🌐 Bot worker %s 以 Webhook 模式运行（更新由 Supervisor 转发至本进程）", botID)
+		select {}
+	}
+	log.Printf("🤖 Bot worker %s 已启动 (Long Polling) username: @%s", botID, tb.Me.Username)
 	tb.Start()
 	log.Printf("🛑 Bot worker %s polling 已停止", botID)
 }
@@ -223,6 +228,18 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			UserCmds:  len(req.UserCmds),
 			AdminCmds: len(req.AdminCmds),
 		})
+	})
+
+	// 接收 Supervisor 转发的 Telegram Webhook 更新
+	mux.HandleFunc("/ipc/webhook", func(w http.ResponseWriter, r *http.Request) {
+		var update telebot.Update
+		if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		inst.Bot.ProcessUpdate(update)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
 	})
 
 	go http.Serve(listener, mux)

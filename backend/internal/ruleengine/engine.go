@@ -115,6 +115,25 @@ func (e *Engine) EvaluateMemberJoin(ctx context.Context, rule Rule, msg *telebot
 	return true, nil
 }
 
+// EvaluateMemberLeave 评估成员退出事件
+func (e *Engine) EvaluateMemberLeave(ctx context.Context, rule Rule, msg *telebot.Message) (bool, error) {
+	if !rule.Enabled || rule.Trigger.Type != TriggerMemberLeave {
+		return false, nil
+	}
+
+	for _, cond := range rule.Conditions {
+		matched, err := e.evaluateCondition(cond, msg)
+		if err != nil {
+			return false, err
+		}
+		if !matched {
+			return false, nil
+		}
+	}
+
+	return true, nil
+}
+
 // ExecuteActions 执行规则动作
 func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Message) []string {
 	var results []string

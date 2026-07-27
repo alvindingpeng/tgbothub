@@ -58,6 +58,11 @@ func (i *Instance) RegisterHandlers() {
 		go i.processUserJoin(c.Message())
 		return nil
 	})
+	// 退群
+	i.Bot.Handle(telebot.OnUserLeft, func(c telebot.Context) error {
+		go i.processUserLeave(c.Message())
+		return nil
+	})
 	// 回调
 	i.Bot.Handle(telebot.OnCallback, func(c telebot.Context) error {
 		go i.processCallback(c.Callback())
@@ -241,6 +246,68 @@ func (i *Instance) processUserJoin(msg *telebot.Message) {
 		i.safeHandle("入群", si.SkillID, func() error {
 			return skill.HandleMemberJoin(ctx, msg)
 		})
+	}
+
+	// 执行规则引擎「成员入群」触发型规则
+	i.evaluateMemberRules(msg, ruleengine.TriggerMemberJoin)
+}
+
+func (i *Instance) processUserLeave(msg *telebot.Message) {
+	if msg.Chat == nil {
+		return
+	}
+	i.ensureChatRegistered(msg)
+	// 执行规则引擎「成员退群」触发型规则
+	i.evaluateMemberRules(msg, ruleengine.TriggerMemberLeave)
+}
+
+// evaluateMemberRules 执行「成员入群/退群」触发型自动化规则
+func (i *Instance) evaluateMemberRules(msg *telebot.Message, triggerType string) {
+	if msg.Chat == nil {
+		return
+	}
+	// 入群/退群事件里被操作的成员在 msg.User，确保规则条件能读到其信息
+	if msg.Sender == nil && msg.User != nil {
+		msg.Sender = msg.User
+	}
+
+	rules, err := ruleengine.LoadRules(context.Background(), database.Pool, i.ID, msg.Chat.ID)
+	if err != nil {
+		log.Printf("⚠️ 加载规则失败: %v", err)
+		return
+	}
+
+	engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
+	for _, rule := range rules {
+		var matched bool
+		if triggerType == ruleengine.TriggerMemberJoin {
+			matched, _ = engine.EvaluateMemberJoin(context.Background(), rule, msg)
+		} else {
+			matched, _ = engine.EvaluateMemberLeave(context.Background(), rule, msg)
+		}
+		if !matched {
+			continue
+		}
+
+		results := engine.ExecuteActions(context.Background(), rule, msg)
+		actionTaken := "matched"
+		for _, r := range results {
+			actionTaken += "; " + r
+		}
+
+		username := ""
+		userID := int64(0)
+		if msg.Sender != nil {
+			userID = msg.Sender.ID
+			if msg.Sender.Username != "" {
+				username = "@" + msg.Sender.Username
+			} else {
+				username = msg.Sender.FirstName
+			}
+		}
+		ruleengine.LogRuleExecution(context.Background(), database.Pool,
+			rule.ID, i.ID, msg.Chat.ID, userID, username,
+			triggerType, true, actionTaken, "")
 	}
 }
 

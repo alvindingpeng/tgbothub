@@ -462,6 +462,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 }
 
 // Webhook 处理 Telegram Webhook 回调
+// 收到 Telegram 推送的更新后，转发给对应 bot worker 的 IPC 端点由其处理
 func (h *BotHandler) Webhook(c *gin.Context) {
 	// 验证 Webhook Secret Token（如果配置了）
 	secret := os.Getenv("WEBHOOK_SECRET")
@@ -474,6 +475,17 @@ func (h *BotHandler) Webhook(c *gin.Context) {
 	}
 
 	botID := c.Param("botId")
-	// Webhook 模式由 telebot 内部处理，这里仅做路由
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		Error(c, http.StatusBadRequest, "读取请求体失败")
+		return
+	}
+
+	if err := h.engine.ForwardWebhook(botID, body); err != nil {
+		log.Printf("⚠️ Webhook 转发失败 bot=%s: %v", botID, err)
+		c.JSON(http.StatusBadGateway, gin.H{"ok": false, "error": err.Error()})
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{"ok": true, "bot_id": botID})
 }

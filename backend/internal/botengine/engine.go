@@ -52,6 +52,16 @@ func (e *Engine) HandleHeartbeat(req HeartbeatRequest) {
 	e.pm.HandleHeartbeat(req)
 }
 
+// GetWorkerPort 返回某个 bot worker 的 IPC 端口（用于 Webhook 转发）
+func (e *Engine) GetWorkerPort(botID string) int {
+	return e.pm.GetWorkerPort(botID)
+}
+
+// ForwardWebhook 将 Telegram Webhook 更新转发给对应 worker 的 IPC 端点
+func (e *Engine) ForwardWebhook(botID string, body []byte) error {
+	return e.pm.ForwardWebhook(botID, body)
+}
+
 // IPCChatByID 通过 IPC 解析群组
 func (e *Engine) IPCChatByID(botID string, chatID int64) (*IPCChatByIDResponse, error) {
 	return e.pm.IPCChatByID(botID, chatID)
