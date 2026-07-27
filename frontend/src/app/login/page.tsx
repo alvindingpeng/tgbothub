@@ -24,7 +24,7 @@ export default function LoginPage() {
       } else {
         await register({ email, password, name });
       }
-      router.push('/');
+      router.push('/bots');
     } catch (err: unknown) {
       const data = (err as { response?: { data?: { error?: string; message?: string } } })?.response?.data;
       const msg = data?.error || data?.message || '操作失败，请重试';
