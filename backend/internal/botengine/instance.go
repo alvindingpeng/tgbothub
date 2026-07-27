@@ -266,9 +266,13 @@ func (i *Instance) evaluateMemberRules(msg *telebot.Message, triggerType string)
 	if msg.Chat == nil {
 		return
 	}
-	// 入群/退群事件里被操作的成员在 msg.User，确保规则条件能读到其信息
-	if msg.Sender == nil && msg.User != nil {
-		msg.Sender = msg.User
+	// 入群/退群事件里被操作的成员在 UserJoined/UserLeft，确保规则条件能读到其信息
+	if msg.Sender == nil {
+		if triggerType == ruleengine.TriggerMemberJoin && msg.UserJoined != nil {
+			msg.Sender = msg.UserJoined
+		} else if triggerType == ruleengine.TriggerMemberLeave && msg.UserLeft != nil {
+			msg.Sender = msg.UserLeft
+		}
 	}
 
 	rules, err := ruleengine.LoadRules(context.Background(), database.Pool, i.ID, msg.Chat.ID)

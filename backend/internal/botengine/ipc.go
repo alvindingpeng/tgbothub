@@ -1,5 +1,11 @@
 package botengine
 
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+)
+
 // IPC 协议类型 — Supervisor 与 Bot Worker 之间的通信
 
 // HeartbeatRequest Worker → Supervisor 心跳
