@@ -42,7 +42,7 @@ export default function AdminPage() {
         setPlans(pl as PlanInfo[]);
         setSkills(sk as SkillDef[]);
       })
-      .catch(() => setError('加载失败，请确认管理员权 ?'))
+      .catch(() => setError('加载失败，请确认管理员权限'))
       .finally(() => setLoading(false));
   };
 
@@ -84,7 +84,7 @@ export default function AdminPage() {
       {error ? (
         <div className="bg-danger/10 text-danger p-4 rounded-lg text-sm">{error}</div>
       ) : loading ? (
-        <div className="text-sm text-text-muted">加载 ?...</div>
+        <div className="text-sm text-text-muted">加载中...</div>
       ) : (
         <div className="space-y-4">
           {/* Tabs */}
@@ -111,10 +111,10 @@ export default function AdminPage() {
           {tab === 'overview' && stats && (
             <div className="grid grid-cols-4 gap-4">
               {[
-                { label: '总用 ?', value: stats.total_users, icon: Users, color: 'var(--accent)' },
+                { label: '总用户', value: stats.total_users, icon: Users, color: 'var(--accent)' },
                 { label: ' ? Bot', value: stats.total_bots, icon: Bot, color: 'var(--telegram)' },
-                { label: '总群 ?', value: stats.total_chats, icon: MessageSquare, color: 'var(--success)' },
-                { label: '总消 ?', value: stats.total_messages, icon: MessageSquare, color: 'var(--violet)' },
+                { label: '总群组', value: stats.total_chats, icon: MessageSquare, color: 'var(--success)' },
+                { label: '总消息', value: stats.total_messages, icon: MessageSquare, color: 'var(--violet)' },
                 { label: '活跃 Bot', value: stats.active_bots, icon: Bot, color: 'var(--success)' },
                 { label: '24h活跃', value: stats.active_users, icon: Users, color: 'var(--warning)' },
                 { label: '试用用户', value: stats.trial_users, icon: Shield, color: 'var(--text-secondary)' },
@@ -134,7 +134,7 @@ export default function AdminPage() {
             <div className="bg-card border border-border rounded-card overflow-hidden">
               <div className="p-3 border-b border-border flex items-center gap-2">
                 <Search className="w-4 h-4 text-text-muted" />
-                <input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索邮箱或姓 ?..."
+                <input value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索邮箱或姓名..."
                   className="flex-1 bg-transparent text-sm focus:outline-none" />
               </div>
               <table className="w-full">
@@ -155,8 +155,8 @@ export default function AdminPage() {
                       <td className="px-4 py-3">
                         <select value={u.role} onChange={e => handleRoleChange(u.id, e.target.value)}
                           className="text-xs px-2 py-1 rounded border border-border bg-card">
-                          <option value="user">普通用 ?</option>
-                          <option value="admin">管理 ?</option>
+                          <option value="user">普通用户</option>
+                          <option value="admin">管理员</option>
                         </select>
                       </td>
                       <td className="px-4 py-3">
@@ -186,7 +186,7 @@ export default function AdminPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
-                    {['Bot名称', '用户 ?', '状 ?', '所有 ?', '创建时间'].map(h =>
+                    {['Bot名称', '用户名', '状态', '所有者', '创建时间'].map(h =>
                       <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>)
                     }
                   </tr>
@@ -198,7 +198,7 @@ export default function AdminPage() {
                       <td className="px-4 py-3 text-sm text-text-muted">@{b.username}</td>
                       <td className="px-4 py-3">
                         <span className={cn('text-xs px-2 py-0.5 rounded-full', b.status === 'active' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning')}>
-                          {b.status === 'active' ? '运行 ?' : '已暂 ?'}
+                          {b.status === 'active' ? '运行中' : '已暂停'}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-sm">{b.owner_name}<div className="text-xs text-text-muted">{b.owner_email}</div></td>
@@ -242,7 +242,7 @@ export default function AdminPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
-                    {['ID', '用户', '方案', '金额', '渠道', '状 ?', '时间'].map(h => <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>)}
+                    {['ID', '用户', '方案', '金额', '渠道', '状态', '时间'].map(h => <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
@@ -275,12 +275,12 @@ export default function AdminPage() {
                   <div key={ch} className="py-4 border-b border-border/50 last:border-0">
                     <div className="flex items-center justify-between mb-3">
                       <div>
-                        <div className="text-sm font-medium">{ch === 'alipay' ? '支付 ?' : ch === 'wechat' ? '微信支付' : 'PayPal'}</div>
-                        <div className="text-xs text-text-muted">{cfg?.enabled ? '已启 ?' : '未启 ?'}</div>
+                        <div className="text-sm font-medium">{ch === 'alipay' ? '支付宝' : ch === 'wechat' ? '微信支付' : 'PayPal'}</div>
+                        <div className="text-xs text-text-muted">{cfg?.enabled ? '已启用' : '未启用'}</div>
                       </div>
                       <button onClick={async () => { await adminUpdatePaymentConfig(ch, !cfg?.enabled, payConfig); fetchData(); }}
                         className={cn('text-xs px-3 py-1.5 rounded font-medium', cfg?.enabled ? 'bg-success/10 text-success' : 'bg-tertiary text-text-secondary')}>
-                        {cfg?.enabled ? '已启 ?' : '未启 ?'}
+                        {cfg?.enabled ? '已启用' : '未启用'}
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -293,14 +293,14 @@ export default function AdminPage() {
                               await adminUpdatePaymentConfig(ch, cfg?.enabled || false, newConfig);
                             }}
                             className="w-full px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent font-mono"
-                            placeholder={cfg?.enabled ? '已配 ?' : '输入 '+k} />
+                            placeholder={cfg?.enabled ? '已配置' : '输入 '+k} />
                         </div>
                       ))}
                     </div>
                   </div>
                 );
               })}
-              <div className="mt-2 text-xs text-text-muted">保存后自动生效。启用支付渠道后用户可在升级页面选择该方式付款 ?</div>
+              <div className="mt-2 text-xs text-text-muted">保存后自动生效。启用支付渠道后用户可在升级页面选择该方式付款？</div>
             </div>
           )}
 

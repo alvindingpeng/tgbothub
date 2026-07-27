@@ -128,7 +128,7 @@ export default function DashboardPage() {
         },
         {
           icon: MessageSquare,
-          label: '今��处理消息',
+          label: '今日处理消息',
           value: formatNumber(stats.today_messages),
           delta: '+0%',
           iconBg: 'rgba(139,92,246,0.1)',
