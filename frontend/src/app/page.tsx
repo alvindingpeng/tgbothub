@@ -63,8 +63,10 @@ export default function DashboardPage() {
   const [bots, setBots] = useState<BotStatusItem[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setError(null);
     Promise.all([getStats(), getMessageTrend(), getBotStatus(), getRecentActivity()])
       .then(([s, t, b, a]) => {
         setStats(s);
@@ -72,34 +74,9 @@ export default function DashboardPage() {
         setBots(b.map((bot: BotStatusItem) => ({ ...bot, color: '#229ED9' })));
         setActivities(a);
       })
-      .catch(() => {
-        // fallback mock data
-        setStats({
-          active_bots: 4,
-          total_chats: 47,
-          today_messages: 12400,
-          today_blocked: 856,
-        });
-        setTrend(
-          Array.from({ length: 14 }, (_, i) => ({
-            date: `7/${8 + i}`,
-            normal: Math.floor(Math.random() * 6000 + 3000),
-            blocked: Math.floor(Math.random() * 1200 + 400),
-          })),
-        );
-        setBots([
-          { id: '1', first_name: 'TechCommunityBot', online: true, chat_count: 15, msg_count: 8200, color: '#229ED9' },
-          { id: '2', first_name: 'ShopAssistantBot', online: true, chat_count: 8, msg_count: 3100, color: '#8B5CF6' },
-          { id: '3', first_name: 'GamingHubBot', online: false, chat_count: 20, msg_count: 1100, color: '#F59E0B' },
-          { id: '4', first_name: 'VipMembersBot', online: true, chat_count: 4, msg_count: 420, color: '#10B981' },
-        ]);
-        setActivities([
-          { id: 1, action: '拦截', skill: 'anti-spam', username: 'system', chat_title: '技术交流群', text: '拦截了含违禁链接的消息', time_ago: '2分钟前' },
-          { id: 2, action: '通过', skill: 'captcha', username: 'new_user_01', chat_title: '技术交流群', text: '3 名新成员完成验证', time_ago: '5分钟前' },
-          { id: 3, action: '启用', skill: 'content-filter', username: 'admin', chat_title: '电商客服群', text: '内容过滤技能已开启', time_ago: '1小时前' },
-          { id: 4, action: '限速', skill: 'anti-flood', username: 'system', chat_title: 'GamingHub', text: '消息量超过阈值，已自动降频', time_ago: '2小时前' },
-          { id: 5, action: '删除', skill: 'warn-system', username: 'system', chat_title: '招聘群', text: '招聘广告检测规则执行了 5 次删除', time_ago: '3小时前' },
-        ]);
+      .catch((err) => {
+        console.error('仪表盘数据加载失败:', err);
+        setError('仪表盘数据加载失败，请检查网络连接或稍后重试');
       })
       .finally(() => setLoading(false));
   }, []);
@@ -180,6 +157,11 @@ export default function DashboardPage() {
   return (
     <AppShell title="Dashboard" subtitle="欢迎回来，Alex · 你的工作台运行正常">
       <div className="space-y-6">
+        {error && (
+          <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-card px-4 py-3">
+            ⚠️ {error}
+          </div>
+        )}
         {/* Stat cards */}
         <div className="grid grid-cols-4 gap-4">
           {statCards.map((s) => (
