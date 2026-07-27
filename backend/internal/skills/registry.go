@@ -14,15 +14,15 @@ import (
 
 // ConfigField 定义配置项的元信息
 type ConfigField struct {
-	Key         string        `json:"key"`
-	Label       string        `json:"label"`
-	Type        string        `json:"type"` // toggle, text, textarea, number, select, array
-	Default     interface{}   `json:"default"`
-	Placeholder string        `json:"placeholder,omitempty"`
-	Hint        string        `json:"hint,omitempty"`
+	Key         string         `json:"key"`
+	Label       string         `json:"label"`
+	Type        string         `json:"type"` // toggle, text, textarea, number, select, array
+	Default     interface{}    `json:"default"`
+	Placeholder string         `json:"placeholder,omitempty"`
+	Hint        string         `json:"hint,omitempty"`
 	Options     []ConfigOption `json:"options,omitempty"` // for select type
-	Min         *int          `json:"min,omitempty"`
-	Max         *int          `json:"max,omitempty"`
+	Min         *int           `json:"min,omitempty"`
+	Max         *int           `json:"max,omitempty"`
 }
 
 type ConfigOption struct {
@@ -38,6 +38,8 @@ type SkillManifest struct {
 	CategoryName string        `json:"category_name"`
 	Icon         string        `json:"icon"`
 	Tier         string        `json:"tier"`
+	Enabled      bool          `json:"enabled,omitempty"`
+	MinPlan      string        `json:"min_plan,omitempty"`
 	Version      string        `json:"version"`
 	ConfigSchema []ConfigField `json:"config_schema"`
 	Commands     []CommandMeta `json:"commands_meta"`
@@ -240,11 +242,11 @@ func (r *SkillRegistry) Definitions() []SkillManifest {
 		cmds := s.Commands()
 		m.Commands = make([]CommandMeta, len(cmds))
 		for i, cmd := range cmds {
-		m.Commands[i] = CommandMeta{
-			Name:        cmd.Name,
-			Description: cmd.Description,
-			AdminOnly:   cmd.AdminOnly,
-		}
+			m.Commands[i] = CommandMeta{
+				Name:        cmd.Name,
+				Description: cmd.Description,
+				AdminOnly:   cmd.AdminOnly,
+			}
 		}
 		// 填充分类中文名
 		m.CategoryName = categoryNameMap[m.Category]

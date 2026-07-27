@@ -3,22 +3,24 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/layout/AppShell';
-import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminDeleteUser, listSkillDefinitions, me } from '@/lib/api';
-import type { AdminUserItem, AdminStats, PlanInfo, PaymentConfig, User, SkillDef } from '@/lib/types';
-import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart } from 'lucide-react';
+import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminDeleteUser, adminGetSkills, adminUpdateSkill, me } from '@/lib/api';
+import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, User, SkillDef, AuditLogItem } from '@/lib/types';
+import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export default function AdminPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<'overview' | 'users' | 'bots' | 'settings' | 'plans' | 'payment' | 'orders' | 'skills'>('overview');
+  const [tab, setTab] = useState<'overview' | 'health' | 'users' | 'bots' | 'settings' | 'webhook' | 'plans' | 'payment' | 'orders' | 'skills' | 'audit'>('overview');
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
+  const [health, setHealth] = useState<AdminHealth | null>(null);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [bots, setBots] = useState<unknown[]>([]);
   const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [paymentConfigs, setPaymentConfigs] = useState<PaymentConfig[]>([]);
   const [orders, setOrders] = useState<Record<string, unknown>[]>([]);
   const [skills, setSkills] = useState<SkillDef[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -27,17 +29,21 @@ export default function AdminPage() {
     setLoading(true);
     Promise.all([
       adminGetUsers(), adminGetStats(), adminGetSettings(), adminGetBots(),
+      adminGetHealth().catch(() => null),
       adminGetOrders().catch(() => []),
+      adminGetAuditLogs().catch(() => []),
       adminGetPaymentConfigs().catch(() => []),
       getPlans().catch(() => []),
-      listSkillDefinitions().catch(() => []),
+      adminGetSkills().catch(() => []),
     ])
-      .then(([u, s, set, b, o, pm, pl, sk]) => {
+      .then(([u, s, set, b, h, o, audit, pm, pl, sk]) => {
         setUsers(u || []);
         setStats(s);
         setSettings(set || {});
         setBots(b || []);
+        setHealth(h as AdminHealth | null);
         setOrders(o as any[]);
+        setAuditLogs(audit as AuditLogItem[]);
         setPaymentConfigs(pm as PaymentConfig[]);
         setPlans(pl as PlanInfo[]);
         setSkills(sk as SkillDef[]);
@@ -74,6 +80,29 @@ export default function AdminPage() {
     const arr = Object.entries(settings).map(([key, value]) => ({ key, value }));
     try { await adminUpdateSettings(arr); alert('         '); } catch { alert('       '); }
   };
+  const handlePlanFeatureChange = (plan: string, key: string, value: string) => {
+    setPlans(prev => prev.map(p => p.plan === plan ? { ...p, features: { ...p.features, [key]: value } } : p));
+  };
+  const handleSavePlans = async () => {
+    const features = plans.flatMap(p => Object.entries(p.features).map(([feature_key, feature_value]) => ({
+      plan: p.plan,
+      feature_key,
+      feature_value,
+    })));
+    try { await adminUpdatePlanFeatures(features); alert('会员方案已保存'); fetchData(); } catch { alert('保存失败'); }
+  };
+  const handleUpdateSkill = async (skillId: string, enabled: boolean, minPlan?: string) => {
+    try { await adminUpdateSkill(skillId, enabled, minPlan); fetchData(); } catch { alert('更新失败'); }
+  };
+
+  const planLabel = (plan: string) => ({ trial: '试用版', silver: '白银版', gold: '黄金版' }[plan] || plan);
+  const featureLabel = (key: string) => ({
+    max_bots: '最大机器人数量',
+    max_chats: '最大群组数量',
+    ai_assistant: 'AI 助手',
+    price_monthly: '月付价格',
+    price_yearly: '年付价格',
+  }[key] || key);
 
   const filteredUsers = search
     ? users.filter(u => u.email.includes(search) || u.name.includes(search))
@@ -91,13 +120,16 @@ export default function AdminPage() {
           <div className="flex gap-2">
             {[
               { key: 'overview', label: '概览', icon: MessageSquare },
+              { key: 'health', label: '运行健康', icon: Activity },
               { key: 'users', label: '用户管理', icon: Users },
               { key: 'bots', label: 'Bot 总览', icon: Bot },
               { key: 'plans', label: '会员方案', icon: Crown },
               { key: 'orders', label: '订单管理', icon: ShoppingCart },
               { key: 'payment', label: '支付配置', icon: CreditCard },
               { key: 'settings', label: '系统设置', icon: Settings },
+              { key: 'webhook', label: 'Webhook', icon: Activity },
               { key: 'skills', label: '技能管理', icon: Shield },
+              { key: 'audit', label: '审计日志', icon: History },
             ].map(t => (
               <button key={t.key} onClick={() => setTab(t.key as typeof tab)}
                 className={cn('flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
@@ -129,6 +161,35 @@ export default function AdminPage() {
             </div>
           )}
 
+          {tab === 'health' && health && (
+            <div className="grid grid-cols-3 gap-4">
+              {[
+                { label: '数据库', value: health.database.status, detail: `${health.database.open_connections} 连接` },
+                { label: 'Redis', value: health.redis.status, detail: '缓存与限流' },
+                { label: 'Worker', value: `${health.bots.online_workers}/${health.bots.active}`, detail: '在线/活跃 Bot' },
+                { label: '注册开放', value: health.settings.registration_enabled ? '已开放' : '已关闭', detail: 'auth/register' },
+                { label: 'Webhook', value: health.settings.webhook_enabled ? '已启用' : 'Long Polling', detail: health.settings.webhook_domain || '-' },
+                { label: '错误 Bot', value: String(health.bots.error), detail: `暂停 ${health.bots.paused}` },
+              ].map(item => (
+                <div key={item.label} className="bg-card border border-border rounded-card p-4">
+                  <div className="text-xs text-text-muted">{item.label}</div>
+                  <div className="mt-2 text-xl font-semibold">{item.value}</div>
+                  <div className="mt-1 text-xs text-text-secondary">{item.detail}</div>
+                </div>
+              ))}
+              <div className="col-span-3 bg-card border border-border rounded-card p-4">
+                <div className="text-sm font-semibold mb-2">运行状态</div>
+                <div className="grid grid-cols-5 gap-3 text-sm">
+                  <div>Bot 总数：{health.bots.total}</div>
+                  <div>活跃：{health.bots.active}</div>
+                  <div>暂停：{health.bots.paused}</div>
+                  <div>错误：{health.bots.error}</div>
+                  <div>更新时间：{new Date(health.time).toLocaleString()}</div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Users */}
           {tab === 'users' && (
             <div className="bg-card border border-border rounded-card overflow-hidden">
@@ -140,7 +201,7 @@ export default function AdminPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
-                    {['User', 'Role', 'Plan', 'Bots', 'Created', 'Actions'].map(h =>
+                    {['用户', '角色', '会员', 'Bot', '创建时间', '操作'].map(h =>
                       <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>)
                     }
                   </tr>
@@ -162,16 +223,16 @@ export default function AdminPage() {
                       <td className="px-4 py-3">
                         <select value={u.plan} onChange={e => handlePlanChange(u.id, e.target.value)}
                           className="text-xs px-2 py-1 rounded border border-border bg-card">
-                          <option value="trial">试用</option>
-                          <option value="silver">白银</option>
-                          <option value="gold">黄金</option>
+                          <option value="trial">试用版</option>
+                          <option value="silver">白银版</option>
+                          <option value="gold">黄金版</option>
                         </select>
                       </td>
                       <td className="px-4 py-3 text-sm">{u.bot_count}</td>
                       <td className="px-4 py-3 text-xs text-text-muted">{new Date(u.created_at).toLocaleDateString()}</td>
                       <td className="px-4 py-3">
                         <button onClick={() => handleDeleteUser(u.id, u.name)}
-                          className="text-xs text-danger hover:underline">Delete</button>
+                          className="text-xs text-danger hover:underline">删除</button>
                       </td>
                     </tr>
                   ))}
@@ -186,23 +247,35 @@ export default function AdminPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
-                    {['Bot名称', '用户名', '状态', '所有者', '创建时间'].map(h =>
+                    {['Bot', '群组数', '24h 消息', '进程状态', '后台 PID', '所有者系统用户', '创建时间'].map(h =>
                       <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>)
                     }
                   </tr>
                 </thead>
                 <tbody>
-                  {(bots as Record<string,string>[]).map((b, i) => (
+                  {(bots as Record<string, any>[]).map((b, i) => (
                     <tr key={i} className="border-b border-border hover:bg-tertiary/30">
-                      <td className="px-4 py-3 text-sm font-medium">{b.first_name}</td>
-                      <td className="px-4 py-3 text-sm text-text-muted">@{b.username}</td>
                       <td className="px-4 py-3">
-                        <span className={cn('text-xs px-2 py-0.5 rounded-full', b.status === 'active' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning')}>
-                          {b.status === 'active' ? '运行中' : '已暂停'}
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold bg-accent text-white">
+                            {(b.first_name || b.username || '?')[0]}
+                          </div>
+                          <div>
+                            <div className="text-sm font-medium">{b.first_name || b.username || b.id}</div>
+                            <div className="text-[11px] text-text-muted">{b.username ? `@${b.username}` : '-'}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-text-secondary">{b.chat_count ?? 0}</td>
+                      <td className="px-4 py-3 text-sm text-text-secondary">{b.msg_count ?? 0}</td>
+                      <td className="px-4 py-3">
+                        <span className={cn('text-xs px-2 py-0.5 rounded-full', b.online ? 'bg-success/10 text-success' : 'bg-tertiary text-text-muted')}>
+                          {b.process_status || (b.online ? 'running' : 'stopped')}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-sm">{b.owner_name}<div className="text-xs text-text-muted">{b.owner_email}</div></td>
-                      <td className="px-4 py-3 text-xs text-text-muted">{new Date(b.created_at).toLocaleDateString()}</td>
+                      <td className="px-4 py-3 text-xs font-mono text-text-muted">{b.pid || '-'}</td>
+                      <td className="px-4 py-3 text-sm">{b.owner_name || b.owner_email || '-'}<div className="text-xs text-text-muted">{b.owner_email || '-'}</div></td>
+                      <td className="px-4 py-3 text-xs text-text-muted">{b.created_at ? new Date(b.created_at).toLocaleString() : '-'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -214,11 +287,27 @@ export default function AdminPage() {
           {tab === 'settings' && (
             <div className="bg-card border border-border rounded-card p-4 space-y-3">
               <div className="text-sm font-semibold mb-2">系统设置</div>
-              {Object.entries(settings).map(([key, value]) => (
+              {[
+                ['system_name', '系统名称'],
+                ['system_description', '系统描述'],
+                ['registration_enabled', '开放注册'],
+                ['registration_invite_code', '注册邀请码'],
+                ['login_rate_limit_ip_per_minute', '单 IP 每分钟登录次数'],
+                ['login_rate_limit_email_per_15m', '单邮箱 15 分钟登录次数'],
+                ['maintenance_mode', '维护模式'],
+              ].map(([key, label]) => (
                 <div key={key} className="flex items-center gap-3">
-                  <label className="text-xs text-text-muted w-48 truncate">{key}</label>
-                  <input value={value} onChange={e => setSettings({ ...settings, [key]: e.target.value })}
-                    className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent" />
+                  <label className="text-xs text-text-muted w-56 truncate">{label}</label>
+                  {['registration_enabled','maintenance_mode'].includes(key) ? (
+                    <select value={settings[key] || 'false'} onChange={e => setSettings({ ...settings, [key]: e.target.value })}
+                      className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent">
+                      <option value="true">是</option>
+                      <option value="false">否</option>
+                    </select>
+                  ) : (
+                    <input value={settings[key] || ''} onChange={e => setSettings({ ...settings, [key]: e.target.value })}
+                      className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent" />
+                  )}
                 </div>
               ))}
               <button onClick={handleSaveSettings}
@@ -228,11 +317,60 @@ export default function AdminPage() {
             </div>
           )}
 
+          {tab === 'webhook' && (
+            <div className="bg-card border border-border rounded-card p-4 space-y-3">
+              <div className="text-sm font-semibold mb-2">Telegram Webhook 配置</div>
+              <div className="flex items-center gap-3">
+                <label className="text-xs text-text-muted w-56">启用 Webhook</label>
+                <select value={settings.bot_webhook_enabled || 'false'} onChange={e => setSettings({ ...settings, bot_webhook_enabled: e.target.value })}
+                  className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent">
+                  <option value="true">是</option>
+                  <option value="false">否</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="text-xs text-text-muted w-56">Webhook 域名</label>
+                <input value={settings.bot_webhook_domain || ''} onChange={e => setSettings({ ...settings, bot_webhook_domain: e.target.value })}
+                  className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent" placeholder="example.com" />
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="text-xs text-text-muted w-56">Secret Token</label>
+                <input value={settings.bot_webhook_secret || ''} onChange={e => setSettings({ ...settings, bot_webhook_secret: e.target.value })}
+                  className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent font-mono" />
+              </div>
+              <div className="text-xs text-text-muted">保存后需要重启相关 Bot，Telegram 才会重新注册或撤销 Webhook。</div>
+              <button onClick={handleSaveSettings}
+                className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover">
+                保存 Webhook 配置
+              </button>
+            </div>
+          )}
+
           {/* Plans */}
           {tab === 'plans' && (
             <div className="bg-card border border-border rounded-card p-4">
               <div className="text-sm font-semibold mb-4">等级功能配置</div>
-              <div className="text-sm text-text-muted">可在数据库中 plan_features 表配置各等级参数</div>
+              <div className="grid grid-cols-3 gap-4">
+                {plans.map(plan => (
+                  <div key={plan.plan} className="border border-border rounded-card p-3 space-y-3">
+                    <div className="text-sm font-semibold">{planLabel(plan.plan)}</div>
+                    {Object.entries(plan.features).map(([key, value]) => (
+                      <div key={key}>
+                        <label className="text-[10px] text-text-muted">{featureLabel(key)}</label>
+                        <input
+                          value={value}
+                          onChange={e => handlePlanFeatureChange(plan.plan, key, e.target.value)}
+                          className="w-full px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <button onClick={handleSavePlans}
+                className="mt-4 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover">
+                保存会员方案
+              </button>
             </div>
           )}
 
@@ -278,10 +416,14 @@ export default function AdminPage() {
                         <div className="text-sm font-medium">{ch === 'alipay' ? '支付宝' : ch === 'wechat' ? '微信支付' : 'PayPal'}</div>
                         <div className="text-xs text-text-muted">{cfg?.enabled ? '已启用' : '未启用'}</div>
                       </div>
-                      <button onClick={async () => { await adminUpdatePaymentConfig(ch, !cfg?.enabled, payConfig); fetchData(); }}
-                        className={cn('text-xs px-3 py-1.5 rounded font-medium', cfg?.enabled ? 'bg-success/10 text-success' : 'bg-tertiary text-text-secondary')}>
-                        {cfg?.enabled ? '已启用' : '未启用'}
-                      </button>
+                      <select
+                        value={cfg?.enabled ? 'true' : 'false'}
+                        onChange={async (e) => { await adminUpdatePaymentConfig(ch, e.target.value === 'true', payConfig); fetchData(); }}
+                        className="text-xs px-2 py-1 rounded border border-border bg-card"
+                      >
+                        <option value="true">是</option>
+                        <option value="false">否</option>
+                      </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       {['app_id','app_secret','merchant_id','public_key','private_key'].map(k => (
@@ -300,7 +442,7 @@ export default function AdminPage() {
                   </div>
                 );
               })}
-              <div className="mt-2 text-xs text-text-muted">保存后自动生效。启用支付渠道后用户可在升级页面选择该方式付款？</div>
+              <div className="mt-2 text-xs text-text-muted">回调地址：/api/payment/callback/{'{channel}'}。配置 webhook_secret 后，回调需使用请求体 HMAC-SHA256 生成 X-Payment-Signature。</div>
             </div>
           )}
 
@@ -310,7 +452,7 @@ export default function AdminPage() {
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
-                    {['Skill ID', 'Name', 'Category', 'Tier'].map(h => (
+                    {['技能 ID', '名称', '分类', '最低会员', '开放使用'].map(h => (
                       <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>
                     ))}
                   </tr>
@@ -321,7 +463,76 @@ export default function AdminPage() {
                       <td className="px-4 py-3 text-xs font-mono">{s.id}</td>
                       <td className="px-4 py-3 text-sm">{s.name}</td>
                       <td className="px-4 py-3"><span className="text-xs px-2 py-0.5 rounded-full bg-tertiary">{s.category_name}</span></td>
-                      <td className="px-4 py-3"><span className={cn('text-xs px-2 py-0.5 rounded-full', s.tier === 'free' ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning')}>{s.tier}</span></td>
+                      <td className="px-4 py-3">
+                        <select value={s.min_plan || 'trial'} onChange={e => handleUpdateSkill(s.id, s.enabled !== false, e.target.value)}
+                          className="text-xs px-2 py-1 rounded border border-border bg-card">
+                          <option value="trial">试用版及以上</option>
+                          <option value="silver">白银版及以上</option>
+                          <option value="gold">黄金版</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select value={s.enabled !== false ? 'true' : 'false'} onChange={e => handleUpdateSkill(s.id, e.target.value === 'true', s.min_plan || 'trial')}
+                          className="text-xs px-2 py-1 rounded border border-border bg-card">
+                          <option value="true">是</option>
+                          <option value="false">否</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Audit Logs */}
+          {tab === 'audit' && (
+            <div className="bg-card border border-border rounded-card overflow-hidden">
+              <div className="p-3 border-b border-border flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-semibold">审计日志</div>
+                  <div className="text-xs text-text-muted mt-0.5">最近 {auditLogs.length} 条关键操作</div>
+                </div>
+                <button
+                  onClick={fetchData}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-tertiary text-text-secondary hover:bg-hover"
+                >
+                  刷新
+                </button>
+              </div>
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-border bg-tertiary">
+                    {['时间', '操作者', '动作', '目标', 'IP', '详情'].map(h => (
+                      <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditLogs.length === 0 ? (
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-text-muted">暂无审计记录</td></tr>
+                  ) : auditLogs.map(log => (
+                    <tr key={log.id} className="border-b border-border hover:bg-tertiary/30">
+                      <td className="px-4 py-3 text-xs text-text-muted whitespace-nowrap">
+                        {new Date(log.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm">
+                        <div className="max-w-[180px] truncate">{log.actor_email || '-'}</div>
+                        {log.actor_id && <div className="text-[10px] text-text-muted font-mono">{log.actor_id.slice(0, 8)}...</div>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-accent/10 text-accent font-mono">
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div>{log.target_type}</div>
+                        <div className="text-text-muted font-mono max-w-[160px] truncate">{log.target_id || '-'}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-mono text-text-muted">{log.ip || '-'}</td>
+                      <td className="px-4 py-3 text-xs font-mono text-text-muted max-w-[260px] truncate">
+                        {JSON.stringify(log.detail || {})}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

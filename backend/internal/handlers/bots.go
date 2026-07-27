@@ -8,7 +8,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -116,7 +115,7 @@ func validateBotToken(ctx context.Context, token string) (username, firstName st
 		return "", "", fmt.Errorf("创建请求失败: %v", err)
 	}
 
-	log.Printf("🌐 正在验证 Telegram token: %s...", url[:min(len(url), 60)])
+	log.Printf("🌐 正在验证 Telegram bot token...")
 	start := time.Now()
 	resp, err := client.Do(req)
 	elapsed := time.Since(start)
@@ -155,7 +154,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 	}
 
 	// 通过 Telegram API 验证 token（带 HTTP 超时）
-	log.Printf("🤖 准备验证 token: %s...", req.Token[:min(len(req.Token), 20)])
+	log.Printf("🤖 准备验证 bot token")
 	botUsername, botFirstName, err := validateBotToken(c.Request.Context(), req.Token)
 	if err != nil {
 		log.Printf("🤖 token 验证失败: %v", err)
@@ -224,16 +223,7 @@ func (h *BotHandler) Delete(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
 
@@ -241,13 +231,14 @@ func (h *BotHandler) Delete(c *gin.Context) {
 	h.engine.StopBot(botID)
 
 	// 删除
-	_, err = database.Pool.Exec(context.Background(),
+	_, err := database.Pool.Exec(context.Background(),
 		`DELETE FROM bots WHERE id = $1`, botID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
 
+	Audit(c, "bot.delete", "bot", botID, nil)
 	OKMessage(c, "已删除")
 }
 
@@ -256,16 +247,7 @@ func (h *BotHandler) GetProcessStatus(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
 
@@ -278,16 +260,7 @@ func (h *BotHandler) RestartBot(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
 
@@ -304,16 +277,7 @@ func (h *BotHandler) GetChats(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
 
@@ -346,16 +310,7 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
 
@@ -364,6 +319,11 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效: 需要 chat_id")
+		return
+	}
+
+	if !h.canAddChat(userID) {
+		Error(c, http.StatusForbidden, "已达到当前会员等级的群组数量上限，请升级会员等级")
 		return
 	}
 
@@ -399,21 +359,45 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	})
 }
 
+func (h *BotHandler) canAddChat(userID string) bool {
+	var plan, maxChatsStr string
+	if err := database.Pool.QueryRow(context.Background(), `SELECT plan FROM users WHERE id=$1`, userID).Scan(&plan); err != nil {
+		return false
+	}
+	if err := database.Pool.QueryRow(context.Background(),
+		`SELECT value FROM system_settings WHERE key=$1`, "plan_"+plan+"_max_chats").Scan(&maxChatsStr); err != nil {
+		return true
+	}
+	if maxChatsStr == "" || maxChatsStr == "-1" {
+		return true
+	}
+
+	var maxChats int
+	if _, err := fmt.Sscanf(maxChatsStr, "%d", &maxChats); err != nil || maxChats <= 0 {
+		return false
+	}
+
+	var currentChats int
+	if err := database.Pool.QueryRow(context.Background(),
+		`SELECT COUNT(DISTINCT ch.id)
+		 FROM chats ch
+		 JOIN bots b ON b.id = ch.bot_id
+		 WHERE b.user_id = $1`, userID).Scan(&currentChats); err != nil {
+		return false
+	}
+	return currentChats < maxChats
+}
+
 // ToggleStatus 启停 bot
 func (h *BotHandler) ToggleStatus(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	var ownerID string
 	var currentStatus string
 	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id, status FROM bots WHERE id = $1`, botID).Scan(&ownerID, &currentStatus)
+		`SELECT status FROM bots WHERE id = $1 AND user_id = $2`, botID, userID).Scan(&currentStatus)
 	if err != nil {
 		Error(c, http.StatusNotFound, "Bot 不存在")
-		return
-	}
-	if ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
 		return
 	}
 
@@ -445,6 +429,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 		h.engine.StopBot(botID)
 		database.Pool.Exec(context.Background(),
 			`UPDATE bots SET status = 'paused' WHERE id = $1`, botID)
+		Audit(c, "bot.stop", "bot", botID, nil)
 		c.JSON(http.StatusOK, gin.H{"status": "paused"})
 
 	case "start":
@@ -454,6 +439,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 		}
 		database.Pool.Exec(context.Background(),
 			`UPDATE bots SET status = 'active' WHERE id = $1`, botID)
+		Audit(c, "bot.start", "bot", botID, nil)
 		c.JSON(http.StatusOK, gin.H{"status": "active"})
 
 	default:
@@ -465,7 +451,7 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 // 收到 Telegram 推送的更新后，转发给对应 bot worker 的 IPC 端点由其处理
 func (h *BotHandler) Webhook(c *gin.Context) {
 	// 验证 Webhook Secret Token（如果配置了）
-	secret := os.Getenv("WEBHOOK_SECRET")
+	secret := database.GetSetting(context.Background(), "bot_webhook_secret", "")
 	if secret != "" {
 		token := c.GetHeader("X-Telegram-Bot-Api-Secret-Token")
 		if token != secret {

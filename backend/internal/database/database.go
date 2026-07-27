@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -28,6 +30,42 @@ func Connect(databaseURL string) error {
 	return nil
 }
 
+func GetSetting(ctx context.Context, key, fallback string) string {
+	if Pool == nil {
+		return fallback
+	}
+	var value string
+	if err := Pool.QueryRow(ctx,
+		`SELECT value FROM system_settings WHERE key=$1`, key).Scan(&value); err != nil {
+		return fallback
+	}
+	return value
+}
+
+func GetBoolSetting(ctx context.Context, key string, fallback bool) bool {
+	raw := GetSetting(ctx, key, "")
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(raw)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func GetIntSetting(ctx context.Context, key string, fallback int) int {
+	raw := GetSetting(ctx, key, "")
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
 // ConnectRedis 连接 Redis
 func ConnectRedis(addr string) error {
 	Redis = redis.NewClient(&redis.Options{
@@ -41,6 +79,15 @@ func ConnectRedis(addr string) error {
 
 // Migrate 执行迁移文件
 func Migrate(databaseURL string) error {
+	if _, err := Pool.Exec(context.Background(), `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			filename TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)
+	`); err != nil {
+		return fmt.Errorf("创建迁移版本表失败: %w", err)
+	}
+
 	// 查找 migrations 目录
 	migrationDir := "/app/migrations"
 	if _, err := os.Stat(migrationDir); os.IsNotExist(err) {
@@ -53,19 +100,43 @@ func Migrate(databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("读取迁移文件失败: %w", err)
 	}
+	sort.Strings(files)
 
 	for _, file := range files {
+		filename := filepath.Base(file)
+		var applied bool
+		if err := Pool.QueryRow(context.Background(),
+			`SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename=$1)`,
+			filename).Scan(&applied); err != nil {
+			return fmt.Errorf("检查迁移 %s 失败: %w", filename, err)
+		}
+		if applied {
+			continue
+		}
+
 		sql, err := os.ReadFile(file)
 		if err != nil {
-			return fmt.Errorf("读取 %s 失败: %w", filepath.Base(file), err)
+			return fmt.Errorf("读取 %s 失败: %w", filename, err)
 		}
 
-		_, err = Pool.Exec(context.Background(), string(sql))
+		tx, err := Pool.Begin(context.Background())
 		if err != nil {
-			return fmt.Errorf("执行 %s 失败: %w", filepath.Base(file), err)
+			return fmt.Errorf("创建迁移事务失败: %w", err)
+		}
+		if _, err = tx.Exec(context.Background(), string(sql)); err != nil {
+			_ = tx.Rollback(context.Background())
+			return fmt.Errorf("执行 %s 失败: %w", filename, err)
+		}
+		if _, err = tx.Exec(context.Background(),
+			`INSERT INTO schema_migrations (filename) VALUES ($1)`, filename); err != nil {
+			_ = tx.Rollback(context.Background())
+			return fmt.Errorf("记录迁移 %s 失败: %w", filename, err)
+		}
+		if err = tx.Commit(context.Background()); err != nil {
+			return fmt.Errorf("提交迁移 %s 失败: %w", filename, err)
 		}
 
-		fmt.Printf("✅ 迁移完成: %s\n", filepath.Base(file))
+		fmt.Printf("✅ 迁移完成: %s\n", filename)
 	}
 
 	return nil

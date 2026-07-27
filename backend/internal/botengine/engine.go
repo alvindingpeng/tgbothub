@@ -47,6 +47,10 @@ func (e *Engine) GetProcessStatus(botID string) *ProcessStatusInfo {
 	return e.pm.GetProcessStatus(botID)
 }
 
+func (e *Engine) ListProcessStatus() []ProcessStatusInfo {
+	return e.pm.ListProcessStatus()
+}
+
 // HandleHeartbeat 处理 worker 心跳
 func (e *Engine) HandleHeartbeat(req HeartbeatRequest) {
 	e.pm.HandleHeartbeat(req)

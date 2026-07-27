@@ -7,8 +7,8 @@ type User struct {
 	Email         string     `json:"email"`
 	PasswordHash  string     `json:"-"`
 	Name          string     `json:"name"`
-	Role          string     `json:"role"`           // admin / user
-	Plan          string     `json:"plan"`           // trial / silver / gold
+	Role          string     `json:"role"` // admin / user
+	Plan          string     `json:"plan"` // trial / silver / gold
 	PlanExpiresAt *time.Time `json:"plan_expires_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
@@ -91,9 +91,10 @@ type MessageLog struct {
 // ============ API 请求/响应 ============
 
 type RegisterRequest struct {
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=6"`
-	Name     string `json:"name"`
+	Email      string `json:"email" binding:"required,email"`
+	Password   string `json:"password" binding:"required,min=6"`
+	Name       string `json:"name"`
+	InviteCode string `json:"invite_code"`
 }
 
 type LoginRequest struct {
@@ -116,27 +117,27 @@ type ToggleSkillRequest struct {
 }
 
 type SkillDefinition struct {
-	ID          string                 `json:"id"`
-	Name        string                 `json:"name"`
-	Description string                 `json:"description"`
-	Category    string                 `json:"category"`
-	Icon        string                 `json:"icon"`
-	Tier        string                 `json:"tier"`
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	Category     string                 `json:"category"`
+	Icon         string                 `json:"icon"`
+	Tier         string                 `json:"tier"`
 	ConfigSchema map[string]interface{} `json:"config_schema"`
 }
 
 type DashboardStats struct {
-	ActiveBots      int `json:"active_bots"`
-	TotalChats      int `json:"total_chats"`
-	TodayMessages   int `json:"today_messages"`
-	TodayBlocked    int `json:"today_blocked"`
+	ActiveBots    int `json:"active_bots"`
+	TotalChats    int `json:"total_chats"`
+	TodayMessages int `json:"today_messages"`
+	TodayBlocked  int `json:"today_blocked"`
 }
 
 type BotWithStats struct {
 	Bot
-	ChatCount   int `json:"chat_count"`
-	MsgCount    int `json:"msg_count"`
-	Online      bool `json:"online"`
+	ChatCount int  `json:"chat_count"`
+	MsgCount  int  `json:"msg_count"`
+	Online    bool `json:"online"`
 }
 
 type RecentActivity struct {
@@ -151,9 +152,9 @@ type RecentActivity struct {
 
 // PaymentConfig 支付渠道配置
 type PaymentConfig struct {
-	ID      string `json:"id"`
-	Channel string `json:"channel"`
-	Enabled bool   `json:"enabled"`
+	ID      string                 `json:"id"`
+	Channel string                 `json:"channel"`
+	Enabled bool                   `json:"enabled"`
 	Config  map[string]interface{} `json:"config,omitempty"`
 }
 
@@ -179,6 +180,6 @@ type PlanFeature struct {
 
 // PlanInfo 等级信息（前端展示用）
 type PlanInfo struct {
-	Plan      string                 `json:"plan"`
-	Features  map[string]string      `json:"features"`
+	Plan     string            `json:"plan"`
+	Features map[string]string `json:"features"`
 }

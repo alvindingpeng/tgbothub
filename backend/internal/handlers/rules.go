@@ -64,14 +64,14 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
 	var req struct {
-		Name        string                 `json:"name" binding:"required"`
-		Description string                 `json:"description"`
-		BotID       *string                `json:"bot_id"`
-		ChatID      *int64                 `json:"chat_id"`
+		Name        string                   `json:"name" binding:"required"`
+		Description string                   `json:"description"`
+		BotID       *string                  `json:"bot_id"`
+		ChatID      *int64                   `json:"chat_id"`
 		Trigger     ruleengine.TriggerConfig `json:"trigger" binding:"required"`
 		Conditions  []ruleengine.Condition   `json:"conditions"`
 		Actions     []ruleengine.Action      `json:"actions" binding:"required"`
-		Priority    int                    `json:"priority"`
+		Priority    int                      `json:"priority"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -84,6 +84,10 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 	}
 	if req.Actions == nil {
 		req.Actions = []ruleengine.Action{}
+	}
+
+	if !AuthorizeRuleScope(c, userID, req.BotID, req.ChatID) {
+		return
 	}
 
 	triggerJSON, _ := json.Marshal(req.Trigger)
@@ -126,13 +130,13 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	ruleID := c.Param("id")
 
 	var req struct {
-		Name        *string                 `json:"name"`
-		Description *string                 `json:"description"`
+		Name        *string                   `json:"name"`
+		Description *string                   `json:"description"`
 		Trigger     *ruleengine.TriggerConfig `json:"trigger"`
 		Conditions  *[]ruleengine.Condition   `json:"conditions"`
 		Actions     *[]ruleengine.Action      `json:"actions"`
-		Priority    *int                    `json:"priority"`
-		Enabled     *bool                   `json:"enabled"`
+		Priority    *int                      `json:"priority"`
+		Enabled     *bool                     `json:"enabled"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -140,12 +144,7 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 		return
 	}
 
-	// 验证所有权
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
-	if err != nil || ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeRule(c, userID, ruleID) {
 		return
 	}
 
@@ -205,7 +204,7 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	}
 
 	query := fmt.Sprintf("UPDATE rules SET %s, updated_at = NOW() WHERE id = $1", strings.Join(setClauses, ", "))
-	_, err = database.Pool.Exec(context.Background(), query, args...)
+	_, err := database.Pool.Exec(context.Background(), query, args...)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "更新失败")
 		return
@@ -219,15 +218,11 @@ func (h *RuleHandler) DeleteRule(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	ruleID := c.Param("id")
 
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
-	if err != nil || ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeRule(c, userID, ruleID) {
 		return
 	}
 
-	_, err = database.Pool.Exec(context.Background(),
+	_, err := database.Pool.Exec(context.Background(),
 		`DELETE FROM rules WHERE id = $1`, ruleID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "删除失败")
@@ -250,15 +245,11 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 		return
 	}
 
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
-	if err != nil || ownerID != userID {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeRule(c, userID, ruleID) {
 		return
 	}
 
-	_, err = database.Pool.Exec(context.Background(),
+	_, err := database.Pool.Exec(context.Background(),
 		`UPDATE rules SET enabled = $2, updated_at = NOW() WHERE id = $1`,
 		ruleID, req.Enabled)
 	if err != nil {
@@ -271,7 +262,12 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 
 // GetRuleLogs 获取规则执行日志
 func (h *RuleHandler) GetRuleLogs(c *gin.Context) {
+	userID := middleware.GetUserID(c)
 	ruleID := c.Param("id")
+
+	if !AuthorizeRule(c, userID, ruleID) {
+		return
+	}
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT id, rule_id, bot_id, chat_id, user_id, username, trigger_type, matched, action_taken, detail, created_at

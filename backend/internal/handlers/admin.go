@@ -2,17 +2,28 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"log"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/skills"
 )
 
-type AdminHandler struct{}
+type AdminHandler struct {
+	engine   *botengine.Engine
+	registry *skills.SkillRegistry
+}
 
-func NewAdminHandler() *AdminHandler { return &AdminHandler{} }
+func NewAdminHandler(engine *botengine.Engine, registry *skills.SkillRegistry) *AdminHandler {
+	return &AdminHandler{engine: engine, registry: registry}
+}
 
 // GetUsers 获取所有用户列表
 func (h *AdminHandler) GetUsers(c *gin.Context) {
@@ -77,6 +88,7 @@ func (h *AdminHandler) UpdateUserRole(c *gin.Context) {
 		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
+	Audit(c, "admin.user.role.update", "user", userID, map[string]interface{}{"role": req.Role})
 	OKMessage(c, "角色已更新")
 }
 
@@ -109,14 +121,22 @@ func (h *AdminHandler) UpdateUserPlan(c *gin.Context) {
 		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
+	Audit(c, "admin.user.plan.update", "user", userID, map[string]interface{}{"plan": req.Plan, "expires_at": req.ExpiresAt})
 	OKMessage(c, "等级已更新")
 }
 
 // GetAllBots 获取所有用户的 Bot 列表
 func (h *AdminHandler) GetAllBots(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT b.id, b.username, b.first_name, b.status, b.created_at, u.email, u.name
-		 FROM bots b JOIN users u ON b.user_id = u.id
+		`SELECT b.id, COALESCE(b.username, ''), COALESCE(b.first_name, ''),
+		        b.status, b.created_at, u.email, COALESCE(NULLIF(u.name, ''), u.email),
+		        COUNT(DISTINCT ch.id) AS chat_count,
+		        COUNT(ml.id) FILTER (WHERE ml.created_at > NOW() - INTERVAL '24 hours') AS msg_count
+		 FROM bots b
+		 JOIN users u ON b.user_id = u.id
+		 LEFT JOIN chats ch ON ch.bot_id = b.id
+		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
+		 GROUP BY b.id, u.id
 		 ORDER BY b.created_at DESC`)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
@@ -125,21 +145,60 @@ func (h *AdminHandler) GetAllBots(c *gin.Context) {
 	defer rows.Close()
 
 	type AdminBotItem struct {
-		ID        string `json:"id"`
-		Username  string `json:"username"`
-		FirstName string `json:"first_name"`
-		Status    string `json:"status"`
-		CreatedAt string `json:"created_at"`
-		OwnerEmail string `json:"owner_email"`
-		OwnerName  string `json:"owner_name"`
+		ID            string    `json:"id"`
+		Username      string    `json:"username"`
+		FirstName     string    `json:"first_name"`
+		Status        string    `json:"status"`
+		ProcessStatus string    `json:"process_status"`
+		CreatedAt     time.Time `json:"created_at"`
+		OwnerEmail    string    `json:"owner_email"`
+		OwnerName     string    `json:"owner_name"`
+		Online        bool      `json:"online"`
+		PID           int       `json:"pid"`
+		Source        string    `json:"source"`
+		ChatCount     int       `json:"chat_count"`
+		MsgCount      int       `json:"msg_count"`
 	}
+	botMap := map[string]AdminBotItem{}
 	var bots []AdminBotItem
 	for rows.Next() {
 		var b AdminBotItem
-		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.CreatedAt, &b.OwnerEmail, &b.OwnerName); err != nil {
+		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.CreatedAt, &b.OwnerEmail, &b.OwnerName, &b.ChatCount, &b.MsgCount); err != nil {
+			log.Printf("⚠️ 读取后台 Bot 数据失败: %v", err)
 			continue
 		}
+		b.Source = "database"
+		b.ProcessStatus = "stopped"
+		if h.engine != nil {
+			b.Online = h.engine.IsOnline(b.ID)
+			if ps := h.engine.GetProcessStatus(b.ID); ps != nil {
+				b.PID = ps.PID
+				b.ProcessStatus = ps.Status
+			}
+		}
+		botMap[b.ID] = b
 		bots = append(bots, b)
+	}
+	if h.engine != nil {
+		for _, ps := range h.engine.ListProcessStatus() {
+			if _, ok := botMap[ps.BotID]; ok {
+				continue
+			}
+			b := AdminBotItem{
+				ID:            ps.BotID,
+				FirstName:     ps.BotID,
+				Status:        "unknown",
+				ProcessStatus: ps.Status,
+				Online:        ps.Status == "running" || ps.Status == "starting",
+				PID:           ps.PID,
+				Source:        "process",
+			}
+			_ = database.Pool.QueryRow(context.Background(),
+				`SELECT COALESCE(username, ''), COALESCE(first_name, ''), status, created_at
+				 FROM bots WHERE id=$1`, ps.BotID).
+				Scan(&b.Username, &b.FirstName, &b.Status, &b.CreatedAt)
+			bots = append(bots, b)
+		}
 	}
 	if bots == nil {
 		bots = []AdminBotItem{}
@@ -216,6 +275,7 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 			 ON CONFLICT (key) DO UPDATE SET value=$2, updated_by=$3, updated_at=NOW()`,
 			s.Key, s.Value, userID)
 	}
+	Audit(c, "admin.settings.update", "system_settings", "", map[string]interface{}{"count": len(req.Settings)})
 	OKMessage(c, "设置已更新")
 }
 
@@ -235,5 +295,209 @@ func (h *AdminHandler) DeleteUser(c *gin.Context) {
 		Error(c, http.StatusInternalServerError, "删除失败")
 		return
 	}
+	Audit(c, "admin.user.delete", "user", userID, nil)
 	OKMessage(c, "用户已删除")
+}
+
+func (h *AdminHandler) GetAuditLogs(c *gin.Context) {
+	limit := 100
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 500 {
+			limit = parsed
+		}
+	}
+
+	rows, err := database.Pool.Query(context.Background(),
+		`SELECT al.id, al.actor_id, COALESCE(u.email, ''), al.action, al.target_type,
+		        COALESCE(al.target_id, ''), al.detail, COALESCE(al.ip, ''),
+		        COALESCE(al.user_agent, ''), al.created_at
+		 FROM audit_logs al
+		 LEFT JOIN users u ON u.id = al.actor_id
+		 ORDER BY al.created_at DESC
+		 LIMIT $1`, limit)
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "查询失败")
+		return
+	}
+	defer rows.Close()
+
+	type AuditLogItem struct {
+		ID         int64                  `json:"id"`
+		ActorID    *string                `json:"actor_id"`
+		ActorEmail string                 `json:"actor_email"`
+		Action     string                 `json:"action"`
+		TargetType string                 `json:"target_type"`
+		TargetID   string                 `json:"target_id"`
+		Detail     map[string]interface{} `json:"detail"`
+		IP         string                 `json:"ip"`
+		UserAgent  string                 `json:"user_agent"`
+		CreatedAt  time.Time              `json:"created_at"`
+	}
+
+	var logs []AuditLogItem
+	for rows.Next() {
+		var item AuditLogItem
+		var detailBytes []byte
+		if err := rows.Scan(&item.ID, &item.ActorID, &item.ActorEmail, &item.Action,
+			&item.TargetType, &item.TargetID, &detailBytes, &item.IP, &item.UserAgent, &item.CreatedAt); err != nil {
+			continue
+		}
+		if len(detailBytes) > 0 {
+			_ = json.Unmarshal(detailBytes, &item.Detail)
+		}
+		if item.Detail == nil {
+			item.Detail = map[string]interface{}{}
+		}
+		logs = append(logs, item)
+	}
+	if logs == nil {
+		logs = []AuditLogItem{}
+	}
+	c.JSON(http.StatusOK, logs)
+}
+
+func (h *AdminHandler) GetHealth(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	dbStatus := "ok"
+	if err := database.Pool.Ping(ctx); err != nil {
+		dbStatus = "error"
+	}
+	redisStatus := "ok"
+	if err := database.Redis.Ping(ctx).Err(); err != nil {
+		redisStatus = "error"
+	}
+
+	var totalBots, activeBots, pausedBots, errorBots int
+	_ = database.Pool.QueryRow(ctx,
+		`SELECT COUNT(*),
+		        COUNT(*) FILTER (WHERE status='active'),
+		        COUNT(*) FILTER (WHERE status='paused'),
+		        COUNT(*) FILTER (WHERE status='error')
+		 FROM bots`).Scan(&totalBots, &activeBots, &pausedBots, &errorBots)
+
+	var activeWorkers int
+	rows, err := database.Pool.Query(ctx, `SELECT id FROM bots WHERE status='active'`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err == nil && h.engine != nil && h.engine.IsOnline(id) {
+				activeWorkers++
+			}
+		}
+	}
+
+	stats := database.Pool.Stat()
+	c.JSON(http.StatusOK, gin.H{
+		"status": "ok",
+		"database": gin.H{
+			"status":               dbStatus,
+			"open_connections":     stats.TotalConns(),
+			"acquired_connections": stats.AcquiredConns(),
+			"idle_connections":     stats.IdleConns(),
+		},
+		"redis": gin.H{"status": redisStatus},
+		"bots": gin.H{
+			"total":          totalBots,
+			"active":         activeBots,
+			"paused":         pausedBots,
+			"error":          errorBots,
+			"online_workers": activeWorkers,
+		},
+		"settings": gin.H{
+			"registration_enabled": database.GetBoolSetting(ctx, "registration_enabled", false),
+			"webhook_enabled":      database.GetBoolSetting(ctx, "bot_webhook_enabled", false),
+			"webhook_domain":       database.GetSetting(ctx, "bot_webhook_domain", ""),
+		},
+		"time": time.Now().Format(time.RFC3339),
+	})
+}
+
+func (h *AdminHandler) GetSkills(c *gin.Context) {
+	defs := h.registry.Definitions()
+	type item struct {
+		skills.SkillManifest
+	}
+	result := make([]item, 0, len(defs))
+	for _, d := range defs {
+		d.Enabled = database.GetBoolSetting(context.Background(), "skill_enabled."+d.ID, true)
+		d.MinPlan = database.GetSetting(context.Background(), "skill_min_plan."+d.ID, defaultSkillMinPlan(d.Tier))
+		result = append(result, item{
+			SkillManifest: d,
+		})
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *AdminHandler) UpdateSkill(c *gin.Context) {
+	skillID := c.Param("id")
+	if _, ok := h.registry.Get(skillID); !ok {
+		Error(c, http.StatusNotFound, "技能不存在")
+		return
+	}
+	var req struct {
+		Enabled bool   `json:"enabled"`
+		MinPlan string `json:"min_plan"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+	if req.MinPlan == "" {
+		req.MinPlan = "trial"
+	}
+	if !validPlan(req.MinPlan) {
+		Error(c, http.StatusBadRequest, "会员等级无效")
+		return
+	}
+	value := "false"
+	if req.Enabled {
+		value = "true"
+	}
+	tx, err := database.Pool.Begin(context.Background())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "更新失败")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	for key, val := range map[string]string{
+		"skill_enabled." + skillID:  value,
+		"skill_min_plan." + skillID: req.MinPlan,
+	} {
+		if _, err := tx.Exec(context.Background(),
+			`INSERT INTO system_settings (key, value, updated_by, updated_at)
+			 VALUES ($1, $2, $3, NOW())
+			 ON CONFLICT (key) DO UPDATE SET value=$2, updated_by=$3, updated_at=NOW()`,
+			key, val, middleware.GetUserID(c)); err != nil {
+			Error(c, http.StatusInternalServerError, "更新失败")
+			return
+		}
+	}
+	if !req.Enabled {
+		_, _ = tx.Exec(context.Background(),
+			`UPDATE skill_instances SET enabled=false, updated_at=NOW() WHERE skill_id=$1`, skillID)
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		Error(c, http.StatusInternalServerError, "更新失败")
+		return
+	}
+	Audit(c, "admin.skill.update", "skill", skillID, map[string]interface{}{"enabled": req.Enabled, "min_plan": req.MinPlan})
+	OKMessage(c, "技能状态已更新")
+}
+
+func defaultSkillMinPlan(tier string) string {
+	switch tier {
+	case "pro":
+		return "silver"
+	case "enterprise":
+		return "gold"
+	default:
+		return "trial"
+	}
+}
+
+func validPlan(plan string) bool {
+	return plan == "trial" || plan == "silver" || plan == "gold"
 }

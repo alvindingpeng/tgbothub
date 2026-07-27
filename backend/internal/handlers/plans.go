@@ -2,9 +2,14 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
-	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/telegrambothub/backend/internal/database"
@@ -99,8 +104,11 @@ func (h *PlanHandler) GetPaymentConfigs(c *gin.Context) {
 		if !isAdmin && pc.Config != nil {
 			sanitized := make(map[string]interface{})
 			for k, v := range pc.Config {
-				if k == "app_id" || k == "merchant_id" || k == "public_key" {
-					s := v.(string)
+				if k == "app_id" || k == "merchant_id" || k == "public_key" || k == "webhook_secret" {
+					s, ok := v.(string)
+					if !ok {
+						continue
+					}
 					if len(s) > 6 {
 						sanitized[k] = s[:3] + "****" + s[len(s)-3:]
 					} else {
@@ -135,15 +143,13 @@ func (h *PlanHandler) UpdatePaymentConfig(c *gin.Context) {
 	_, err := database.Pool.Exec(context.Background(),
 		`INSERT INTO payment_configs (channel, enabled, config)
 		 VALUES ($1, $2, $3)
-		 ON CONFLICT (id) DO UPDATE SET enabled=$2, config=$3, updated_at=NOW()
-		 WHERE payment_configs.channel = $1`,
+		 ON CONFLICT (channel) DO UPDATE SET enabled=$2, config=$3, updated_at=NOW()`,
 		req.Channel, req.Enabled, string(cfgBytes))
 	if err != nil {
-		// Fallback: try INSERT without conflict handling
-		database.Pool.Exec(context.Background(),
-			`UPDATE payment_configs SET enabled=$2, config=$3, updated_at=NOW() WHERE channel=$1`,
-			req.Channel, req.Enabled, string(cfgBytes))
+		Error(c, http.StatusInternalServerError, "配置保存失败")
+		return
 	}
+	Audit(c, "admin.payment_config.update", "payment_config", req.Channel, map[string]interface{}{"enabled": req.Enabled})
 	OKMessage(c, "配置已保存")
 }
 
@@ -179,7 +185,7 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 	var orders []OrderWithUser
 	for rows.Next() {
 		var o OrderWithUser
-		var paidAt *interface{}
+		var paidAt *time.Time
 		if isAdmin {
 			if err := rows.Scan(&o.ID, &o.UserID, &o.Plan, &o.Amount, &o.Currency, &o.Channel,
 				&o.Status, &paidAt, &o.CreatedAt, &o.UserEmail, &o.UserName); err != nil {
@@ -191,6 +197,7 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 				continue
 			}
 		}
+		o.PaidAt = paidAt
 		orders = append(orders, o)
 	}
 	if orders == nil {
@@ -199,14 +206,13 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 	c.JSON(http.StatusOK, orders)
 }
 
-// CreateOrder 创建订单（模拟支付）
+// CreateOrder 创建订单。订单只进入 pending 状态，套餐升级必须由支付回调或管理员确认触发。
 func (h *PlanHandler) CreateOrder(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
 	var req struct {
-		Plan    string  `json:"plan" binding:"required"`
-		Amount  float64 `json:"amount"`
-		Channel string  `json:"channel" binding:"required"`
+		Plan    string `json:"plan" binding:"required"`
+		Channel string `json:"channel" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效")
@@ -219,20 +225,28 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	// 获取价格
-	if req.Amount == 0 {
-		suffix := "monthly"
-		database.Pool.QueryRow(context.Background(),
-			`SELECT feature_value FROM plan_features WHERE plan=$1 AND feature_key=$2`,
-			req.Plan, "price_"+suffix).Scan(&req.Amount)
+	var enabled bool
+	err := database.Pool.QueryRow(context.Background(),
+		`SELECT enabled FROM payment_configs WHERE channel=$1`, req.Channel).Scan(&enabled)
+	if err != nil || !enabled {
+		Error(c, http.StatusBadRequest, "支付渠道不可用")
+		return
+	}
+
+	var amount float64
+	if err := database.Pool.QueryRow(context.Background(),
+		`SELECT feature_value::numeric FROM plan_features WHERE plan=$1 AND feature_key='price_monthly'`,
+		req.Plan).Scan(&amount); err != nil || amount <= 0 {
+		Error(c, http.StatusBadRequest, "套餐价格配置无效")
+		return
 	}
 
 	var order models.Order
-	err := database.Pool.QueryRow(context.Background(),
+	err = database.Pool.QueryRow(context.Background(),
 		`INSERT INTO orders (user_id, plan, amount, currency, channel, status)
-		 VALUES ($1, $2, $3, 'CNY', $4, 'paid')
+		 VALUES ($1, $2, $3, 'CNY', $4, 'pending')
 		 RETURNING id, user_id, plan, amount, currency, channel, status, paid_at, created_at`,
-		userID, req.Plan, req.Amount, req.Channel).
+		userID, req.Plan, amount, req.Channel).
 		Scan(&order.ID, &order.UserID, &order.Plan, &order.Amount, &order.Currency,
 			&order.Channel, &order.Status, &order.PaidAt, &order.CreatedAt)
 	if err != nil {
@@ -240,13 +254,146 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	// 自动升级用户等级
-	database.Pool.Exec(context.Background(),
-		`UPDATE users SET plan=$2, updated_at=NOW() WHERE id=$1`,
-		userID, req.Plan)
-
 	c.JSON(http.StatusOK, order)
 }
 
-// 避免未使用导入
-var _ = strconv.Itoa
+type paymentCallbackPayload struct {
+	OrderID       string  `json:"order_id" binding:"required"`
+	ExternalRef   string  `json:"external_ref"`
+	Amount        float64 `json:"amount" binding:"required"`
+	Currency      string  `json:"currency"`
+	Status        string  `json:"status" binding:"required"`
+	PaidAt        *string `json:"paid_at"`
+	TransactionID string  `json:"transaction_id"`
+}
+
+// PaymentCallback receives provider callbacks. The request body must be signed with
+// HMAC-SHA256 using payment_configs.config.webhook_secret for the channel.
+func (h *PlanHandler) PaymentCallback(c *gin.Context) {
+	channel := c.Param("channel")
+
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		Error(c, http.StatusBadRequest, "读取回调失败")
+		return
+	}
+
+	secret, err := h.paymentWebhookSecret(channel)
+	if err != nil || secret == "" {
+		Error(c, http.StatusForbidden, "支付渠道未配置回调密钥")
+		return
+	}
+	if !validPaymentSignature(body, secret, c.GetHeader("X-Payment-Signature")) {
+		Error(c, http.StatusForbidden, "支付回调签名无效")
+		return
+	}
+
+	var req paymentCallbackPayload
+	if err := json.Unmarshal(body, &req); err != nil {
+		Error(c, http.StatusBadRequest, "回调参数无效")
+		return
+	}
+	if req.Currency == "" {
+		req.Currency = "CNY"
+	}
+	if req.Status != "paid" {
+		OKMessage(c, "ignored")
+		return
+	}
+
+	if err := h.markOrderPaid(c, channel, req); err != nil {
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (h *PlanHandler) paymentWebhookSecret(channel string) (string, error) {
+	var cfgBytes []byte
+	var enabled bool
+	if err := database.Pool.QueryRow(context.Background(),
+		`SELECT enabled, config FROM payment_configs WHERE channel=$1`, channel).Scan(&enabled, &cfgBytes); err != nil {
+		return "", err
+	}
+	if !enabled {
+		return "", fmt.Errorf("payment channel disabled")
+	}
+	var cfg map[string]interface{}
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		return "", err
+	}
+	secret, _ := cfg["webhook_secret"].(string)
+	return secret, nil
+}
+
+func validPaymentSignature(body []byte, secret, signature string) bool {
+	if secret == "" || signature == "" {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(signature))
+}
+
+func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentCallbackPayload) error {
+	tx, err := database.Pool.Begin(context.Background())
+	if err != nil {
+		return fmt.Errorf("创建事务失败")
+	}
+	defer tx.Rollback(context.Background())
+
+	var userID, plan, currentStatus, currency string
+	var amount float64
+	err = tx.QueryRow(context.Background(),
+		`SELECT user_id, plan, amount::float8, currency, status
+		 FROM orders
+		 WHERE id=$1 AND channel=$2
+		 FOR UPDATE`, req.OrderID, channel).Scan(&userID, &plan, &amount, &currency, &currentStatus)
+	if err != nil {
+		return fmt.Errorf("订单不存在")
+	}
+	if currentStatus == "paid" {
+		return tx.Commit(context.Background())
+	}
+	if currentStatus != "pending" {
+		return fmt.Errorf("订单状态不可支付")
+	}
+	if req.Currency != currency {
+		return fmt.Errorf("订单币种不匹配")
+	}
+	if req.Amount != amount {
+		return fmt.Errorf("订单金额不匹配")
+	}
+
+	var paidAt interface{} = time.Now()
+	if req.PaidAt != nil && *req.PaidAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, *req.PaidAt); err == nil {
+			paidAt = parsed
+		}
+	}
+
+	if _, err := tx.Exec(context.Background(),
+		`UPDATE orders SET status='paid', paid_at=$2 WHERE id=$1`,
+		req.OrderID, paidAt); err != nil {
+		return fmt.Errorf("更新订单失败")
+	}
+	if _, err := tx.Exec(context.Background(),
+		`UPDATE users SET plan=$2, updated_at=NOW() WHERE id=$1`,
+		userID, plan); err != nil {
+		return fmt.Errorf("升级套餐失败")
+	}
+
+	if err := tx.Commit(context.Background()); err != nil {
+		return fmt.Errorf("提交事务失败")
+	}
+
+	Audit(c, "payment.order.paid", "order", req.OrderID, map[string]interface{}{
+		"channel":        channel,
+		"plan":           plan,
+		"external_ref":   req.ExternalRef,
+		"transaction_id": req.TransactionID,
+	})
+	return nil
+}

@@ -114,29 +114,48 @@ func (h *ProfileHandler) GetUsage(c *gin.Context) {
 	var plan string
 	database.Pool.QueryRow(context.Background(), `SELECT plan FROM users WHERE id=$1`, userID).Scan(&plan)
 
-	// 获取 plan 限制
-	maxBots := "-1"
-	maxChats := "-1"
-	database.Pool.QueryRow(context.Background(),
-		`SELECT value FROM system_settings WHERE key=$1`, "plan_"+plan+"_max_bots").Scan(&maxBots)
-	database.Pool.QueryRow(context.Background(),
-		`SELECT value FROM system_settings WHERE key=$1`, "plan_"+plan+"_max_chats").Scan(&maxChats)
+	// 获取 plan 限制，统一读取会员方案配置表
+	maxBots := planFeature(plan, "max_bots", "-1")
+	maxChats := planFeature(plan, "max_chats", "-1")
+	priceMonthly := planFeature(plan, "price_monthly", "0")
+	priceYearly := planFeature(plan, "price_yearly", "0")
 
 	// 当前用量
-	var currentBots, currentChats, totalMessages int
+	var currentBots, currentChats, totalMessages, todayAPICalls, monthAPICalls int
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM bots WHERE user_id=$1`, userID).Scan(&currentBots)
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM chats ch JOIN bots b ON ch.bot_id=b.id WHERE b.user_id=$1`, userID).Scan(&currentChats)
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM message_logs ml JOIN bots b ON ml.bot_id=b.id WHERE b.user_id=$1`, userID).Scan(&totalMessages)
+	database.Pool.QueryRow(context.Background(),
+		`SELECT COALESCE(SUM(value), 0) FROM usage_records
+		 WHERE tenant_id=$1 AND metric='api_calls' AND period=CURRENT_DATE`, userID).Scan(&todayAPICalls)
+	database.Pool.QueryRow(context.Background(),
+		`SELECT COALESCE(SUM(value), 0) FROM usage_records
+		 WHERE tenant_id=$1 AND metric='api_calls'
+		   AND period >= date_trunc('month', CURRENT_DATE)::date`, userID).Scan(&monthAPICalls)
 
 	c.JSON(http.StatusOK, gin.H{
 		"plan":            plan,
 		"max_bots":        maxBots,
 		"max_chats":       maxChats,
+		"price_monthly":   priceMonthly,
+		"price_yearly":    priceYearly,
 		"current_bots":    currentBots,
 		"current_chats":   currentChats,
 		"total_messages":  totalMessages,
+		"today_api_calls": todayAPICalls,
+		"month_api_calls": monthAPICalls,
 	})
+}
+
+func planFeature(plan, key, fallback string) string {
+	var value string
+	if err := database.Pool.QueryRow(context.Background(),
+		`SELECT feature_value FROM plan_features WHERE plan=$1 AND feature_key=$2`,
+		plan, key).Scan(&value); err != nil || value == "" {
+		return fallback
+	}
+	return value
 }

@@ -1,6 +1,8 @@
 'use client';
 
-import { Plus } from 'lucide-react';
+import { LogOut, Plus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { logout } from '@/lib/api';
 
 interface TopBarProps {
   title: string;
@@ -9,6 +11,16 @@ interface TopBarProps {
 }
 
 export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
+  const router = useRouter();
+
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } finally {
+      router.replace('/login');
+    }
+  };
+
   return (
     <header
       className="h-16 flex items-center justify-between px-6 border-b border-border flex-shrink-0 bg-card"
@@ -37,6 +49,15 @@ export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
         >
           A
         </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors"
+          title="退出登录"
+          aria-label="退出登录"
+        >
+          <LogOut className="w-4 h-4" />
+        </button>
       </div>
     </header>
   );

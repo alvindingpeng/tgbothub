@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import AppShell from '@/components/layout/AppShell';
-import api from '@/lib/api';
+import api, { getUsage } from '@/lib/api';
+import type { ProfileUsage } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Key, CreditCard, Bell, Copy, Plus, Trash2, Check } from 'lucide-react';
 
@@ -31,6 +32,7 @@ export default function SettingsPage() {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [usage, setUsage] = useState<ProfileUsage | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationPref[]>([
     { label: '拦截告警', description: '当消息被拦截时发送通知', enabled: true },
@@ -42,6 +44,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     fetchKeys();
+    getUsage().then(setUsage).catch(() => undefined);
   }, []);
 
   const fetchKeys = async () => {
@@ -106,6 +109,15 @@ export default function SettingsPage() {
     setNotifications((prev) =>
       prev.map((n, i) => (i === index ? { ...n, enabled: !n.enabled } : n)),
     );
+  };
+
+  const planLabels: Record<string, string> = { trial: '试用版', silver: '白银版', gold: '黄金版' };
+  const displayMax = (max: string) => max === '-1' ? '无限制' : max;
+  const usagePercent = (current: number, max: string) => {
+    if (max === '-1') return 100;
+    const parsed = Number(max);
+    if (!parsed || parsed <= 0) return 0;
+    return Math.min(100, (current / parsed) * 100);
   };
 
   return (
@@ -198,10 +210,10 @@ export default function SettingsPage() {
             >
               <div className="text-xs text-text-muted mb-1">当前套餐</div>
               <div className="flex items-baseline gap-1 mb-2">
-                <span className="text-2xl font-bold gradient-text">Pro</span>
-                <span className="text-xs text-text-muted">$29/月</span>
+                <span className="text-2xl font-bold gradient-text">{planLabels[usage?.plan || 'trial']}</span>
+                <span className="text-xs text-text-muted">¥{usage?.price_monthly || '0'}/月</span>
               </div>
-              <p className="text-[11px] text-text-secondary mb-4">下次续费 2026-08-15</p>
+              <p className="text-[11px] text-text-secondary mb-4">年付价格 ¥{usage?.price_yearly || '0'}</p>
               <button
                 className="w-full py-2 rounded-lg text-xs font-semibold text-white"
                 style={{ background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)' }}
@@ -213,22 +225,22 @@ export default function SettingsPage() {
             {/* Usage stats */}
             <div className="col-span-2 space-y-3">
               {[
-                { label: '机器人数', current: 4, max: 5 },
-                { label: '群组数', current: 47, max: 100 },
-                { label: '本月消息量', current: 286, max: 500, unit: 'K' },
-                { label: 'AI 调用', current: 1.2, max: 10, unit: 'K' },
+                { label: '机器人数', current: usage?.current_bots || 0, max: usage?.max_bots || '0' },
+                { label: '群组数', current: usage?.current_chats || 0, max: usage?.max_chats || '0' },
+                { label: '消息总量', current: usage?.total_messages || 0, max: '-1' },
+                { label: '本月 API 调用', current: usage?.month_api_calls || 0, max: '-1' },
               ].map((item) => (
                 <div key={item.label}>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-text-secondary">{item.label}</span>
                     <span className="font-mono">
-                      {item.current}{item.unit || ''} / {item.max}{item.unit || ''}
+                      {item.current} / {displayMax(item.max)}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full overflow-hidden bg-tertiary">
                     <div
                       className="h-full stat-bar rounded-full"
-                      style={{ width: `${(item.current / item.max) * 100}%` }}
+                      style={{ width: `${usagePercent(item.current, item.max)}%` }}
                     />
                   </div>
                 </div>

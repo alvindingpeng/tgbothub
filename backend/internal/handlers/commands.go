@@ -40,14 +40,12 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 	botID := c.Param("id")
 	chatIDStr := c.Param("chatId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
-		return
-	}
-
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -103,14 +101,12 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 	botID := c.Param("id")
 	chatIDStr := c.Param("chatId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
-		return
-	}
-
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -143,14 +139,12 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 	botID := c.Param("id")
 	chatIDStr := c.Param("chatId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
-		return
-	}
-
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -230,14 +224,12 @@ func (h *CommandHandler) GetButtonPanel(c *gin.Context) {
 	botID := c.Param("id")
 	chatIDStr := c.Param("chatId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
-		return
-	}
-
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -274,14 +266,12 @@ func (h *CommandHandler) UpdateButtonPanel(c *gin.Context) {
 	botID := c.Param("id")
 	chatIDStr := c.Param("chatId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
-		return
-	}
-
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -312,16 +302,6 @@ func (h *CommandHandler) UpdateButtonPanel(c *gin.Context) {
 	}
 
 	OKMessage(c, "保存成功")
-}
-
-func (h *CommandHandler) verifyBotOwnership(botID, userID string) bool {
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		return false
-	}
-	return ownerID == userID
 }
 
 // 避免未使用导入

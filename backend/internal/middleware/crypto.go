@@ -13,15 +13,10 @@ var encryptionKey []byte
 
 // InitEncryption 初始化加密密钥
 func InitEncryption(key string) {
-	// 确保密钥为 32 字节
-	if len(key) >= 32 {
-		encryptionKey = []byte(key[:32])
-	} else {
-		// 不足 32 字节则填充
-		padded := make([]byte, 32)
-		copy(padded, key)
-		encryptionKey = padded
+	if len(key) < 32 {
+		panic("ENCRYPTION_KEY must be at least 32 bytes")
 	}
+	encryptionKey = []byte(key[:32])
 }
 
 // EncryptToken AES-256-GCM 加密

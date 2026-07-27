@@ -183,6 +183,7 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 
 	// 执行规则引擎评估
 	i.evaluateRules(msg)
+	i.logMessage(msg, "passed", msg.Text, "system")
 }
 
 func (i *Instance) evaluateRules(msg *telebot.Message) {
@@ -485,9 +486,27 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 		if cfg != nil {
 			_ = json.Unmarshal(cfg, &si.Config)
 		}
+		if !database.GetBoolSetting(context.Background(), "skill_enabled."+si.SkillID, true) {
+			continue
+		}
+		if !planAllowsSkill(i.ID, si.SkillID) {
+			continue
+		}
 		result = append(result, si)
 	}
 	return result
+}
+
+func planAllowsSkill(botID, skillID string) bool {
+	var plan string
+	_ = database.Pool.QueryRow(context.Background(),
+		`SELECT u.plan FROM bots b JOIN users u ON u.id=b.user_id WHERE b.id=$1`, botID).Scan(&plan)
+	if plan == "" {
+		plan = "trial"
+	}
+	minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "trial")
+	rank := map[string]int{"trial": 1, "silver": 2, "gold": 3}
+	return rank[plan] >= rank[minPlan]
 }
 
 func (i *Instance) logMessage(msg *telebot.Message, action, text, skillID string) {

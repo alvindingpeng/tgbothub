@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,13 @@ import (
 )
 
 type APIKeyHandler struct{}
+
+type APIKeyClaims struct {
+	ID          string
+	TenantID    string
+	Permissions []string
+	RateLimit   int
+}
 
 func NewAPIKeyHandler() *APIKeyHandler {
 	return &APIKeyHandler{}
@@ -35,16 +43,16 @@ func (h *APIKeyHandler) ListKeys(c *gin.Context) {
 	defer rows.Close()
 
 	type KeyInfo struct {
-		ID         string     `json:"id"`
-		TenantID   string     `json:"tenant_id"`
-		Name       string     `json:"name"`
-		KeyPrefix  string     `json:"key_prefix"`
-		Permissions []string  `json:"permissions"`
-		RateLimit  int        `json:"rate_limit"`
-		LastUsedAt *time.Time `json:"last_used_at"`
-		ExpiresAt  *time.Time `json:"expires_at"`
-		Enabled    bool       `json:"enabled"`
-		CreatedAt  time.Time  `json:"created_at"`
+		ID          string     `json:"id"`
+		TenantID    string     `json:"tenant_id"`
+		Name        string     `json:"name"`
+		KeyPrefix   string     `json:"key_prefix"`
+		Permissions []string   `json:"permissions"`
+		RateLimit   int        `json:"rate_limit"`
+		LastUsedAt  *time.Time `json:"last_used_at"`
+		ExpiresAt   *time.Time `json:"expires_at"`
+		Enabled     bool       `json:"enabled"`
+		CreatedAt   time.Time  `json:"created_at"`
 	}
 
 	var keys []KeyInfo
@@ -83,8 +91,15 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 	if req.RateLimit <= 0 {
 		req.RateLimit = 60
 	}
+	if req.RateLimit > 600 {
+		req.RateLimit = 600
+	}
 	if req.Permissions == nil {
 		req.Permissions = []string{"read:bots", "read:skills"}
+	}
+	if !validAPIPermissions(req.Permissions) {
+		Error(c, http.StatusBadRequest, "API Key 权限无效")
+		return
 	}
 
 	// 生成 API Key: tbh_sk_<random>
@@ -179,35 +194,135 @@ func (h *APIKeyHandler) ToggleKey(c *gin.Context) {
 }
 
 // ValidateKey 验证 API Key（内部使用）
-func ValidateKey(ctx context.Context, keyString string) (string, []string, error) {
+func ValidateKey(ctx context.Context, keyString string) (*APIKeyClaims, error) {
 	hash := sha256.Sum256([]byte(keyString))
 	keyHash := hex.EncodeToString(hash[:])
 
+	var keyID string
 	var tenantID string
 	var permissions []string
+	var rateLimit int
 	var enabled bool
 	var expiresAt *time.Time
 
 	err := database.Pool.QueryRow(ctx,
-		`SELECT tenant_id, permissions, enabled, expires_at
+		`SELECT id, tenant_id, permissions, rate_limit, enabled, expires_at
 		 FROM api_keys WHERE key_hash = $1`, keyHash,
-	).Scan(&tenantID, &permissions, &enabled, &expiresAt)
+	).Scan(&keyID, &tenantID, &permissions, &rateLimit, &enabled, &expiresAt)
 
 	if err != nil {
-		return "", nil, fmt.Errorf("invalid api key")
+		return nil, fmt.Errorf("invalid api key")
 	}
 
 	if !enabled {
-		return "", nil, fmt.Errorf("api key disabled")
+		return nil, fmt.Errorf("api key disabled")
 	}
 
 	if expiresAt != nil && time.Now().After(*expiresAt) {
-		return "", nil, fmt.Errorf("api key expired")
+		return nil, fmt.Errorf("api key expired")
 	}
 
 	// 更新最后使用时间
 	database.Pool.Exec(ctx,
 		`UPDATE api_keys SET last_used_at = NOW() WHERE key_hash = $1`, keyHash)
 
-	return tenantID, permissions, nil
+	return &APIKeyClaims{
+		ID:          keyID,
+		TenantID:    tenantID,
+		Permissions: permissions,
+		RateLimit:   rateLimit,
+	}, nil
+}
+
+func APIKeyAuthMiddleware(requiredPermission string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		keyString := c.GetHeader("X-API-Key")
+		if keyString == "" {
+			authHeader := c.GetHeader("Authorization")
+			parts := strings.SplitN(authHeader, " ", 2)
+			if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+				keyString = parts[1]
+			}
+		}
+		if keyString == "" {
+			Error(c, http.StatusUnauthorized, "未提供 API Key")
+			c.Abort()
+			return
+		}
+
+		claims, err := ValidateKey(c.Request.Context(), keyString)
+		if err != nil {
+			Error(c, http.StatusUnauthorized, err.Error())
+			c.Abort()
+			return
+		}
+		if !claims.hasPermission(requiredPermission) {
+			Error(c, http.StatusForbidden, "API Key 权限不足")
+			c.Abort()
+			return
+		}
+		if !claims.allowRequest(c.Request.Context()) {
+			Error(c, http.StatusTooManyRequests, "API Key 请求过于频繁")
+			c.Abort()
+			return
+		}
+		claims.recordUsage(c.Request.Context(), "api_calls", 1)
+
+		c.Set("api_key_id", claims.ID)
+		c.Set("api_permissions", claims.Permissions)
+		c.Set("user_id", claims.TenantID)
+		c.Next()
+	}
+}
+
+func (claims *APIKeyClaims) hasPermission(required string) bool {
+	if required == "" {
+		return true
+	}
+	for _, permission := range claims.Permissions {
+		if permission == "*" || permission == required {
+			return true
+		}
+	}
+	return false
+}
+
+func (claims *APIKeyClaims) allowRequest(ctx context.Context) bool {
+	if claims.RateLimit <= 0 || database.Redis == nil {
+		return true
+	}
+
+	window := time.Now().UTC().Format("200601021504")
+	key := fmt.Sprintf("api_key_rate:%s:%s", claims.ID, window)
+	count, err := database.Redis.Incr(ctx, key).Result()
+	if err != nil {
+		return false
+	}
+	if count == 1 {
+		database.Redis.Expire(ctx, key, 2*time.Minute)
+	}
+	return count <= int64(claims.RateLimit)
+}
+
+func (claims *APIKeyClaims) recordUsage(ctx context.Context, metric string, value int64) {
+	_, _ = database.Pool.Exec(ctx,
+		`INSERT INTO usage_records (tenant_id, metric, value, period)
+		 VALUES ($1, $2, $3, CURRENT_DATE)
+		 ON CONFLICT (tenant_id, metric, period)
+		 DO UPDATE SET value = usage_records.value + EXCLUDED.value`,
+		claims.TenantID, metric, value)
+}
+
+func validAPIPermissions(permissions []string) bool {
+	allowed := map[string]bool{
+		"*":           true,
+		"read:bots":   true,
+		"read:skills": true,
+	}
+	for _, permission := range permissions {
+		if !allowed[permission] {
+			return false
+		}
+	}
+	return true
 }

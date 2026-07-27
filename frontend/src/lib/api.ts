@@ -4,15 +4,10 @@ const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_BASE || '/api',
   headers: { 'Content-Type': 'application/json' },
   timeout: 15000, // 15秒超时
+  withCredentials: true,
 });
 
 api.interceptors.request.use((config) => {
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-  }
   return config;
 });
 
@@ -21,7 +16,6 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401) {
       if (typeof window !== 'undefined') {
-        localStorage.removeItem('token');
         window.location.href = '/login';
       }
     }
@@ -37,6 +31,8 @@ export const login = (data: { email: string; password: string }) =>
   api.post('/auth/login', data).then((r) => r.data);
 
 export const me = () => api.get('/auth/me').then((r) => r.data);
+
+export const logout = () => api.post('/auth/logout').then((r) => r.data);
 
 // ============ Dashboard ============
 export const getStats = () => api.get('/dashboard/stats').then((r) => r.data);
@@ -96,6 +92,12 @@ export const adminGetBots = () =>
 export const adminGetStats = () =>
   api.get('/admin/stats').then((r) => r.data);
 
+export const adminGetHealth = () =>
+  api.get('/admin/health').then((r) => r.data);
+
+export const adminGetAuditLogs = (limit = 100) =>
+  api.get('/admin/audit-logs', { params: { limit } }).then((r) => r.data);
+
 export const adminGetSettings = () =>
   api.get('/admin/settings').then((r) => r.data);
 
@@ -116,6 +118,12 @@ export const adminGetPaymentConfigs = () =>
 
 export const adminUpdatePaymentConfig = (channel: string, enabled: boolean, config: Record<string, unknown>) =>
   api.put('/admin/payment/configs', { channel, enabled, config }).then((r) => r.data);
+
+export const adminGetSkills = () =>
+  api.get('/admin/skills').then((r) => r.data);
+
+export const adminUpdateSkill = (skillId: string, enabled: boolean, minPlan?: string) =>
+  api.put(`/admin/skills/${skillId}`, { enabled, min_plan: minPlan }).then((r) => r.data);
 
 // ============ Plans & Payment ============
 export const getPlans = () =>

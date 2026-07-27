@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	var req models.RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效: " + err.Error()})
+		return
+	}
+
+	if !database.GetBoolSetting(context.Background(), "registration_enabled", false) {
+		Error(c, http.StatusForbidden, "注册暂未开放")
+		return
+	}
+	if inviteCode := database.GetSetting(context.Background(), "registration_invite_code", ""); inviteCode != "" && req.InviteCode != inviteCode {
+		Error(c, http.StatusForbidden, "邀请码无效")
 		return
 	}
 
@@ -63,6 +73,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	middleware.SetAuthCookie(c, token)
 	c.JSON(http.StatusCreated, models.AuthResponse{Token: token, User: user})
 }
 
@@ -71,6 +82,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var req models.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+
+	if !allowLoginAttempt(c, req.Email) {
+		Error(c, http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")
 		return
 	}
 
@@ -98,7 +114,35 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
+	middleware.SetAuthCookie(c, token)
 	c.JSON(http.StatusOK, models.AuthResponse{Token: token, User: user})
+}
+
+func allowLoginAttempt(c *gin.Context, email string) bool {
+	if database.Redis == nil {
+		return true
+	}
+	ctx := context.Background()
+	ipLimit := database.GetIntSetting(ctx, "login_rate_limit_ip_per_minute", 5)
+	emailLimit := database.GetIntSetting(ctx, "login_rate_limit_email_per_15m", 10)
+	ipKey := "login:ip:" + c.ClientIP()
+	emailKey := "login:email:" + strings.ToLower(strings.TrimSpace(email))
+
+	ipCount, err := database.Redis.Incr(ctx, ipKey).Result()
+	if err == nil && ipCount == 1 {
+		_ = database.Redis.Expire(ctx, ipKey, time.Minute).Err()
+	}
+	emailCount, err := database.Redis.Incr(ctx, emailKey).Result()
+	if err == nil && emailCount == 1 {
+		_ = database.Redis.Expire(ctx, emailKey, 15*time.Minute).Err()
+	}
+	return ipCount <= int64(ipLimit) && emailCount <= int64(emailLimit)
+}
+
+// Logout 清除当前浏览器会话
+func (h *AuthHandler) Logout(c *gin.Context) {
+	middleware.ClearAuthCookie(c)
+	OKMessage(c, "已退出")
 }
 
 // Me 获取当前用户信息

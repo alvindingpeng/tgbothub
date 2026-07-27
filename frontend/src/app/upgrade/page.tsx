@@ -45,11 +45,10 @@ export default function UpgradePage() {
     setUpgrading(true);
     setMsg('');
     try {
-      await createOrder(selectedPlan, selectedChannel);
+      const order = await createOrder(selectedPlan, selectedChannel);
       setSuccessPlan(selectedPlan);
       setShowModal(false);
-      const updated = await me();
-      setUser(updated);
+      setMsg(`✅ 订单已创建，等待 ${channelLabels[selectedChannel] || selectedChannel} 支付回调确认。订单号：${order.id}`);
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       setMsg('❌ ' + (e?.response?.data?.error || '升级失败'));
@@ -67,8 +66,8 @@ export default function UpgradePage() {
       {successPlan && (
         <div className="bg-success/10 border border-success/20 rounded-card p-5 mb-6 text-center">
           <CheckCircle className="w-10 h-10 mx-auto text-success mb-2" />
-          <div className="text-lg font-bold text-success">升级成功！</div>
-          <div className="text-sm text-text-secondary mt-1">已升级到 <strong>{planLabels[successPlan]}</strong> 等级</div>
+          <div className="text-lg font-bold text-success">订单已创建</div>
+          <div className="text-sm text-text-secondary mt-1">支付确认后将自动升级到 <strong>{planLabels[successPlan]}</strong> 等级</div>
           <button onClick={() => setSuccessPlan('')} className="mt-3 text-xs text-accent hover:underline">知道了</button>
         </div>
       )}

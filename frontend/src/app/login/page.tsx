@@ -20,15 +20,14 @@ export default function LoginPage() {
     setLoading(true);
     try {
       if (tab === 'login') {
-        const res = await login({ email, password });
-        localStorage.setItem('token', res.token);
+        await login({ email, password });
       } else {
-        const res = await register({ email, password, name });
-        localStorage.setItem('token', res.token);
+        await register({ email, password, name });
       }
       router.push('/');
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '操作失败，请重试';
+      const data = (err as { response?: { data?: { error?: string; message?: string } } })?.response?.data;
+      const msg = data?.error || data?.message || '操作失败，请重试';
       setError(msg);
     } finally {
       setLoading(false);

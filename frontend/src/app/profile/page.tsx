@@ -131,6 +131,14 @@ export default function ProfilePage() {
                   <div className="text-text-muted text-xs mb-1">消息总量</div>
                   <div className="font-semibold">{usage.total_messages}</div>
                 </div>
+                <div>
+                  <div className="text-text-muted text-xs mb-1">今日 API 调用</div>
+                  <div className="font-semibold">{usage.today_api_calls || 0}</div>
+                </div>
+                <div>
+                  <div className="text-text-muted text-xs mb-1">本月 API 调用</div>
+                  <div className="font-semibold">{usage.month_api_calls || 0}</div>
+                </div>
               </div>
               {user?.plan === 'trial' && (
                 <div className="flex items-center justify-between p-3 rounded-lg bg-accent/5">

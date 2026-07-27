@@ -42,6 +42,7 @@ type BotProcess struct {
 	WorkerPort    int
 	EncToken      string // 保留用于重启
 	stopChan      chan struct{}
+	done          chan struct{}
 }
 
 // ProcessManager 管理所有 Bot 子进程
@@ -88,6 +89,7 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		Status:    StatusStarting,
 		StartedAt: time.Now(),
 		stopChan:  make(chan struct{}),
+		done:      make(chan struct{}),
 	}
 
 	cmd := exec.Command(pm.workerBin,
@@ -104,11 +106,11 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 
 	// Webhook 模式：若配置了 BOT_WEBHOOK_DOMAIN，则通知 worker 不走 Long Polling，
 	// 并异步向 Telegram 注册 Webhook 回调地址（更新由 Supervisor 转发给 worker）
-	webhookDomain := os.Getenv("BOT_WEBHOOK_DOMAIN")
-	if webhookDomain != "" {
+	webhookEnabled, webhookDomain, webhookSecret := loadWebhookConfig()
+	if webhookEnabled && webhookDomain != "" {
 		cmd.Env = append(cmd.Environ(), "TBH_WEBHOOK_MODE=1")
 		if rawToken, derr := middleware.DecryptToken(encToken); derr == nil {
-			go setTelegramWebhook(rawToken, webhookDomain, os.Getenv("WEBHOOK_SECRET"), botID)
+			go setTelegramWebhook(rawToken, webhookDomain, webhookSecret, botID)
 		}
 	}
 
@@ -139,6 +141,7 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 // waitProcess 等待子进程退出并处理重启
 func (pm *ProcessManager) waitProcess(proc *BotProcess) {
 	err := proc.Cmd.Wait()
+	close(proc.done)
 
 	pm.mu.Lock()
 	if proc.Status == StatusStopped {
@@ -214,20 +217,19 @@ func (pm *ProcessManager) autoRestart(proc *BotProcess) {
 func (pm *ProcessManager) stopProcess(proc *BotProcess) {
 	proc.Status = StatusStopped
 	// Webhook 模式下，停止前撤销 Telegram Webhook，避免回调继续发往已停止的实例
-	if os.Getenv("BOT_WEBHOOK_DOMAIN") != "" {
+	webhookEnabled, _, _ := loadWebhookConfig()
+	if webhookEnabled {
 		if rawToken, derr := middleware.DecryptToken(proc.EncToken); derr == nil {
 			deleteTelegramWebhook(rawToken)
 		}
 	}
 	if proc.Cmd != nil && proc.Cmd.Process != nil {
 		proc.Cmd.Process.Signal(syscall.SIGTERM)
-		// 等待最多 10 秒
-		done := make(chan error, 1)
-		go func() { done <- proc.Cmd.Wait() }()
 		select {
-		case <-done:
+		case <-proc.done:
 		case <-time.After(10 * time.Second):
 			proc.Cmd.Process.Kill()
+			<-proc.done
 		}
 	}
 }
@@ -296,6 +298,28 @@ func (pm *ProcessManager) GetProcessStatus(botID string) *ProcessStatusInfo {
 		RestartCount:  proc.RestartCount,
 		UptimeSeconds: uptime,
 	}
+}
+
+func (pm *ProcessManager) ListProcessStatus() []ProcessStatusInfo {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	result := make([]ProcessStatusInfo, 0, len(pm.processes))
+	for _, proc := range pm.processes {
+		uptime := 0
+		if !proc.StartedAt.IsZero() {
+			uptime = int(time.Since(proc.StartedAt).Seconds())
+		}
+		result = append(result, ProcessStatusInfo{
+			BotID:         proc.BotID,
+			Status:        string(proc.Status),
+			PID:           proc.PID,
+			StartedAt:     proc.StartedAt.Format(time.RFC3339),
+			LastHeartbeat: proc.LastHeartbeat.Format(time.RFC3339),
+			RestartCount:  proc.RestartCount,
+			UptimeSeconds: uptime,
+		})
+	}
+	return result
 }
 
 // HandleHeartbeat 处理 Worker 的心跳
@@ -482,6 +506,15 @@ func postTelegramWebhook(url string, payload map[string]interface{}) {
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
 	log.Printf("🌐 Telegram Webhook API %s -> %s", url, string(respBody))
+}
+
+func loadWebhookConfig() (bool, string, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	enabled := database.GetBoolSetting(ctx, "bot_webhook_enabled", false)
+	domain := database.GetSetting(ctx, "bot_webhook_domain", os.Getenv("BOT_WEBHOOK_DOMAIN"))
+	secret := database.GetSetting(ctx, "bot_webhook_secret", os.Getenv("WEBHOOK_SECRET"))
+	return enabled, domain, secret
 }
 
 // 避免未使用导入

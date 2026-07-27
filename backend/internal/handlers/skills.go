@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/telegrambothub/backend/internal/database"
@@ -23,18 +24,33 @@ func NewSkillHandler(registry *skills.SkillRegistry) *SkillHandler {
 // ListDefinitions 获取技能商店中所有可用技能定义
 func (h *SkillHandler) ListDefinitions(c *gin.Context) {
 	defs := h.registry.Definitions()
-	c.JSON(http.StatusOK, defs)
+	type item struct {
+		skills.SkillManifest
+		Enabled bool `json:"enabled"`
+	}
+	result := make([]item, 0, len(defs))
+	for _, d := range defs {
+		enabled := database.GetBoolSetting(context.Background(), "skill_enabled."+d.ID, true)
+		d.Enabled = enabled
+		d.MinPlan = database.GetSetting(context.Background(), "skill_min_plan."+d.ID, defaultSkillMinPlan(d.Tier))
+		if middleware.IsAdmin(c) || enabled {
+			result = append(result, item{SkillManifest: d, Enabled: enabled})
+		}
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // GetInstances 获取某个群组的技能实例列表
 func (h *SkillHandler) GetInstances(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
-	chatID := c.Param("chatId")
+	chatID, err := strconv.ParseInt(c.Param("chatId"), 10, 64)
+	if err != nil {
+		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
 
-	// 验证 bot 所有权
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -70,12 +86,14 @@ func (h *SkillHandler) GetInstances(c *gin.Context) {
 func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
-	chatID := c.Param("chatId")
+	chatID, err := strconv.ParseInt(c.Param("chatId"), 10, 64)
+	if err != nil {
+		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
 	skillID := c.Param("skillId")
 
-	// 验证 bot 所有权
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -84,17 +102,29 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		Error(c, http.StatusNotFound, "技能不存在")
 		return
 	}
+	if !database.GetBoolSetting(context.Background(), "skill_enabled."+skillID, true) {
+		Error(c, http.StatusForbidden, "该技能已被管理员停用")
+		return
+	}
 
 	var req models.ToggleSkillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
+	if req.Enabled {
+		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "trial")
+		userPlan := userPlanForBot(botID)
+		if !planAllows(userPlan, minPlan) {
+			Error(c, http.StatusForbidden, "当前会员等级不能启用该技能")
+			return
+		}
+	}
 
 	configJSON, _ := json.Marshal(req.Config)
 
 	var si models.SkillInstance
-	err := database.Pool.QueryRow(context.Background(),
+	err = database.Pool.QueryRow(context.Background(),
 		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
 		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (bot_id, chat_id, skill_id)
@@ -118,11 +148,14 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
-	chatID := c.Param("chatId")
+	chatID, err := strconv.ParseInt(c.Param("chatId"), 10, 64)
+	if err != nil {
+		Error(c, http.StatusBadRequest, "chat_id 无效")
+		return
+	}
 	skillID := c.Param("skillId")
 
-	if !h.verifyBotOwnership(botID, userID) {
-		Error(c, http.StatusForbidden, "无权操作")
+	if !AuthorizeChat(c, userID, botID, chatID) {
 		return
 	}
 
@@ -134,7 +167,7 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 
 	configJSON, _ := json.Marshal(req)
 
-	_, err := database.Pool.Exec(context.Background(),
+	_, err = database.Pool.Exec(context.Background(),
 		`UPDATE skill_instances SET config = $4, updated_at = NOW()
 		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = $3`,
 		botID, chatID, skillID, configJSON)
@@ -143,16 +176,21 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 		return
 	}
 
+	Audit(c, "skill.config.update", "skill_instance", skillID, map[string]interface{}{"bot_id": botID, "chat_id": chatID})
 	OKMessage(c, "配置已更新")
 }
 
-// verifyBotOwnership 验证 bot 所有权
-func (h *SkillHandler) verifyBotOwnership(botID, userID string) bool {
-	var ownerID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
-	if err != nil {
-		return false
+func userPlanForBot(botID string) string {
+	var plan string
+	_ = database.Pool.QueryRow(context.Background(),
+		`SELECT u.plan FROM bots b JOIN users u ON u.id=b.user_id WHERE b.id=$1`, botID).Scan(&plan)
+	if plan == "" {
+		return "trial"
 	}
-	return ownerID == userID
+	return plan
+}
+
+func planAllows(userPlan, minPlan string) bool {
+	rank := map[string]int{"trial": 1, "silver": 2, "gold": 3}
+	return rank[userPlan] >= rank[minPlan]
 }

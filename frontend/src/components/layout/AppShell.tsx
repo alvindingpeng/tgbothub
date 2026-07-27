@@ -18,15 +18,9 @@ export default function AppShell({ children, title = 'Dashboard', subtitle, onAd
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      router.replace('/login');
-      return;
-    }
     me()
       .then(() => setChecked(true))
       .catch(() => {
-        localStorage.removeItem('token');
         router.replace('/login');
       });
   }, [router]);

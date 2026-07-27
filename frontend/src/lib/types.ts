@@ -34,13 +34,30 @@ export interface AdminStats {
   gold_users: number;
 }
 
+export interface AuditLogItem {
+  id: number;
+  actor_id: string | null;
+  actor_email: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: Record<string, unknown>;
+  ip: string;
+  user_agent: string;
+  created_at: string;
+}
+
 export interface ProfileUsage {
   plan: string;
   max_bots: string;
   max_chats: string;
+  price_monthly?: string;
+  price_yearly?: string;
   current_bots: number;
   current_chats: number;
   total_messages: number;
+  today_api_calls?: number;
+  month_api_calls?: number;
 }
 
 // ============ Bot ============
@@ -100,6 +117,8 @@ export interface SkillDef {
   version: string;
   config_schema: ConfigField[];
   commands_meta: CommandMeta[];
+  enabled?: boolean;
+  min_plan?: 'trial' | 'silver' | 'gold';
 }
 
 export interface SkillInstance {
@@ -176,4 +195,28 @@ export interface Order {
   status: string;
   paid_at: string | null;
   created_at: string;
+}
+
+export interface AdminHealth {
+  status: string;
+  database: {
+    status: string;
+    open_connections: number;
+    acquired_connections: number;
+    idle_connections: number;
+  };
+  redis: { status: string };
+  bots: {
+    total: number;
+    active: number;
+    paused: number;
+    error: number;
+    online_workers: number;
+  };
+  settings: {
+    registration_enabled: boolean;
+    webhook_enabled: boolean;
+    webhook_domain: string;
+  };
+  time: string;
 }

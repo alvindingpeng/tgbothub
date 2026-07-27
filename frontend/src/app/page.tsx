@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import AppShell from '@/components/layout/AppShell';
-import { getStats, getMessageTrend, getBotStatus, getRecentActivity } from '@/lib/api';
+import { getStats, getMessageTrend, getBotStatus, getRecentActivity, getUsage, me } from '@/lib/api';
+import type { ProfileUsage } from '@/lib/types';
 import { formatNumber } from '@/lib/utils';
 import {
   Zap,
@@ -62,17 +63,21 @@ export default function DashboardPage() {
   const [trend, setTrend] = useState<TrendItem[]>([]);
   const [bots, setBots] = useState<BotStatusItem[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
+  const [userName, setUserName] = useState('');
+  const [usage, setUsage] = useState<ProfileUsage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setError(null);
-    Promise.all([getStats(), getMessageTrend(), getBotStatus(), getRecentActivity()])
-      .then(([s, t, b, a]) => {
+    Promise.all([getStats(), getMessageTrend(), getBotStatus(), getRecentActivity(), me(), getUsage()])
+      .then(([s, t, b, a, u, ug]) => {
         setStats(s);
         setTrend(t);
         setBots(b.map((bot: BotStatusItem) => ({ ...bot, color: '#229ED9' })));
         setActivities(a);
+        setUserName(u.name || u.email || '');
+        setUsage(ug);
       })
       .catch((err) => {
         console.error('仪表盘数据加载失败:', err);
@@ -132,6 +137,12 @@ export default function DashboardPage() {
     '启用': Plus,
     '限速': AlertTriangle,
     '删除': ShieldOff,
+    passed: Check,
+    replied: Check,
+    deleted: ShieldOff,
+    banned: Ban,
+    muted: AlertTriangle,
+    matched: AlertTriangle,
   };
 
   const activityBgs: Record<string, string> = {
@@ -140,6 +151,12 @@ export default function DashboardPage() {
     '启用': 'rgba(59,130,246,0.1)',
     '限速': 'rgba(245,158,11,0.1)',
     '删除': 'rgba(139,92,246,0.1)',
+    passed: 'rgba(16,185,129,0.1)',
+    replied: 'rgba(16,185,129,0.1)',
+    deleted: 'rgba(239,68,68,0.1)',
+    banned: 'rgba(239,68,68,0.1)',
+    muted: 'rgba(245,158,11,0.1)',
+    matched: 'rgba(245,158,11,0.1)',
   };
 
   const activityColors: Record<string, string> = {
@@ -148,14 +165,29 @@ export default function DashboardPage() {
     '启用': 'var(--accent)',
     '限速': 'var(--warning)',
     '删除': 'var(--violet)',
+    passed: 'var(--success)',
+    replied: 'var(--success)',
+    deleted: 'var(--danger)',
+    banned: 'var(--danger)',
+    muted: 'var(--warning)',
+    matched: 'var(--warning)',
   };
 
+  const planLabels: Record<string, string> = { trial: '试用版', silver: '白银版', gold: '黄金版' };
+  const usagePercent = (current: number, max: string) => {
+    if (max === '-1') return 100;
+    const parsed = Number(max);
+    if (!parsed || parsed <= 0) return 0;
+    return Math.min(100, (current / parsed) * 100);
+  };
+  const displayMax = (max: string) => max === '-1' ? '无限制' : max;
+
   if (loading) {
-    return <AppShell title="Dashboard"><div className="text-sm text-text-muted">加载中...</div></AppShell>;
+    return <AppShell title="工作台"><div className="text-sm text-text-muted">加载中...</div></AppShell>;
   }
 
   return (
-    <AppShell title="Dashboard" subtitle="欢迎回来，Alex · 你的工作台运行正常">
+    <AppShell title="工作台" subtitle={`欢迎回来，${userName || '用户'} · 你的工作台运行正常`}>
       <div className="space-y-6">
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-card px-4 py-3">
@@ -275,29 +307,29 @@ export default function DashboardPage() {
           <div className="bg-card border border-border rounded-card shadow-sm p-5">
             <h3 className="text-sm font-semibold mb-1">当前套餐</h3>
             <div className="flex items-baseline gap-1 mb-1">
-              <span className="text-2xl font-bold gradient-text">Pro</span>
-              <span className="text-xs text-text-muted">$29/月</span>
+              <span className="text-2xl font-bold gradient-text">{planLabels[usage?.plan || 'trial']}</span>
+              <span className="text-xs text-text-muted">¥{usage?.price_monthly || '0'}/月</span>
             </div>
-            <p className="text-[11px] text-text-secondary mb-4">下次续费 2026-08-15</p>
+            <p className="text-[11px] text-text-secondary mb-4">年付价格 ¥{usage?.price_yearly || '0'}</p>
 
             <div className="space-y-3">
-              {[
-                { label: '机器人数', current: 4, max: 5 },
-                { label: '群组数', current: 47, max: 100 },
-                { label: '本月消息量', current: 286, max: 500, unit: 'K' },
-                { label: 'AI 调用', current: 1.2, max: 10, unit: 'K' },
+              {usage && [
+                { label: '机器人数', current: usage.current_bots, max: usage.max_bots },
+                { label: '群组数', current: usage.current_chats, max: usage.max_chats },
+                { label: '消息总量', current: usage.total_messages, max: '-1' },
+                { label: '本月 API 调用', current: usage.month_api_calls || 0, max: '-1' },
               ].map((item) => (
                 <div key={item.label}>
                   <div className="flex justify-between text-[11px] mb-1">
                     <span className="text-text-secondary">{item.label}</span>
                     <span className="font-mono">
-                      {item.current}{item.unit || ''} / {item.max}{item.unit || ''}
+                      {item.current} / {displayMax(item.max)}
                     </span>
                   </div>
                   <div className="h-1.5 rounded-full overflow-hidden bg-tertiary">
                     <div
                       className="h-full stat-bar rounded-full"
-                      style={{ width: `${(item.current / item.max) * 100}%` }}
+                      style={{ width: `${usagePercent(item.current, item.max)}%` }}
                     />
                   </div>
                 </div>
@@ -308,7 +340,7 @@ export default function DashboardPage() {
               className="w-full mt-4 py-2 rounded-lg text-xs font-semibold text-white"
               style={{ background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)' }}
             >
-              升级到 Business
+              升级会员方案
             </button>
           </div>
         </div>

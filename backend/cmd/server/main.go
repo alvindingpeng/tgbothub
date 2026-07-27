@@ -158,6 +158,7 @@ func main() {
 		authHandler := handlers.NewAuthHandler()
 		api.POST("/auth/register", authHandler.Register)
 		api.POST("/auth/login", authHandler.Login)
+		api.POST("/auth/logout", authHandler.Logout)
 
 		// Handlers（在 authed group 外定义，以便 webhook 也能访问 ?
 		botHandler := handlers.NewBotHandler(engine)
@@ -229,20 +230,34 @@ func main() {
 		// Plans（无需认证 ?
 		api.GET("/plans", planHandler.GetPlans)
 		api.GET("/payment/configs", planHandler.GetPaymentConfigs)
+		api.POST("/payment/callback/:channel", planHandler.PaymentCallback)
+
+		// Public API（API Key 鉴权）
+		publicHandler := handlers.NewPublicAPIHandler(registry)
+		public := api.Group("/public")
+		{
+			public.GET("/bots", handlers.APIKeyAuthMiddleware("read:bots"), publicHandler.ListBots)
+			public.GET("/bots/:id/chats", handlers.APIKeyAuthMiddleware("read:bots"), publicHandler.ListBotChats)
+			public.GET("/skills", handlers.APIKeyAuthMiddleware("read:skills"), publicHandler.ListSkills)
+		}
 
 		// Admin（管理后 ?  ? 需 ? AuthMiddleware + AdminMiddleware ?
 		admin := api.Group("/admin")
 		admin.Use(middleware.AuthMiddleware(), middleware.AdminMiddleware())
 		{
-			adminHandler := handlers.NewAdminHandler()
+			adminHandler := handlers.NewAdminHandler(engine, registry)
 			admin.GET("/users", adminHandler.GetUsers)
 			admin.DELETE("/users/:id", adminHandler.DeleteUser)
 			admin.PUT("/users/:id/role", adminHandler.UpdateUserRole)
 			admin.PUT("/users/:id/plan", adminHandler.UpdateUserPlan)
 			admin.GET("/bots", adminHandler.GetAllBots)
 			admin.GET("/stats", adminHandler.GetStats)
+			admin.GET("/health", adminHandler.GetHealth)
+			admin.GET("/audit-logs", adminHandler.GetAuditLogs)
 			admin.GET("/settings", adminHandler.GetSettings)
 			admin.PUT("/settings", adminHandler.UpdateSettings)
+			admin.GET("/skills", adminHandler.GetSkills)
+			admin.PUT("/skills/:id", adminHandler.UpdateSkill)
 			admin.PUT("/plan-features", planHandler.UpdatePlanFeatures)
 			admin.GET("/payment/configs", planHandler.GetPaymentConfigs)
 			admin.PUT("/payment/configs", planHandler.UpdatePaymentConfig)
