@@ -125,6 +125,12 @@ export const adminGetSkills = () =>
 export const adminUpdateSkill = (skillId: string, enabled: boolean, minPlan?: string) =>
   api.put(`/admin/skills/${skillId}`, { enabled, min_plan: minPlan }).then((r) => r.data);
 
+export const adminUpdateSkillCommand = (
+  skillId: string,
+  command: string,
+  body: { description: string; usage: string; examples: string[]; rich_text: boolean },
+) => api.put(`/admin/skills/${skillId}/commands/${command}`, body).then((r) => r.data);
+
 // ============ Plans & Payment ============
 export const getPlans = () =>
   api.get('/plans').then((r) => r.data);
@@ -132,8 +138,8 @@ export const getPlans = () =>
 export const getPaymentConfigs = () =>
   api.get('/payment/configs').then((r) => r.data);
 
-export const createOrder = (plan: string, channel: string, amount?: number) =>
-  api.post('/orders', { plan, channel, ...(amount ? { amount } : {}) }).then((r) => r.data);
+export const createOrder = (plan: string, channel: string, period: 'monthly' | 'yearly' = 'monthly') =>
+  api.post('/orders', { plan, channel, period }).then((r) => r.data);
 
 export const getMyOrders = () =>
   api.get('/profile/orders').then((r) => r.data);
@@ -147,6 +153,21 @@ export const updateCommands = (botId: string, chatId: string, commands: unknown[
 
 export const syncCommands = (botId: string, chatId: string) =>
   api.post(`/bots/${botId}/chats/${chatId}/commands/sync`).then((r) => r.data);
+
+// ============ Command Instances (多实例配置) ============
+export const listCommandInstances = (botId: string, chatId: string, skillId?: string, command?: string) =>
+  api.get(`/bots/${botId}/chats/${chatId}/command-instances`, {
+    params: { ...(skillId ? { skill_id: skillId } : {}), ...(command ? { command } : {}) },
+  }).then((r) => r.data);
+
+export const createCommandInstance = (botId: string, chatId: string, skillId: string, command: string, config: Record<string, unknown>) =>
+  api.post(`/bots/${botId}/chats/${chatId}/command-instances`, { skill_id: skillId, command, config }).then((r) => r.data);
+
+export const updateCommandInstance = (botId: string, chatId: string, instanceId: string, body: { config?: Record<string, unknown>; enabled?: boolean }) =>
+  api.put(`/bots/${botId}/chats/${chatId}/command-instances/${instanceId}`, body).then((r) => r.data);
+
+export const deleteCommandInstance = (botId: string, chatId: string, instanceId: string) =>
+  api.delete(`/bots/${botId}/chats/${chatId}/command-instances/${instanceId}`).then((r) => r.data);
 
 // ============ Button Panel ============
 export const getButtonPanel = (botId: string, chatId: string) =>

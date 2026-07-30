@@ -23,6 +23,7 @@ import {
   Hand,
   Activity,
   Package,
+  CalendarCheck,
 } from 'lucide-react';
 
 const iconMap: Record<string, React.ElementType> = {
@@ -39,6 +40,7 @@ const iconMap: Record<string, React.ElementType> = {
   'filter': Filter,
   'file-text': FileText,
   'eye': Eye,
+  'calendar-check': CalendarCheck,
 };
 
 const iconColors: Record<string, { bg: string; color: string }> = {
@@ -54,6 +56,7 @@ const iconColors: Record<string, { bg: string; color: string }> = {
   'content-filter': { bg: 'rgba(99,102,241,0.1)', color: 'var(--violet)' },
   'rules': { bg: 'rgba(20,184,166,0.1)', color: 'var(--success)' },
   'ai-assistant': { bg: 'rgba(168,85,247,0.1)', color: 'var(--violet)' },
+  'checkin': { bg: 'rgba(16,185,129,0.1)', color: 'var(--success)' },
 };
 
 const categoryMap: Record<string, string> = {

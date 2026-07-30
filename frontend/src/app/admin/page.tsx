@@ -1,12 +1,251 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/layout/AppShell';
-import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminDeleteUser, adminGetSkills, adminUpdateSkill, me } from '@/lib/api';
-import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, User, SkillDef, AuditLogItem } from '@/lib/types';
-import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity } from 'lucide-react';
+import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminDeleteUser, adminGetSkills, adminUpdateSkill, adminUpdateSkillCommand, me } from '@/lib/api';
+import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, User, SkillDef, AuditLogItem, CommandMeta } from '@/lib/types';
+import { PAYMENT_PROVIDERS, type PaymentProvider } from '@/lib/payment';
+import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity, ArrowLeft, Zap, Package, ShieldCheck, Filter, AlertTriangle, BarChart3, Bell, Lock, FileText, Eye, EyeOff, Info, Waves, Hand, Terminal, Save, CalendarCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+// ============ 技能卡片样式（与技能商店一致） ============
+const skillIconMap: Record<string, React.ElementType> = {
+  'shield': ShieldCheck, 'shield-check': ShieldCheck, 'waves': Waves, 'hand-wave': Hand,
+  'chat': MessageSquare, 'alert-triangle': AlertTriangle, 'chart-bar': BarChart3,
+  'bell': Bell, 'brain': Activity, 'lock': Lock, 'filter': Filter,
+  'file-text': FileText, 'eye': Eye, 'terminal': Terminal, 'calendar-check': CalendarCheck,
+};
+const skillIconColors: Record<string, { bg: string; color: string }> = {
+  'anti-spam': { bg: 'rgba(239,68,68,0.1)', color: 'var(--danger)' },
+  'anti-flood': { bg: 'rgba(59,130,246,0.1)', color: 'var(--accent)' },
+  'captcha': { bg: 'rgba(59,130,246,0.1)', color: 'var(--accent)' },
+  'welcome': { bg: 'rgba(16,185,129,0.1)', color: 'var(--success)' },
+  'auto-reply': { bg: 'rgba(139,92,246,0.1)', color: 'var(--violet)' },
+  'warn-system': { bg: 'rgba(245,158,11,0.1)', color: 'var(--warning)' },
+  'stats': { bg: 'rgba(34,158,217,0.1)', color: 'var(--telegram)' },
+  'alert': { bg: 'rgba(239,68,68,0.1)', color: 'var(--danger)' },
+  'type-locks': { bg: 'rgba(249,115,22,0.1)', color: 'var(--warning)' },
+  'content-filter': { bg: 'rgba(99,102,241,0.1)', color: 'var(--violet)' },
+  'rules': { bg: 'rgba(20,184,166,0.1)', color: 'var(--success)' },
+  'ai-assistant': { bg: 'rgba(168,85,247,0.1)', color: 'var(--violet)' },
+  'checkin': { bg: 'rgba(16,185,129,0.1)', color: 'var(--success)' },
+};
+const planBadge: Record<string, { classes: string; label: string }> = {
+  free: { classes: 'bg-text-secondary/10 text-text-secondary', label: 'Free' },
+  pro: { classes: 'bg-accent/10 text-accent', label: 'Pro' },
+  enterprise: { classes: 'bg-violet/10 text-violet', label: 'Enterprise' },
+};
+
+// ============ 命令配置卡片 ============
+function CommandConfigCard({ skillId, cmd, onSaved }: { skillId: string; cmd: CommandMeta; onSaved: () => void }) {
+  const [description, setDescription] = useState(cmd.description || '');
+  const [usage, setUsage] = useState(cmd.usage || '');
+  const [examples, setExamples] = useState((cmd.examples || []).join('\n'));
+  const [richText, setRichText] = useState(!!cmd.rich_text);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const handleSave = async () => {
+    setSaving(true);
+    setMsg('');
+    try {
+      await adminUpdateSkillCommand(skillId, cmd.name, {
+        description,
+        usage,
+        examples: examples.split('\n').map(s => s.trim()).filter(Boolean),
+        rich_text: richText,
+      });
+      setMsg('已保存');
+      onSaved();
+      setTimeout(() => setMsg(''), 2000);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } } };
+      setMsg(e?.response?.data?.error || '保存失败');
+    }
+    setSaving(false);
+  };
+
+  return (
+    <div className="border border-border rounded-lg p-4 bg-tertiary/20">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-mono font-semibold text-accent">/{cmd.name}</span>
+          {cmd.admin_only && <span className="text-[10px] px-1.5 py-0.5 rounded bg-warning/10 text-warning">管理员</span>}
+          {cmd.multi_instance && <span className="text-[10px] px-1.5 py-0.5 rounded bg-telegram/10 text-telegram">多实例</span>}
+          {cmd.text_content && <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet/10 text-violet">文本类</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          {msg && <span className={cn('text-xs', msg === '已保存' ? 'text-success' : 'text-danger')}>{msg}</span>}
+          <button onClick={handleSave} disabled={saving}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent hover:bg-accent-hover disabled:opacity-50">
+            <Save className="w-3 h-3" />{saving ? '保存中...' : '保存'}
+          </button>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="text-[11px] text-text-muted block mb-1">命令说明（Telegram 菜单与前端展示）</label>
+          <input value={description} onChange={e => setDescription(e.target.value)}
+            className="w-full px-2 py-1.5 text-xs rounded border border-border bg-card focus:outline-none focus:border-accent" />
+        </div>
+        <div>
+          <label className="text-[11px] text-text-muted block mb-1">使用格式（如 /cmd &lt;参数&gt;）</label>
+          <input value={usage} onChange={e => setUsage(e.target.value)} placeholder="留空使用默认"
+            className="w-full px-2 py-1.5 text-xs rounded border border-border bg-card focus:outline-none focus:border-accent font-mono" />
+        </div>
+        <div className={cn(cmd.text_content ? 'col-span-1' : 'col-span-2')}>
+          <label className="text-[11px] text-text-muted block mb-1">示例（每行一条）</label>
+          <textarea value={examples} onChange={e => setExamples(e.target.value)} rows={3} placeholder="留空使用默认"
+            className="w-full px-2 py-1.5 text-xs rounded border border-border bg-card focus:outline-none focus:border-accent font-mono" />
+        </div>
+        <div>
+          <label className="text-[11px] text-text-muted block mb-1">富文本编辑器</label>
+          <label className="flex items-start gap-2 p-2.5 rounded-lg border border-border bg-card cursor-pointer select-none">
+            <input type="checkbox" checked={richText} onChange={e => setRichText(e.target.checked)} className="accent-accent mt-0.5" />
+            <span className="text-xs leading-relaxed">
+              <span className="font-medium">开启富文本编辑器</span>
+              <span className="block text-[10px] text-text-muted mt-0.5">
+                开启后该命令的内容编辑框升级为富文本编辑器，可添加文本、图片链接、视频链接、附件链接；发送时以真实媒体（图片/视频/文件）形式送达群组，而非纯文本。
+              </span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============ 支付渠道配置卡片 ============
+function PaymentProviderCard({ provider, initialEnabled, initialConfig, onSaved }: {
+  provider: PaymentProvider;
+  initialEnabled: boolean;
+  initialConfig: Record<string, string>;
+  onSaved: () => void;
+}) {
+  const [enabled, setEnabled] = useState(initialEnabled);
+  const [config, setConfig] = useState<Record<string, string>>(initialConfig || {});
+  const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const missingRequired = provider.fields
+    .filter((f) => f.required && !(config[f.key] || '').trim())
+    .map((f) => f.label);
+
+  const onChange = (key: string, val: string) => {
+    setConfig((prev) => ({ ...prev, [key]: val }));
+    setSaved(false);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await adminUpdatePaymentConfig(provider.channel, enabled, config);
+      setSaved(true);
+      onSaved();
+    } catch {
+      /* 错误由全局提示处理 */
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="bg-card border border-border rounded-card p-4">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <CreditCard className="w-4 h-4 text-accent" />
+            <span className="text-sm font-semibold">{provider.label}</span>
+            <span className={cn('text-[10px] px-1.5 py-0.5 rounded', enabled ? 'bg-success/10 text-success' : 'bg-tertiary text-text-muted')}>
+              {enabled ? '已启用' : '未启用'}
+            </span>
+          </div>
+          <div className="text-xs text-text-muted mt-1">{provider.desc}</div>
+        </div>
+        <label className="flex items-center gap-2 cursor-pointer shrink-0">
+          <span className="text-xs text-text-muted">启用</span>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => { setEnabled(e.target.checked); setSaved(false); }}
+            className="accent-accent"
+          />
+        </label>
+      </div>
+
+      {missingRequired.length > 0 && (
+        <div className="mb-3 text-[11px] text-warning">未填写必填项：{missingRequired.join('、')}</div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {provider.fields.map((f) => (
+          <div key={f.key}>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] text-text-secondary">
+                {f.label}{f.required && <span className="text-danger"> *</span>}
+              </label>
+              {f.secret && (
+                <button
+                  type="button"
+                  onClick={() => setShowSecret((s) => ({ ...s, [f.key]: !s[f.key] }))}
+                  className="text-[10px] text-text-muted hover:text-accent flex items-center gap-0.5"
+                >
+                  {showSecret[f.key] ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  {showSecret[f.key] ? '隐藏' : '显示'}
+                </button>
+              )}
+            </div>
+            <input
+              type={f.secret && !showSecret[f.key] ? 'password' : 'text'}
+              value={config[f.key] || ''}
+              onChange={(e) => onChange(f.key, e.target.value)}
+              placeholder={f.placeholder}
+              className="w-full px-2 py-1.5 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent font-mono"
+            />
+            {f.hint && <div className="text-[10px] text-text-muted mt-0.5 leading-snug">{f.hint}</div>}
+          </div>
+        ))}
+      </div>
+
+      <div className="flex items-center justify-between mt-4">
+        <button
+          type="button"
+          onClick={() => setExpanded((e) => !e)}
+          className="text-xs text-accent hover:underline flex items-center gap-1"
+        >
+          <Info className="w-3.5 h-3.5" />{expanded ? '收起配置说明' : '查看配置说明'}
+        </button>
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving}
+          className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-accent hover:bg-accent-hover disabled:opacity-50 flex items-center gap-1"
+        >
+          <Save className="w-3.5 h-3.5" />{saving ? '保存中...' : '保存配置'}
+        </button>
+      </div>
+
+      {saved && <div className="text-[11px] text-success mt-2">✅ 已保存</div>}
+
+      {expanded && (
+        <div className="mt-3 p-3 rounded-lg bg-tertiary text-[11px] text-text-secondary leading-relaxed space-y-1">
+          <div><strong className="text-text-primary">字段说明：</strong></div>
+          {provider.fields.map((f) => (
+            <div key={f.key}>
+              • <span className="font-mono text-text-primary">{f.key}</span>：{f.label}
+              {f.required ? '（必填）' : ''}{f.hint ? ` — ${f.hint}` : ''}
+            </div>
+          ))}
+          <div className="pt-1"><strong className="text-text-primary">回调：</strong>{provider.callbackHint}</div>
+          <div>统一回调地址：<code className="font-mono">/api/payment/callback/{provider.channel}</code></div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function AdminPage() {
   const router = useRouter();
@@ -20,6 +259,7 @@ export default function AdminPage() {
   const [paymentConfigs, setPaymentConfigs] = useState<PaymentConfig[]>([]);
   const [orders, setOrders] = useState<Record<string, unknown>[]>([]);
   const [skills, setSkills] = useState<SkillDef[]>([]);
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -70,7 +310,18 @@ export default function AdminPage() {
     try { await adminUpdateRole(userId, role); fetchData(); } catch {}
   };
   const handlePlanChange = async (userId: string, plan: string) => {
-    try { await adminUpdatePlan(userId, plan); fetchData(); } catch {}
+    let expiresAt: string | undefined;
+    if (plan !== 'free') {
+      const def = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const input = prompt('请输入会员到期日期（YYYY-MM-DD，留空表示长期有效）：', def);
+      if (input === null) { fetchData(); return; } // 取消操作
+      const trimmed = input.trim();
+      if (trimmed) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) { alert('日期格式无效，应为 YYYY-MM-DD'); fetchData(); return; }
+        expiresAt = trimmed + 'T23:59:59+08:00';
+      }
+    }
+    try { await adminUpdatePlan(userId, plan, expiresAt); fetchData(); } catch {}
   };
   const handleDeleteUser = async (userId: string, userName: string) => {
     if (!confirm(`          ${userName}               `)) return;
@@ -95,14 +346,20 @@ export default function AdminPage() {
     try { await adminUpdateSkill(skillId, enabled, minPlan); fetchData(); } catch { alert('更新失败'); }
   };
 
-  const planLabel = (plan: string) => ({ trial: '试用版', silver: '白银版', gold: '黄金版' }[plan] || plan);
-  const featureLabel = (key: string) => ({
-    max_bots: '最大机器人数量',
-    max_chats: '最大群组数量',
-    ai_assistant: 'AI 助手',
-    price_monthly: '月付价格',
-    price_yearly: '年付价格',
-  }[key] || key);
+  const planLabel = (plan: string) => ({ free: '免费版', pro: '专业版', enterprise: '企业版' }[plan] || plan);
+
+  // 会员方案配置项元数据：分组 + 类型（quota 支持 -1 不限）
+  type FeatureMeta = { key: string; label: string; group: string; type: 'price' | 'quota' | 'select'; hint?: string };
+  const FEATURE_META: FeatureMeta[] = [
+    { key: 'price_monthly', label: '月付价格 (¥)', group: '定价', type: 'price' },
+    { key: 'price_yearly', label: '年付价格 (¥)', group: '定价', type: 'price' },
+    { key: 'max_bots', label: '机器人数量上限', group: '基础配额', type: 'quota' },
+    { key: 'max_chats', label: '群组数量上限', group: '基础配额', type: 'quota' },
+    { key: 'max_scheduled_messages', label: '定时消息条数上限（每群）', group: '定时消息配额', type: 'quota', hint: '0=禁用该功能' },
+    { key: 'max_daily_scheduled_sends', label: '每日定时发送次数上限（每机器人）', group: '定时消息配额', type: 'quota', hint: '超额自动顺延' },
+    { key: 'ai_assistant', label: 'AI 助手模型', group: 'AI 功能', type: 'select' },
+  ];
+  const featureLabel = (key: string) => FEATURE_META.find(m => m.key === key)?.label || key;
 
   const filteredUsers = search
     ? users.filter(u => u.email.includes(search) || u.name.includes(search))
@@ -149,8 +406,8 @@ export default function AdminPage() {
                 { label: '总消息', value: stats.total_messages, icon: MessageSquare, color: 'var(--violet)' },
                 { label: '活跃 Bot', value: stats.active_bots, icon: Bot, color: 'var(--success)' },
                 { label: '24h活跃', value: stats.active_users, icon: Users, color: 'var(--warning)' },
-                { label: '试用用户', value: stats.trial_users, icon: Shield, color: 'var(--text-secondary)' },
-                { label: '白银/黄金', value: stats.silver_users + stats.gold_users, icon: Crown, color: 'var(--warning)' },
+                { label: '免费用户', value: stats.free_users, icon: Shield, color: 'var(--text-secondary)' },
+                { label: '专业/企业', value: stats.pro_users + stats.enterprise_users, icon: Crown, color: 'var(--warning)' },
               ].map(s => (
                 <div key={s.label} className="bg-card border border-border rounded-card p-4">
                   <s.icon className="w-5 h-5 mb-2" style={{ color: s.color }} />
@@ -223,10 +480,16 @@ export default function AdminPage() {
                       <td className="px-4 py-3">
                         <select value={u.plan} onChange={e => handlePlanChange(u.id, e.target.value)}
                           className="text-xs px-2 py-1 rounded border border-border bg-card">
-                          <option value="trial">试用版</option>
-                          <option value="silver">白银版</option>
-                          <option value="gold">黄金版</option>
+                          <option value="free">免费版</option>
+                          <option value="pro">专业版</option>
+                          <option value="enterprise">企业版</option>
                         </select>
+                        {u.plan !== 'free' && (
+                          <div className={cn('text-[11px] mt-1',
+                            u.plan_expires_at && new Date(u.plan_expires_at).getTime() < Date.now() + 7 * 86400000 ? 'text-danger' : 'text-text-muted')}>
+                            {u.plan_expires_at ? `${new Date(u.plan_expires_at).toLocaleDateString('zh-CN')} 到期` : '长期有效'}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-sm">{u.bot_count}</td>
                       <td className="px-4 py-3 text-xs text-text-muted">{new Date(u.created_at).toLocaleDateString()}</td>
@@ -349,24 +612,107 @@ export default function AdminPage() {
           {/* Plans */}
           {tab === 'plans' && (
             <div className="bg-card border border-border rounded-card p-4">
-              <div className="text-sm font-semibold mb-4">等级功能配置</div>
-              <div className="grid grid-cols-3 gap-4">
-                {plans.map(plan => (
-                  <div key={plan.plan} className="border border-border rounded-card p-3 space-y-3">
-                    <div className="text-sm font-semibold">{planLabel(plan.plan)}</div>
-                    {Object.entries(plan.features).map(([key, value]) => (
-                      <div key={key}>
-                        <label className="text-[10px] text-text-muted">{featureLabel(key)}</label>
-                        <input
-                          value={value}
-                          onChange={e => handlePlanFeatureChange(plan.plan, key, e.target.value)}
-                          className="w-full px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ))}
+              <div className="text-sm font-semibold mb-1">等级功能配置</div>
+              <div className="text-xs text-text-muted mb-4">配额类填 <code className="px-1 bg-tertiary rounded">-1</code> 表示不限，<code className="px-1 bg-tertiary rounded">0</code> 表示禁用；修改后点击底部「保存会员方案」生效。</div>
+              {plans.length === 0 || plans.every(p => Object.keys(p.features).length === 0) ? (
+                <div className="py-8 text-center text-sm text-warning">未获取到方案配置数据，请检查后端 /api/plans 接口与 plan_features 表。</div>
+              ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px]">
+                  <thead>
+                    <tr className="border-b border-border bg-tertiary">
+                      <th className="px-3 py-2 text-left text-xs font-semibold text-text-secondary w-[240px]">配置项</th>
+                      {plans.map(p => (
+                        <th key={p.plan} className="px-3 py-2 text-left text-xs font-semibold text-text-secondary">{planLabel(p.plan)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      // 按元数据顺序渲染已知项，未知键追加在最后
+                      const knownKeys = FEATURE_META.map(m => m.key);
+                      const allKeys = Array.from(new Set(plans.flatMap(p => Object.keys(p.features))));
+                      const extraKeys = allKeys.filter(k => !knownKeys.includes(k));
+                      const rows: { meta: FeatureMeta; groupStart: boolean }[] = [];
+                      let lastGroup = '';
+                      for (const m of FEATURE_META) {
+                        if (!allKeys.includes(m.key)) continue;
+                        rows.push({ meta: m, groupStart: m.group !== lastGroup });
+                        lastGroup = m.group;
+                      }
+                      for (const k of extraKeys) {
+                        rows.push({ meta: { key: k, label: k, group: '其他', type: 'quota' }, groupStart: lastGroup !== '其他' });
+                        lastGroup = '其他';
+                      }
+                      return rows.map(({ meta, groupStart }) => (
+                        <Fragment key={meta.key}>
+                          {groupStart && (
+                            <tr className="bg-tertiary/40">
+                              <td colSpan={plans.length + 1} className="px-3 py-1.5 text-[11px] font-semibold text-text-secondary">{meta.group}</td>
+                            </tr>
+                          )}
+                          <tr className="border-b border-border/60">
+                            <td className="px-3 py-2">
+                              <div className="text-xs font-medium">{meta.label}</div>
+                              {meta.hint && <div className="text-[10px] text-text-muted mt-0.5">{meta.hint}</div>}
+                            </td>
+                            {plans.map(plan => {
+                              const value = plan.features[meta.key] ?? '';
+                              const unlimited = meta.type === 'quota' && value === '-1';
+                              return (
+                                <td key={plan.plan} className="px-3 py-2">
+                                  {meta.type === 'select' ? (
+                                    <select
+                                      value={value}
+                                      onChange={e => handlePlanFeatureChange(plan.plan, meta.key, e.target.value)}
+                                      className="w-full px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent"
+                                    >
+                                      <option value="none">关闭</option>
+                                      <option value="gpt-4o-mini">GPT-4o-mini</option>
+                                      <option value="gpt-4o">GPT-4o</option>
+                                    </select>
+                                  ) : meta.type === 'quota' ? (
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="number"
+                                        value={unlimited ? '' : value}
+                                        disabled={unlimited}
+                                        placeholder={unlimited ? '不限' : ''}
+                                        min={-1}
+                                        onChange={e => handlePlanFeatureChange(plan.plan, meta.key, e.target.value)}
+                                        className="w-20 px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent disabled:opacity-60"
+                                      />
+                                      <label className="flex items-center gap-1 text-[10px] text-text-muted cursor-pointer select-none whitespace-nowrap">
+                                        <input
+                                          type="checkbox"
+                                          checked={unlimited}
+                                          onChange={e => handlePlanFeatureChange(plan.plan, meta.key, e.target.checked ? '-1' : '0')}
+                                          className="accent-accent"
+                                        />
+                                        不限
+                                      </label>
+                                    </div>
+                                  ) : (
+                                    <input
+                                      type="number"
+                                      step="0.1"
+                                      min={0}
+                                      value={value}
+                                      onChange={e => handlePlanFeatureChange(plan.plan, meta.key, e.target.value)}
+                                      className="w-24 px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent"
+                                    />
+                                  )}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        </Fragment>
+                      ));
+                    })()}
+                  </tbody>
+                </table>
               </div>
+              )}
               <button onClick={handleSavePlans}
                 className="mt-4 px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover">
                 保存会员方案
@@ -404,86 +750,149 @@ export default function AdminPage() {
 
           {/* Payment Config */}
           {tab === 'payment' && (
-            <div className="bg-card border border-border rounded-card p-4">
-              <div className="text-sm font-semibold mb-4">支付渠道配置</div>
-              {['alipay','wechat','paypal'].map(ch => {
-                const cfg = paymentConfigs.find(p => p.channel === ch);
-                const payConfig = (cfg?.config || {}) as Record<string,string>;
+            <div className="space-y-4">
+              <div className="bg-card border border-border rounded-card p-4">
+                <div className="text-sm font-semibold mb-1">支付渠道配置</div>
+                <p className="text-xs text-text-muted leading-relaxed">
+                  在此填写各支付服务商的 API 凭证。保存后，系统将在后续接入阶段使用这些凭证调用对应支付接口完成收款与回调验签。
+                  回调地址统一为 <code className="font-mono">/api/payment/callback/{'{channel}'}</code>，需由服务商后台指向该地址；
+                  配置 <code className="font-mono">webhook_secret</code> 的渠道将使用 HMAC-SHA256（请求体 → <code className="font-mono">X-Payment-Signature</code>）校验回调。
+                </p>
+              </div>
+
+              {PAYMENT_PROVIDERS.map((provider) => {
+                const cfg = paymentConfigs.find((p) => p.channel === provider.channel);
                 return (
-                  <div key={ch} className="py-4 border-b border-border/50 last:border-0">
-                    <div className="flex items-center justify-between mb-3">
-                      <div>
-                        <div className="text-sm font-medium">{ch === 'alipay' ? '支付宝' : ch === 'wechat' ? '微信支付' : 'PayPal'}</div>
-                        <div className="text-xs text-text-muted">{cfg?.enabled ? '已启用' : '未启用'}</div>
-                      </div>
-                      <select
-                        value={cfg?.enabled ? 'true' : 'false'}
-                        onChange={async (e) => { await adminUpdatePaymentConfig(ch, e.target.value === 'true', payConfig); fetchData(); }}
-                        className="text-xs px-2 py-1 rounded border border-border bg-card"
-                      >
-                        <option value="true">是</option>
-                        <option value="false">否</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {['app_id','app_secret','merchant_id','public_key','private_key'].map(k => (
-                        <div key={k}>
-                          <label className="text-[10px] text-text-muted">{k}</label>
-                          <input key={`${ch}-${k}`} defaultValue={payConfig[k] || ''}
-                            onChange={async (e) => {
-                              const newConfig = { ...payConfig, [k]: e.target.value };
-                              await adminUpdatePaymentConfig(ch, cfg?.enabled || false, newConfig);
-                            }}
-                            className="w-full px-2 py-1 text-xs rounded border border-border bg-tertiary focus:outline-none focus:border-accent font-mono"
-                            placeholder={cfg?.enabled ? '已配置' : '输入 '+k} />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  <PaymentProviderCard
+                    key={provider.channel}
+                    provider={provider}
+                    initialEnabled={cfg?.enabled || false}
+                    initialConfig={(cfg?.config || {}) as Record<string, string>}
+                    onSaved={fetchData}
+                  />
                 );
               })}
-              <div className="mt-2 text-xs text-text-muted">回调地址：/api/payment/callback/{'{channel}'}。配置 webhook_secret 后，回调需使用请求体 HMAC-SHA256 生成 X-Payment-Signature。</div>
             </div>
           )}
 
-          {/* Skills */}
-          {tab === 'skills' && (
-            <div className="bg-card border border-border rounded-card overflow-hidden">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-border bg-tertiary">
-                    {['技能 ID', '名称', '分类', '最低会员', '开放使用'].map(h => (
-                      <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {skills.map(s => (
-                    <tr key={s.id} className="border-b border-border hover:bg-tertiary/30">
-                      <td className="px-4 py-3 text-xs font-mono">{s.id}</td>
-                      <td className="px-4 py-3 text-sm">{s.name}</td>
-                      <td className="px-4 py-3"><span className="text-xs px-2 py-0.5 rounded-full bg-tertiary">{s.category_name}</span></td>
-                      <td className="px-4 py-3">
-                        <select value={s.min_plan || 'trial'} onChange={e => handleUpdateSkill(s.id, s.enabled !== false, e.target.value)}
+          {/* Skills：卡片列表 + 详情配置 */}
+          {tab === 'skills' && (() => {
+            const selected = selectedSkillId ? skills.find(s => s.id === selectedSkillId) : null;
+
+            // ---- 详情视图 ----
+            if (selected) {
+              const Icon = skillIconMap[selected.icon] || Package;
+              const colors = skillIconColors[selected.id] || { bg: 'rgba(100,116,139,0.1)', color: 'var(--text-secondary)' };
+              const badge = planBadge[selected.min_plan || 'free'] || planBadge.free;
+              return (
+                <div className="space-y-4">
+                  {/* 返回 + 技能头部 */}
+                  <div className="bg-card border border-border rounded-card p-4">
+                    <button onClick={() => setSelectedSkillId(null)}
+                      className="flex items-center gap-1 text-xs text-text-secondary hover:text-accent mb-3">
+                      <ArrowLeft className="w-3.5 h-3.5" />返回技能列表
+                    </button>
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0" style={{ background: colors.bg }}>
+                        <Icon className="w-6 h-6" style={{ color: colors.color }} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-semibold">{selected.name}</span>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${badge.classes}`}>{badge.label}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-tertiary text-text-secondary">{selected.category_name}</span>
+                          <span className={cn('text-[10px] px-1.5 py-0.5 rounded',
+                            selected.enabled !== false ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')}>
+                            {selected.enabled !== false ? '已开放' : '已关闭'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-text-secondary mt-1">{selected.description}</div>
+                        <div className="text-[10px] text-text-muted mt-1 font-mono">{selected.id} · v{selected.version}</div>
+                      </div>
+                    </div>
+                    {/* 技能级配置 */}
+                    <div className="flex items-center gap-6 mt-4 pt-4 border-t border-border/60">
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs text-text-muted">最低会员等级</label>
+                        <select value={selected.min_plan || 'free'}
+                          onChange={e => handleUpdateSkill(selected.id, selected.enabled !== false, e.target.value)}
                           className="text-xs px-2 py-1 rounded border border-border bg-card">
-                          <option value="trial">试用版及以上</option>
-                          <option value="silver">白银版及以上</option>
-                          <option value="gold">黄金版</option>
+                          <option value="free">免费版及以上</option>
+                          <option value="pro">专业版及以上</option>
+                          <option value="enterprise">企业版</option>
                         </select>
-                      </td>
-                      <td className="px-4 py-3">
-                        <select value={s.enabled !== false ? 'true' : 'false'} onChange={e => handleUpdateSkill(s.id, e.target.value === 'true', s.min_plan || 'trial')}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs text-text-muted">开放使用</label>
+                        <select value={selected.enabled !== false ? 'true' : 'false'}
+                          onChange={e => handleUpdateSkill(selected.id, e.target.value === 'true', selected.min_plan || 'free')}
                           className="text-xs px-2 py-1 rounded border border-border bg-card">
                           <option value="true">是</option>
                           <option value="false">否</option>
                         </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 命令配置 */}
+                  <div className="bg-card border border-border rounded-card p-4">
+                    <div className="text-sm font-semibold mb-1">命令配置（{selected.commands_meta?.length || 0}）</div>
+                    <div className="text-xs text-text-muted mb-4">
+                      修改说明/格式/示例后全站生效（前端展示与 Telegram 命令菜单，菜单需在群组命令页重新同步）；留空表示使用系统默认文案。
+                      标记为「文本类」的命令可开启富文本模式。
+                    </div>
+                    {(selected.commands_meta || []).length === 0 ? (
+                      <div className="py-6 text-center text-sm text-text-muted">该技能无命令（事件驱动型技能）</div>
+                    ) : (
+                      <div className="space-y-3">
+                        {(selected.commands_meta || []).map(cmd => (
+                          <CommandConfigCard key={cmd.name} skillId={selected.id} cmd={cmd} onSaved={fetchData} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            // ---- 卡片列表视图 ----
+            return (
+              <div className="grid grid-cols-4 gap-3">
+                {skills.map(s => {
+                  const Icon = skillIconMap[s.icon] || Package;
+                  const colors = skillIconColors[s.id] || { bg: 'rgba(100,116,139,0.1)', color: 'var(--text-secondary)' };
+                  const badge = planBadge[s.min_plan || 'free'] || planBadge.free;
+                  const cmdCount = s.commands_meta?.length || 0;
+                  const richCount = (s.commands_meta || []).filter(c => c.rich_text).length;
+                  return (
+                    <div key={s.id} onClick={() => setSelectedSkillId(s.id)}
+                      className={cn('bg-card border border-border rounded-card shadow-sm p-4 hover:border-accent hover:shadow-md hover:-translate-y-0.5 transition-all cursor-pointer',
+                        s.enabled === false && 'opacity-60')}>
+                      <div className="flex items-start justify-between mb-2">
+                        <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: colors.bg }}>
+                          <Icon className="w-4.5 h-4.5" style={{ color: colors.color }} />
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-medium ${badge.classes}`}>{badge.label}</span>
+                          <span className={cn('text-[9px] px-1.5 py-0.5 rounded font-medium',
+                            s.enabled !== false ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')}>
+                            {s.enabled !== false ? '开放' : '关闭'}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-sm font-semibold mb-1">{s.name}</div>
+                      <div className="text-[11px] text-text-secondary mb-2 leading-relaxed line-clamp-2">{s.description}</div>
+                      <div className="flex items-center gap-3 text-[10px] text-text-secondary">
+                        <span className="flex items-center gap-1"><Zap className="w-3 h-3" />{cmdCount} 个命令</span>
+                        {richCount > 0 && <span className="flex items-center gap-1 text-violet"><FileText className="w-3 h-3" />{richCount} 富文本</span>}
+                        <span className="px-1.5 py-0.5 rounded bg-tertiary">{s.category_name}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {/* Audit Logs */}
           {tab === 'audit' && (

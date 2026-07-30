@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import AppShell from '@/components/layout/AppShell';
-import { getSkillInstances, toggleSkill, updateSkillConfig, listSkillDefinitions, getBotChats, listBots } from '@/lib/api';
+import { getSkillInstances, toggleSkill, updateSkillConfig, listSkillDefinitions, getBotChats, listBots, me } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { SkillDef, SkillInstance, ConfigField } from '@/lib/types';
+import RichContentEditor from '@/components/RichContentEditor';
 import {
   ShieldCheck,
   Filter,
@@ -27,6 +28,7 @@ import {
   Activity,
   Bot,
   X,
+  CalendarCheck,
 } from 'lucide-react';
 
 // ── Icon mapping ──
@@ -45,6 +47,7 @@ const iconMap: Record<string, React.ElementType> = {
   'filter': Filter,
   'file-text': FileText,
   'eye': Eye,
+  'calendar-check': CalendarCheck,
 };
 
 const iconColors: Record<string, { bg: string; color: string }> = {
@@ -60,7 +63,17 @@ const iconColors: Record<string, { bg: string; color: string }> = {
   'content-filter': { bg: 'rgba(99,102,241,0.1)', color: 'var(--violet)' },
   'rules': { bg: 'rgba(20,184,166,0.1)', color: 'var(--success)' },
   'ai-assistant': { bg: 'rgba(168,85,247,0.1)', color: 'var(--violet)' },
+  'checkin': { bg: 'rgba(16,185,129,0.1)', color: 'var(--success)' },
 };
+
+const tierBadge: Record<string, { classes: string; label: string }> = {
+  free: { classes: 'bg-text-secondary/10 text-text-secondary', label: 'Free' },
+  pro: { classes: 'bg-accent/10 text-accent', label: 'Pro' },
+  enterprise: { classes: 'bg-violet/10 text-violet', label: 'Enterprise' },
+};
+
+const PLAN_RANK: Record<string, number> = { free: 1, pro: 2, enterprise: 3 };
+const planRank = (p?: string) => PLAN_RANK[p || 'free'] || 1;
 
 // ── Helper: build default config from schema ──
 
@@ -219,6 +232,21 @@ function ConfigFieldRenderer({
     );
   }
 
+  if (field.type === 'richtext') {
+    return (
+      <div className="space-y-1.5">
+        <label className="text-sm font-medium">{field.label}</label>
+        <RichContentEditor
+          value={(value as string) || ''}
+          onChange={(html) => onChange(field.key, html)}
+          placeholder={field.placeholder}
+          height={240}
+        />
+        {field.hint && <p className="text-[11px] text-text-muted">{field.hint}</p>}
+      </div>
+    );
+  }
+
   return null;
 }
 
@@ -238,11 +266,23 @@ export default function SkillConfigPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState<string | null>(null);
 
+  const [userPlan, setUserPlan] = useState<string>('free');
+  const [isAdmin, setIsAdmin] = useState(false);
+
   const [localConfigs, setLocalConfigs] = useState<Record<string, Record<string, unknown>>>({});
 
   useEffect(() => {
-    Promise.all([listSkillDefinitions(), getSkillInstances(botId, chatId), listBots(), getBotChats(botId)])
-      .then(([defsData, instData, botsData, chatsData]) => {
+    Promise.all([
+      listSkillDefinitions(),
+      getSkillInstances(botId, chatId),
+      listBots(),
+      getBotChats(botId),
+      me().catch(() => ({ plan: 'free', role: 'user' })),
+    ])
+      .then(([defsData, instData, botsData, chatsData, meData]) => {
+        const meUser = meData as { plan?: string; role?: string };
+        if (meUser?.plan) setUserPlan(meUser.plan);
+        if (meUser?.role === 'admin') setIsAdmin(true);
         setDefs(defsData || []);
         setInstances(instData || []);
         const bot = botsData.find((b: { id: string; first_name: string }) => b.id === botId);
@@ -319,6 +359,15 @@ export default function SkillConfigPage() {
     setSaving(null);
   };
 
+  const userPlanLabel = (p: string) =>
+    ({ free: '免费版', pro: '专业版', enterprise: '企业版' }[p] || p);
+
+  // 按当前用户会员等级过滤：管理员可见全部；普通用户仅显示 min_plan 不高于自身等级的技能
+  const visibleDefs = isAdmin
+    ? defs
+    : defs.filter((d) => planRank(d.min_plan) <= planRank(userPlan));
+  const hiddenCount = defs.length - visibleDefs.length;
+
   if (loading) {
     return <AppShell title="技能配置"><div className="text-sm text-text-muted">加载中...</div></AppShell>;
   }
@@ -351,12 +400,17 @@ export default function SkillConfigPage() {
 
       {/* Skill cards grid */}
       <div className="space-y-3">
-        {defs.length === 0 ? (
+        {hiddenCount > 0 && (
+          <div className="text-[11px] text-text-muted">
+            已根据你的会员等级（{userPlanLabel(userPlan)}）隐藏 {hiddenCount} 个当前不可用的技能
+          </div>
+        )}
+        {visibleDefs.length === 0 ? (
           <div className="bg-card border border-border rounded-card p-8 text-center">
             <p className="text-sm text-text-secondary">暂无可用技能</p>
           </div>
         ) : (
-          defs.map((def) => {
+          visibleDefs.map((def) => {
             const Icon = iconMap[def.icon] || Zap;
             const colors = iconColors[def.id] || { bg: 'rgba(100,116,139,0.1)', color: 'var(--text-secondary)' };
             const instance = instances.find((i) => i.skill_id === def.id);
@@ -387,8 +441,8 @@ export default function SkillConfigPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${def.tier === 'free' ? 'bg-text-secondary/10 text-text-secondary' : 'bg-accent/10 text-accent'}`}>
-                        {def.tier === 'free' ? 'Free' : 'Pro'}
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${tierBadge[def.tier]?.classes || tierBadge.free.classes}`}>
+                        {tierBadge[def.tier]?.label || tierBadge.free.label}
                       </span>
                       <button
                         onClick={(e) => { e.stopPropagation(); handleToggle(def.id, isEnabled); }}

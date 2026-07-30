@@ -8,8 +8,8 @@ import type { User, ProfileUsage } from '@/lib/types';
 import { Key, User as UserIcon, BarChart3, Crown, Save, ArrowUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-const planLabels: Record<string, string> = { trial: '试用', silver: '白银', gold: '黄金' };
-const planColors: Record<string, string> = { trial: 'bg-text-secondary/10 text-text-secondary', silver: 'bg-accent/10 text-accent', gold: 'bg-warning/10 text-warning' };
+const planLabels: Record<string, string> = { free: '免费版', pro: '专业版', enterprise: '企业版' };
+const planColors: Record<string, string> = { free: 'bg-text-secondary/10 text-text-secondary', pro: 'bg-accent/10 text-accent', enterprise: 'bg-warning/10 text-warning' };
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -90,12 +90,21 @@ export default function ProfilePage() {
               <p className="text-sm text-text-secondary">{user?.email}</p>
             </div>
             <div className="text-right">
-              <span className={cn('text-xs px-2.5 py-1 rounded-full font-medium', planColors[user?.plan || 'trial'])}>
-                {planLabels[user?.plan || 'trial']}
+              <span className={cn('text-xs px-2.5 py-1 rounded-full font-medium', planColors[user?.plan || 'free'])}>
+                {planLabels[user?.plan || 'free']}
               </span>
               <div className="text-xs text-text-muted mt-1">
                 {user?.role === 'admin' ? '管理员' : '普通用户'}
               </div>
+              {user?.plan !== 'free' && usage?.plan_expires_at && (
+                <div className={cn('text-xs mt-1',
+                  new Date(usage.plan_expires_at).getTime() - Date.now() < 7 * 86400000 ? 'text-danger font-semibold' : 'text-text-muted')}>
+                  {new Date(usage.plan_expires_at).toLocaleDateString('zh-CN')} 到期
+                </div>
+              )}
+              {user?.plan !== 'free' && !usage?.plan_expires_at && (
+                <div className="text-xs text-text-muted mt-1">长期有效</div>
+              )}
             </div>
           </div>
         </div>
@@ -139,8 +148,29 @@ export default function ProfilePage() {
                   <div className="text-text-muted text-xs mb-1">本月 API 调用</div>
                   <div className="font-semibold">{usage.month_api_calls || 0}</div>
                 </div>
+                <div>
+                  <div className="text-text-muted text-xs mb-1">定时消息任务</div>
+                  <div className="font-semibold">
+                    {usage.current_scheduled || 0} / {(usage.max_scheduled_messages === '-1') ? '∞' : (usage.max_scheduled_messages ?? '0')}
+                  </div>
+                  {usage.max_scheduled_messages && usage.max_scheduled_messages !== '-1' && Number(usage.max_scheduled_messages) > 0 && (
+                    <div className="mt-1.5 h-1.5 rounded-full bg-tertiary overflow-hidden">
+                      <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.min(100, ((usage.current_scheduled || 0) / Number(usage.max_scheduled_messages)) * 100)}%` }} />
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-text-muted text-xs mb-1">今日定时发送</div>
+                  <div className="font-semibold">
+                    {usage.today_scheduled_sends || 0} / {(usage.max_daily_scheduled_sends === '-1') ? '∞' : (usage.max_daily_scheduled_sends ?? '0')}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-text-muted text-xs mb-1">AI 助手权益</div>
+                  <div className="font-semibold">{!usage.ai_assistant || usage.ai_assistant === 'none' ? '不含' : usage.ai_assistant}</div>
+                </div>
               </div>
-              {user?.plan === 'trial' && (
+              {user?.plan === 'free' && (
                 <div className="flex items-center justify-between p-3 rounded-lg bg-accent/5">
                   <div className="text-xs text-accent">💡 试用版有 Bot 和群组数量限制</div>
                   <a href="/upgrade" className="flex items-center gap-1 text-xs font-semibold text-white bg-accent px-3 py-1.5 rounded-lg hover:bg-accent-hover transition-colors">
