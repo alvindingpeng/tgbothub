@@ -28,6 +28,11 @@ func NewAPIKeyHandler() *APIKeyHandler {
 	return &APIKeyHandler{}
 }
 
+// ListPermissions 返回可用权限清单（供前端创建 Key 时勾选）
+func (h *APIKeyHandler) ListPermissions(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"permissions": APIPermissionCatalog})
+}
+
 // ListKeys 列出所有 API Keys
 func (h *APIKeyHandler) ListKeys(c *gin.Context) {
 	userID := middleware.GetUserID(c)
@@ -313,11 +318,22 @@ func (claims *APIKeyClaims) recordUsage(ctx context.Context, metric string, valu
 		claims.TenantID, metric, value)
 }
 
+// APIPermissionCatalog R7 开放 API 权限清单（前端下拉/勾选与校验共用）。
+var APIPermissionCatalog = []string{
+	"read:bots",
+	"read:groups",
+	"read:skills",
+	"read:rules",
+	"write:rules",
+	"write:messages",
+	"read:subscriptions",
+	"write:subscriptions",
+}
+
 func validAPIPermissions(permissions []string) bool {
-	allowed := map[string]bool{
-		"*":           true,
-		"read:bots":   true,
-		"read:skills": true,
+	allowed := map[string]bool{"*": true}
+	for _, p := range APIPermissionCatalog {
+		allowed[p] = true
 	}
 	for _, permission := range permissions {
 		if !allowed[permission] {

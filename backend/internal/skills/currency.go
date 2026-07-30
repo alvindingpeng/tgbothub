@@ -59,9 +59,15 @@ func (s *Currency) Priority() int { return 5 }
 
 func (s *Currency) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "rate", Description: "查询汇率 /rate [金额] [from] [to]", AdminOnly: false, Handler: s.handleRate},
-		{Name: "rate_set", Description: "设置默认货币对 /rate_set <base> <target>", AdminOnly: true, Handler: s.handleSetPair},
-		{Name: "rate_crypto", Description: "查询加密货币价格 /rate_crypto [coin]", AdminOnly: false, Handler: s.handleCrypto},
+		{Name: "rate", Description: "查询汇率 /rate [金额] [from] [to]", AdminOnly: false, Handler: s.handleRate,
+			Usage:    "/rate [金额] [源货币] [目标货币]",
+			Examples: []string{"/rate 100 USD CNY", "/rate USD CNY"}},
+		{Name: "rate_set", Description: "设置默认货币对 /rate_set <base> <target>", AdminOnly: true, Handler: s.handleSetPair,
+			Usage:    "/rate_set <基准货币> <目标货币>",
+			Examples: []string{"/rate_set USD CNY"}},
+		{Name: "rate_crypto", Description: "查询加密货币价格 /rate_crypto [coin]", AdminOnly: false, Handler: s.handleCrypto,
+			Usage:    "/rate_crypto [币种]",
+			Examples: []string{"/rate_crypto ethereum", "/rate_crypto"}},
 	}
 }
 

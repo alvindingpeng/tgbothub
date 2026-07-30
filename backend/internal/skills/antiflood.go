@@ -51,31 +51,41 @@ func (s *AntiFlood) Commands() []SkillCommand {
 			Description: "设置消息数阈值（默认5）",
 			AdminOnly:   true,
 			Handler:     s.handleLimit,
-		},
+
+			Usage:    "/antiflood_limit <数量(1-100)>",
+			Examples: []string{"/antiflood_limit 8"}},
 		{
 			Name:        "antiflood_window",
 			Description: "设置时间窗口秒（默认10）",
 			AdminOnly:   true,
 			Handler:     s.handleWindow,
-		},
+
+			Usage:    "/antiflood_window <秒数(1-300)>",
+			Examples: []string{"/antiflood_window 10"}},
 		{
 			Name:        "antiflood_action",
 			Description: "超限后动作 mute/kick/ban（默认mute）",
 			AdminOnly:   true,
 			Handler:     s.handleAction,
-		},
+
+			Usage:    "/antiflood_action <mute|kick|ban>",
+			Examples: []string{"/antiflood_action mute"}},
 		{
 			Name:        "antiflood_duration",
 			Description: "处罚时长 m/h/d（默认5m）",
 			AdminOnly:   true,
 			Handler:     s.handleDuration,
-		},
+
+			Usage:    "/antiflood_duration <时长(m|h|d)>",
+			Examples: []string{"/antiflood_duration 1h"}},
 		{
 			Name:        "antiflood_status",
 			Description: "查看当前配置",
 			AdminOnly:   true,
 			Handler:     s.handleStatus,
-		},
+
+			Usage:    "/antiflood_status",
+			Examples: []string{"/antiflood_status"}},
 	}
 }
 

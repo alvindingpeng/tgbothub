@@ -10,6 +10,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
@@ -23,7 +24,7 @@ func NewSkillHandler(registry *skills.SkillRegistry) *SkillHandler {
 
 // ListDefinitions 获取技能商店中所有可用技能定义
 func (h *SkillHandler) ListDefinitions(c *gin.Context) {
-	defs := h.registry.Definitions()
+	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
 	type item struct {
 		skills.SkillManifest
 		Enabled bool `json:"enabled"`
@@ -33,6 +34,8 @@ func (h *SkillHandler) ListDefinitions(c *gin.Context) {
 		enabled := database.GetBoolSetting(context.Background(), "skill_enabled."+d.ID, true)
 		d.Enabled = enabled
 		d.MinPlan = database.GetSetting(context.Background(), "skill_min_plan."+d.ID, defaultSkillMinPlan(d.Tier))
+		// 依据管理员设置的可用等级（free/pro/enterprise）推导展示用的 tier 标签
+		d.Tier = tierFromPlan(d.MinPlan)
 		if middleware.IsAdmin(c) || enabled {
 			result = append(result, item{SkillManifest: d, Enabled: enabled})
 		}
@@ -113,7 +116,7 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		return
 	}
 	if req.Enabled {
-		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "trial")
+		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "free")
 		userPlan := userPlanForBot(botID)
 		if !planAllows(userPlan, minPlan) {
 			Error(c, http.StatusForbidden, "当前会员等级不能启用该技能")
@@ -181,16 +184,22 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 }
 
 func userPlanForBot(botID string) string {
-	var plan string
-	_ = database.Pool.QueryRow(context.Background(),
-		`SELECT u.plan FROM bots b JOIN users u ON u.id=b.user_id WHERE b.id=$1`, botID).Scan(&plan)
-	if plan == "" {
-		return "trial"
-	}
-	return plan
+	// 有效等级（含到期惰性降级）
+	return planutil.EffectivePlanByBot(context.Background(), database.Pool, botID)
 }
 
 func planAllows(userPlan, minPlan string) bool {
-	rank := map[string]int{"trial": 1, "silver": 2, "gold": 3}
-	return rank[userPlan] >= rank[minPlan]
+	return planutil.Allows(userPlan, minPlan)
+}
+
+// tierFromPlan 把会员等级（free/pro/enterprise）映射为前端展示用的 tier 标签
+func tierFromPlan(plan string) string {
+	switch plan {
+	case "enterprise":
+		return "enterprise"
+	case "pro":
+		return "pro"
+	default:
+		return "free"
+	}
 }

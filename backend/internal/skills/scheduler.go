@@ -1,11 +1,13 @@
 package skills
 
 import (
+	"context"
 	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -13,10 +15,9 @@ import (
 //
 // 背景: 定时消息/提醒原本采用"惰性求值"——只在收到群消息时检查到期任务。
 // 这在不活跃群组会有很大延迟（P1 问题）。本调度器在 bot-worker 进程内以
-// 固定间隔主动扫描数据库里到期的 scheduled_messages / reminders 并发送，
-// 彻底摆脱对消息流量的依赖。它与消息 handler 并存: handler 在消息到达时
-// 即时检查（零延迟），调度器兜底不活跃群组，二者行为完全一致（复用同一
-// 套发送/持久化逻辑）。
+// 固定间隔主动扫描数据库里到期的 command_instances(定时消息) / reminders / RSS 并发送，
+// 彻底摆脱对消息流量的依赖。同时驱动「定时触发」自动化规则（ruleengine）。
+// 它与消息 handler 并存: handler 在消息到达时即时检查（零延迟），调度器兜底不活跃群组，二者行为完全一致。
 //
 // stop 通道用于优雅关闭: 收到信号后调度器退出。
 func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis.Client, stop <-chan struct{}) {
@@ -42,10 +43,17 @@ func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis
 				log.Printf("⚠️ [scheduler] tick panic 已恢复: %v", r)
 			}
 		}()
+		// R7 水平扩展：per-bot tick 锁。多实例部署时，同一 bot 的调度 tick
+		// 每个时间窗口只由一个实例执行（TTL 14s < 间隔 15s，自动过期无需释放）。
+		// 未配置 Redis 时退化为无锁单实例模式。
+		if !ruleengine.AcquireLock(context.Background(), rdb, "sched_tick_lock:"+botID, 14*time.Second) {
+			return // 本轮已由其它实例执行
+		}
 		(&ScheduledMessages{}).TickSendDue(botID, db, rdb, bot, schedLogger)
 		(&Reminder{}).TickSendDue(botID, db, rdb, bot, schedLogger)
 		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger)
 		(&MemberCountRefresher{}).TickRefresh(botID, db, rdb, bot, schedLogger)
+		ruleengine.TickScheduledRules(context.Background(), db, rdb, bot, botID, schedLogger)
 	}
 
 	runTick() // 首次立即扫描

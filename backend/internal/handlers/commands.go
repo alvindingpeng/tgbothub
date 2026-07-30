@@ -24,6 +24,25 @@ func NewCommandHandler(registry *skills.SkillRegistry, engine *botengine.Engine)
 	return &CommandHandler{registry: registry, engine: engine}
 }
 
+// enabledSkillSet 查询指定群组已启用的技能集合（skill_instances.enabled=true）
+func enabledSkillSet(botID string, chatID int64) map[string]bool {
+	set := make(map[string]bool)
+	rows, err := database.Pool.Query(context.Background(),
+		`SELECT skill_id FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND enabled=true`,
+		botID, chatID)
+	if err != nil {
+		return set
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			set[id] = true
+		}
+	}
+	return set
+}
+
 // CommandSettingItem 命令设置项
 type CommandSettingItem struct {
 	SkillID     string `json:"skill_id"`
@@ -32,6 +51,7 @@ type CommandSettingItem struct {
 	AdminOnly   bool   `json:"admin_only"`
 	Visible     bool   `json:"visible"`
 	InMenu      bool   `json:"in_menu"`
+	SkillEnabled bool  `json:"skill_enabled"` // 该技能在本群是否已启用
 }
 
 // GetCommands 获取所有命令及其设置
@@ -49,8 +69,8 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 		return
 	}
 
-	// 从技能注册中心获取所有命令定义
-	defs := h.registry.Definitions()
+	// 从技能注册中心获取所有命令定义（合并管理后台的命令级文案覆盖）
+	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
 	var result []CommandSettingItem
 
 	// 从数据库获取已保存的覆盖设置
@@ -68,16 +88,20 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 		}
 	}
 
+	// 查询本群已启用技能
+	enabledSkills := enabledSkillSet(botID, chatID)
+
 	// 合并：技能定义 + DB 覆盖
 	for _, def := range defs {
 		for _, cmd := range def.Commands {
 			item := CommandSettingItem{
-				SkillID:     def.ID,
-				CommandName: cmd.Name,
-				Description: cmd.Description,
-				AdminOnly:   cmd.AdminOnly,
-				Visible:     true,
-				InMenu:      true,
+				SkillID:      def.ID,
+				CommandName:  cmd.Name,
+				Description:  cmd.Description,
+				AdminOnly:    cmd.AdminOnly,
+				Visible:      true,
+				InMenu:       true,
+				SkillEnabled: enabledSkills[def.ID],
 			}
 			// DB 覆盖
 			if dbSetting, ok := settingsMap[cmd.Name]; ok {
@@ -172,10 +196,16 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 		rows.Close()
 	}
 
-	// 从技能定义获取所有命令，合并 DB 覆盖
+	// 查询本群已启用��能：未启用技能的命令一律不推送
+	enabledSkills := enabledSkillSet(botID, chatID)
+
+	// 从技能定义获取所有命令，合并 DB 覆盖（含管理后台的命令级文案覆盖，推送到 Telegram 菜单）
 	var userCmds, adminCmds []map[string]interface{}
-	defs := h.registry.Definitions()
+	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
 	for _, def := range defs {
+		if !enabledSkills[def.ID] {
+			continue // 技能未在本群启用，跳过其全部命令
+		}
 		for _, cmd := range def.Commands {
 			adminOnly := cmd.AdminOnly
 			visible := true
@@ -199,6 +229,10 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 			}
 		}
 	}
+
+	// Telegram scope 为覆盖制：命中 chat_administrators 后 chat scope 对管理员不再生效。
+	// 因此管理员 scope 必须推送「普通命令 + 管理员专属命令」的并集，否则管理员看不到普通命令。
+	adminCmds = append(append([]map[string]interface{}{}, userCmds...), adminCmds...)
 
 	// 通过 IPC 调用 worker 同步命令
 	resp, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{

@@ -51,19 +51,25 @@ func (s *AFK) Commands() []SkillCommand {
 			Description: "设置离开状态 /afk [原因]",
 			AdminOnly:   false,
 			Handler:     s.handleSetAFK,
-		},
+
+			Usage:    "/afk [原因]",
+			Examples: []string{"/afk 去吃饭", "/afk"}},
 		{
 			Name:        "unafk",
 			Description: "清除自己的离开状态 /unafk",
 			AdminOnly:   false,
 			Handler:     s.handleUnAFK,
-		},
+
+			Usage:    "/unafk",
+			Examples: []string{"/unafk"}},
 		{
 			Name:        "afk_list",
 			Description: "查看所有离开的用户 /afk_list",
 			AdminOnly:   false,
 			Handler:     s.handleAFKList,
-		},
+
+			Usage:    "/afk_list",
+			Examples: []string{"/afk_list"}},
 	}
 }
 

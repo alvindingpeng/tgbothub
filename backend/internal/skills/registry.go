@@ -23,12 +23,17 @@ type ConfigField struct {
 	Options     []ConfigOption `json:"options,omitempty"` // for select type
 	Min         *int           `json:"min,omitempty"`
 	Max         *int           `json:"max,omitempty"`
+	Required    bool           `json:"required,omitempty"` // 命令参数必填标记 (multi-instance 表单校验)
 }
 
 type ConfigOption struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
 }
+
+// ParamSchema 命令参数的声明式描述。
+// 直接复用 ConfigField 结构，使前端可复用同一套表单渲染逻辑（按 type 分派控件）。
+type ParamSchema = ConfigField
 
 type SkillManifest struct {
 	ID           string        `json:"id"`
@@ -47,16 +52,27 @@ type SkillManifest struct {
 
 // CommandMeta 命令元信息（用于前端展示）
 type CommandMeta struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	AdminOnly   bool   `json:"admin_only"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description"`
+	AdminOnly     bool          `json:"admin_only"`
+	Params        []ParamSchema `json:"params,omitempty"`
+	Usage         string        `json:"usage,omitempty"`
+	Examples      []string      `json:"examples,omitempty"`
+	MultiInstance bool          `json:"multi_instance"`
+	TextContent   bool          `json:"text_content"` // 文本类命令（发送文本内容），可开启富文本模式
+	RichText      bool          `json:"rich_text"`    // 富文本模式是否已开启（来自 skill_command_overrides）
 }
 
 type SkillCommand struct {
-	Name        string
-	Description string
-	AdminOnly   bool
-	Handler     func(telebot.Context) error
+	Name          string
+	Description   string
+	AdminOnly     bool
+	Params        []ParamSchema `json:"params,omitempty"`
+	Usage         string        `json:"usage,omitempty"`
+	Examples      []string      `json:"examples,omitempty"`
+	MultiInstance bool          `json:"multi_instance"`
+	TextContent   bool          `json:"text_content"`
+	Handler       func(telebot.Context) error
 }
 
 type SkillContext struct {
@@ -243,9 +259,14 @@ func (r *SkillRegistry) Definitions() []SkillManifest {
 		m.Commands = make([]CommandMeta, len(cmds))
 		for i, cmd := range cmds {
 			m.Commands[i] = CommandMeta{
-				Name:        cmd.Name,
-				Description: cmd.Description,
-				AdminOnly:   cmd.AdminOnly,
+				Name:          cmd.Name,
+				Description:   cmd.Description,
+				AdminOnly:     cmd.AdminOnly,
+				Params:        cmd.Params,
+				Usage:         cmd.Usage,
+				Examples:      cmd.Examples,
+				MultiInstance: cmd.MultiInstance,
+				TextContent:   cmd.TextContent,
 			}
 		}
 		// 填充分类中文名

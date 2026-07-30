@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -32,7 +33,7 @@ func (h *PlanHandler) GetPlans(c *gin.Context) {
 	defer rows.Close()
 
 	plansMap := make(map[string]map[string]string)
-	planOrder := []string{"trial", "silver", "gold"}
+	planOrder := []string{"free", "pro", "enterprise"}
 
 	for _, p := range planOrder {
 		plansMap[p] = make(map[string]string)
@@ -100,11 +101,11 @@ func (h *PlanHandler) GetPaymentConfigs(c *gin.Context) {
 		if cfgBytes != nil {
 			json.Unmarshal(cfgBytes, &pc.Config)
 		}
-		// 非管理员隐藏敏感字段
+		// 非管理员隐藏敏感字段（基于 key 名称通用脱敏，覆盖 api_key / client_secret / app_private_key 等）
 		if !isAdmin && pc.Config != nil {
 			sanitized := make(map[string]interface{})
 			for k, v := range pc.Config {
-				if k == "app_id" || k == "merchant_id" || k == "public_key" || k == "webhook_secret" {
+				if isSensitiveKey(k) {
 					s, ok := v.(string)
 					if !ok {
 						continue
@@ -124,6 +125,23 @@ func (h *PlanHandler) GetPaymentConfigs(c *gin.Context) {
 		result = []models.PaymentConfig{}
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// isSensitiveKey 判断支付配置字段是否为敏感凭证，需在公开响应中脱敏。
+func isSensitiveKey(k string) bool {
+	lk := strings.ToLower(k)
+	if strings.Contains(lk, "public") {
+		return false
+	}
+	if strings.Contains(lk, "secret") || strings.Contains(lk, "private") ||
+		strings.Contains(lk, "password") || strings.Contains(lk, "token") ||
+		strings.Contains(lk, "cert") {
+		return true
+	}
+	if strings.HasSuffix(lk, "_key") && !strings.Contains(lk, "publishable") {
+		return true
+	}
+	return false
 }
 
 // UpdatePaymentConfig 管理员更新支付渠道配置
@@ -158,7 +176,7 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	isAdmin := middleware.IsAdmin(c)
 
-	query := `SELECT o.id, o.user_id, o.plan, o.amount, o.currency, o.channel, o.status, o.paid_at, o.created_at,
+	query := `SELECT o.id, o.user_id, o.plan, o.period, o.amount, o.currency, o.channel, o.status, o.paid_at, o.created_at,
 	          u.email as user_email, u.name as user_name
 	          FROM orders o JOIN users u ON o.user_id = u.id`
 	var args []interface{}
@@ -186,16 +204,9 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 	for rows.Next() {
 		var o OrderWithUser
 		var paidAt *time.Time
-		if isAdmin {
-			if err := rows.Scan(&o.ID, &o.UserID, &o.Plan, &o.Amount, &o.Currency, &o.Channel,
-				&o.Status, &paidAt, &o.CreatedAt, &o.UserEmail, &o.UserName); err != nil {
-				continue
-			}
-		} else {
-			if err := rows.Scan(&o.ID, &o.UserID, &o.Plan, &o.Amount, &o.Currency, &o.Channel,
-				&o.Status, &paidAt, &o.CreatedAt, &o.UserEmail, &o.UserName); err != nil {
-				continue
-			}
+		if err := rows.Scan(&o.ID, &o.UserID, &o.Plan, &o.Period, &o.Amount, &o.Currency, &o.Channel,
+			&o.Status, &paidAt, &o.CreatedAt, &o.UserEmail, &o.UserName); err != nil {
+			continue
 		}
 		o.PaidAt = paidAt
 		orders = append(orders, o)
@@ -213,14 +224,22 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 	var req struct {
 		Plan    string `json:"plan" binding:"required"`
 		Channel string `json:"channel" binding:"required"`
+		Period  string `json:"period"` // monthly（默认）/ yearly
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
+	if req.Period == "" {
+		req.Period = "monthly"
+	}
+	if req.Period != "monthly" && req.Period != "yearly" {
+		Error(c, http.StatusBadRequest, "付费周期无效")
+		return
+	}
 
 	// 检查等级是否有效
-	if req.Plan != "silver" && req.Plan != "gold" {
+	if req.Plan != "pro" && req.Plan != "enterprise" {
 		Error(c, http.StatusBadRequest, "等级无效")
 		return
 	}
@@ -233,21 +252,25 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
+	priceKey := "price_monthly"
+	if req.Period == "yearly" {
+		priceKey = "price_yearly"
+	}
 	var amount float64
 	if err := database.Pool.QueryRow(context.Background(),
-		`SELECT feature_value::numeric FROM plan_features WHERE plan=$1 AND feature_key='price_monthly'`,
-		req.Plan).Scan(&amount); err != nil || amount <= 0 {
+		`SELECT feature_value::numeric FROM plan_features WHERE plan=$1 AND feature_key=$2`,
+		req.Plan, priceKey).Scan(&amount); err != nil || amount <= 0 {
 		Error(c, http.StatusBadRequest, "套餐价格配置无效")
 		return
 	}
 
 	var order models.Order
 	err = database.Pool.QueryRow(context.Background(),
-		`INSERT INTO orders (user_id, plan, amount, currency, channel, status)
-		 VALUES ($1, $2, $3, 'CNY', $4, 'pending')
-		 RETURNING id, user_id, plan, amount, currency, channel, status, paid_at, created_at`,
-		userID, req.Plan, amount, req.Channel).
-		Scan(&order.ID, &order.UserID, &order.Plan, &order.Amount, &order.Currency,
+		`INSERT INTO orders (user_id, plan, period, amount, currency, channel, status)
+		 VALUES ($1, $2, $3, $4, 'CNY', $5, 'pending')
+		 RETURNING id, user_id, plan, period, amount, currency, channel, status, paid_at, created_at`,
+		userID, req.Plan, req.Period, amount, req.Channel).
+		Scan(&order.ID, &order.UserID, &order.Plan, &order.Period, &order.Amount, &order.Currency,
 			&order.Channel, &order.Status, &order.PaidAt, &order.CreatedAt)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "创建订单失败")
@@ -344,13 +367,13 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	}
 	defer tx.Rollback(context.Background())
 
-	var userID, plan, currentStatus, currency string
+	var userID, plan, period, currentStatus, currency string
 	var amount float64
 	err = tx.QueryRow(context.Background(),
-		`SELECT user_id, plan, amount::float8, currency, status
+		`SELECT user_id, plan, period, amount::float8, currency, status
 		 FROM orders
 		 WHERE id=$1 AND channel=$2
-		 FOR UPDATE`, req.OrderID, channel).Scan(&userID, &plan, &amount, &currency, &currentStatus)
+		 FOR UPDATE`, req.OrderID, channel).Scan(&userID, &plan, &period, &amount, &currency, &currentStatus)
 	if err != nil {
 		return fmt.Errorf("订单不存在")
 	}
@@ -367,7 +390,7 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 		return fmt.Errorf("订单金额不匹配")
 	}
 
-	var paidAt interface{} = time.Now()
+	paidAt := time.Now()
 	if req.PaidAt != nil && *req.PaidAt != "" {
 		if parsed, err := time.Parse(time.RFC3339, *req.PaidAt); err == nil {
 			paidAt = parsed
@@ -379,9 +402,26 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 		req.OrderID, paidAt); err != nil {
 		return fmt.Errorf("更新订单失败")
 	}
+
+	// 计算会员期限：月付 +30 天，年付 +365 天。
+	// 同等级续费且未过期 → 从原到期时间顺延；升级/首购/已过期 → 从支付时间起算。
+	duration := 30 * 24 * time.Hour
+	if period == "yearly" {
+		duration = 365 * 24 * time.Hour
+	}
+	var curPlan string
+	var curExpires *time.Time
+	_ = tx.QueryRow(context.Background(),
+		`SELECT plan, plan_expires_at FROM users WHERE id=$1`, userID).Scan(&curPlan, &curExpires)
+	base := paidAt
+	if curPlan == plan && curExpires != nil && curExpires.After(paidAt) {
+		base = *curExpires
+	}
+	expiresAt := base.Add(duration)
+
 	if _, err := tx.Exec(context.Background(),
-		`UPDATE users SET plan=$2, updated_at=NOW() WHERE id=$1`,
-		userID, plan); err != nil {
+		`UPDATE users SET plan=$2, plan_expires_at=$3, updated_at=NOW() WHERE id=$1`,
+		userID, plan, expiresAt); err != nil {
 		return fmt.Errorf("升级套餐失败")
 	}
 
@@ -392,6 +432,8 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	Audit(c, "payment.order.paid", "order", req.OrderID, map[string]interface{}{
 		"channel":        channel,
 		"plan":           plan,
+		"period":         period,
+		"expires_at":     expiresAt.Format(time.RFC3339),
 		"external_ref":   req.ExternalRef,
 		"transaction_id": req.TransactionID,
 	})

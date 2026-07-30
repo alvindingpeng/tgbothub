@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/events"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/ruleengine"
 	"github.com/telegrambothub/backend/internal/skills"
 	telebot "gopkg.in/telebot.v3"
@@ -105,21 +107,50 @@ func (i *Instance) registerSkillCommands() {
 		botID := i.ID
 		cmdName := cmd.Name
 		adminOnly := cmd.AdminOnly
+		skillID := cmd.SkillID
 		i.Bot.Handle("/"+cmd.Name, func(c telebot.Context) error {
 			msg := c.Message()
 			log.Printf("🔧 命令 /%s 被调用 chat_id=%d bot_id=%s admin_only=%v", cmdName, msg.Chat.ID, botID, adminOnly)
 			if msg != nil && msg.Chat != nil {
-				if adminOnly && msg.Sender != nil {
+				isGroup := msg.Chat.Type == telebot.ChatGroup || msg.Chat.Type == telebot.ChatSuperGroup
+
+				// 1. 校验技能是否在本群启用（仅群组场景强制；未启用则不执行）
+				var cfgBytes []byte
+				if isGroup {
+					err := database.Pool.QueryRow(context.Background(),
+						`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
+						botID, msg.Chat.ID, skillID).Scan(&cfgBytes)
+					if err != nil {
+						log.Printf("🚫 命令 /%s 被拒绝：技能 %s 未在群 %d 启用", cmdName, skillID, msg.Chat.ID)
+						return c.Reply("⚠️ 该功能未在本群启用。")
+					}
+				} else {
+					database.Pool.QueryRow(context.Background(),
+						`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
+						botID, msg.Chat.ID, skillID).Scan(&cfgBytes)
+				}
+
+				// 2. 权限：优先取 command_settings 的覆盖值（后台可将命令改为"所有人"或"仅管理员"）
+				effectiveAdminOnly := adminOnly
+				var dbAdminOnly, dbVisible bool
+				err := database.Pool.QueryRow(context.Background(),
+					`SELECT admin_only, visible FROM command_settings
+					 WHERE bot_id=$1 AND chat_id=$2 AND command_name=$3`,
+					botID, msg.Chat.ID, cmdName).Scan(&dbAdminOnly, &dbVisible)
+				if err == nil {
+					if !dbVisible {
+						return nil // 命令已被隐藏禁用
+					}
+					effectiveAdminOnly = dbAdminOnly
+				}
+				if effectiveAdminOnly && msg.Sender != nil {
 					if !skills.IsAdmin(c.Bot(), msg.Chat, msg.Sender) {
 						return c.Reply("⚠️ 只有管理员可以执行此操作。")
 					}
 				}
-				// 加载技能配置
+
+				// 3. 加载技能配置
 				var cfg map[string]interface{}
-				var cfgBytes []byte
-				database.Pool.QueryRow(context.Background(),
-					`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
-					botID, msg.Chat.ID, cmd.SkillID).Scan(&cfgBytes)
 				if cfgBytes != nil {
 					json.Unmarshal(cfgBytes, &cfg)
 				}
@@ -184,6 +215,15 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 	// 执行规则引擎评估
 	i.evaluateRules(msg)
 	i.logMessage(msg, "passed", msg.Text, "system")
+
+	// R7 事件订阅：群消息推送（仅推送给显式订阅 message 事件的订阅方）
+	events.Dispatch(database.Pool, i.ID, events.EventMessage, map[string]interface{}{
+		"chat_id":    msg.Chat.ID,
+		"chat_title": msg.Chat.Title,
+		"message_id": msg.ID,
+		"text":       msg.Text,
+		"user":       eventUser(msg.Sender),
+	})
 }
 
 func (i *Instance) evaluateRules(msg *telebot.Message) {
@@ -228,6 +268,17 @@ func (i *Instance) evaluateRules(msg *telebot.Message) {
 		ruleengine.LogRuleExecution(context.Background(), database.Pool,
 			rule.ID, i.ID, msg.Chat.ID, userID, username,
 			ruleengine.TriggerMessage, true, actionTaken, msg.Text)
+
+		// R7 事件订阅：规则命中推送
+		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, map[string]interface{}{
+			"rule_id":      rule.ID,
+			"rule_name":    rule.Name,
+			"trigger_type": ruleengine.TriggerMessage,
+			"chat_id":      msg.Chat.ID,
+			"action_taken": actionTaken,
+			"user":         eventUser(msg.Sender),
+			"text":         msg.Text,
+		})
 	}
 }
 
@@ -251,6 +302,13 @@ func (i *Instance) processUserJoin(msg *telebot.Message) {
 
 	// 执行规则引擎「成员入群」触发型规则
 	i.evaluateMemberRules(msg, ruleengine.TriggerMemberJoin)
+
+	// R7 事件订阅：成员加入推送
+	events.Dispatch(database.Pool, i.ID, events.EventMemberJoin, map[string]interface{}{
+		"chat_id":    msg.Chat.ID,
+		"chat_title": msg.Chat.Title,
+		"user":       eventUser(msg.UserJoined),
+	})
 }
 
 func (i *Instance) processUserLeave(msg *telebot.Message) {
@@ -260,6 +318,13 @@ func (i *Instance) processUserLeave(msg *telebot.Message) {
 	i.ensureChatRegistered(msg)
 	// 执行规则引擎「成员退群」触发型规则
 	i.evaluateMemberRules(msg, ruleengine.TriggerMemberLeave)
+
+	// R7 事件订阅：成员离开推送
+	events.Dispatch(database.Pool, i.ID, events.EventMemberLeave, map[string]interface{}{
+		"chat_id":    msg.Chat.ID,
+		"chat_title": msg.Chat.Title,
+		"user":       eventUser(msg.UserLeft),
+	})
 }
 
 // evaluateMemberRules 执行「成员入群/退群」触发型自动化规则
@@ -313,6 +378,29 @@ func (i *Instance) evaluateMemberRules(msg *telebot.Message, triggerType string)
 		ruleengine.LogRuleExecution(context.Background(), database.Pool,
 			rule.ID, i.ID, msg.Chat.ID, userID, username,
 			triggerType, true, actionTaken, "")
+
+		// R7 事件订阅：规则命中推送
+		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, map[string]interface{}{
+			"rule_id":      rule.ID,
+			"rule_name":    rule.Name,
+			"trigger_type": triggerType,
+			"chat_id":      msg.Chat.ID,
+			"action_taken": actionTaken,
+			"user":         eventUser(msg.Sender),
+		})
+	}
+}
+
+// eventUser 组装事件推送里的用户信息（nil 安全）。
+func eventUser(u *telebot.User) map[string]interface{} {
+	if u == nil {
+		return nil
+	}
+	return map[string]interface{}{
+		"id":         u.ID,
+		"username":   u.Username,
+		"first_name": u.FirstName,
+		"last_name":  u.LastName,
 	}
 }
 
@@ -498,15 +586,10 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 }
 
 func planAllowsSkill(botID, skillID string) bool {
-	var plan string
-	_ = database.Pool.QueryRow(context.Background(),
-		`SELECT u.plan FROM bots b JOIN users u ON u.id=b.user_id WHERE b.id=$1`, botID).Scan(&plan)
-	if plan == "" {
-		plan = "trial"
-	}
-	minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "trial")
-	rank := map[string]int{"trial": 1, "silver": 2, "gold": 3}
-	return rank[plan] >= rank[minPlan]
+	// 有效等级（含到期惰性降级）：会员过期后已启用的付费技能自动停用
+	plan := planutil.EffectivePlanByBot(context.Background(), database.Pool, botID)
+	minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "free")
+	return planutil.Allows(plan, minPlan)
 }
 
 func (i *Instance) logMessage(msg *telebot.Message, action, text, skillID string) {

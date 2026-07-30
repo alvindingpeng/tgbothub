@@ -37,11 +37,21 @@ func (s *Stats) Priority() int { return 5 }
 
 func (s *Stats) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "stats_overview", Description: "查看群统计概览", AdminOnly: false, Handler: s.handleStats},
-		{Name: "stats_top", Description: "查看发言排行榜", AdminOnly: false, Handler: s.handleTop},
-		{Name: "stats_me", Description: "查看我的发言统计", AdminOnly: false, Handler: s.handleMe},
-		{Name: "stats_heatmap", Description: "查看时段热力图", AdminOnly: false, Handler: s.handleHeatmap},
-		{Name: "stats_status", Description: "查看统计追踪状态", AdminOnly: false, Handler: s.handleStatus},
+		{Name: "stats_overview", Description: "查看群统计概览", AdminOnly: false, Handler: s.handleStats,
+			Usage:    "/stats_overview",
+			Examples: []string{"/stats_overview"}},
+		{Name: "stats_top", Description: "查看发言排行榜", AdminOnly: false, Handler: s.handleTop,
+			Usage:    "/stats_top",
+			Examples: []string{"/stats_top"}},
+		{Name: "stats_me", Description: "查看我的发言统计", AdminOnly: false, Handler: s.handleMe,
+			Usage:    "/stats_me",
+			Examples: []string{"/stats_me"}},
+		{Name: "stats_heatmap", Description: "查看时段热力图", AdminOnly: false, Handler: s.handleHeatmap,
+			Usage:    "/stats_heatmap",
+			Examples: []string{"/stats_heatmap"}},
+		{Name: "stats_status", Description: "查看统计追踪状态", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/stats_status",
+			Examples: []string{"/stats_status"}},
 	}
 }
 
@@ -94,7 +104,7 @@ func (s *Stats) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 	return nil
 }
 
-func (s *Stats) HandleCallback(ctx SkillContext, cb *telebot.Callback) error { return nil }
+func (s *Stats) HandleCallback(ctx SkillContext, cb *telebot.Callback) error    { return nil }
 func (s *Stats) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error  { return nil }
 func (s *Stats) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) error { return nil }
 

@@ -26,7 +26,7 @@ func (s *Rules) Manifest() SkillManifest {
 		Tier:        "free",
 		Version:     "1.0.0",
 		ConfigSchema: []ConfigField{
-			{Key: "rules_text", Label: "群规内容", Type: "textarea", Default: "📋 **群规**\n\n1. 请保持友善交流\n2. 禁止发布广告和垃圾信息\n3. 尊重他人隐私\n4. 遵守社区准则\n\n违反群规将被警告或移除。", Placeholder: "群规内容，支持 Markdown 格式"},
+			{Key: "rules_text", Label: "群规内容", Type: "richtext", Default: "📋 **群规**\n\n1. 请保持友善交流\n2. 禁止发布广告和垃圾信息\n3. 尊重他人隐私\n4. 遵守社区准则\n\n违反群规将被警告或移除。", Placeholder: "群规内容，支持 Markdown/富文本", Hint: "支持富文本（字体/字号/配图），保存为 HTML 后以图片形式发送；纯文本则按原样发送"},
 			{Key: "force_accept", Label: "入群强制确认", Type: "toggle", Default: false, Hint: "新成员入群后需点击确认按钮，否则超时踢出"},
 			{Key: "accept_timeout", Label: "确认超时(分钟)", Type: "number", Default: 5, Min: intPtr(1), Max: intPtr(60), Hint: "入群后多久未确认视为违规"},
 			{Key: "accept_button_text", Label: "确认按钮文字", Type: "text", Default: "我已阅读并同意群规 ✅", Placeholder: "入群确认按钮上显示的文字"},
@@ -46,25 +46,33 @@ func (s *Rules) Commands() []SkillCommand {
 			Description: "查看群规",
 			AdminOnly:   false,
 			Handler:     s.handleRules,
-		},
+
+			Usage:    "/rules",
+			Examples: []string{"/rules"}},
 		{
 			Name:        "rules_set",
 			Description: "设置群规内容（支持 Markdown）",
 			AdminOnly:   true,
 			Handler:     s.handleSet,
-		},
+
+			Usage:    "/rules_set <群规内容>",
+			Examples: []string{"/rules_set 1. 禁止广告 2. 友善交流"}},
 		{
 			Name:        "rules_force",
 			Description: "开关入群强制确认: /rules_force on/off",
 			AdminOnly:   true,
 			Handler:     s.handleForce,
-		},
+
+			Usage:    "/rules_force <on|off>",
+			Examples: []string{"/rules_force on"}},
 		{
 			Name:        "rules_timeout",
 			Description: "设置确认超时时间(分钟): /rules_timeout <n>",
 			AdminOnly:   true,
 			Handler:     s.handleTimeout,
-		},
+
+			Usage:    "/rules_timeout <分钟(1-60)>",
+			Examples: []string{"/rules_timeout 10"}},
 	}
 }
 
@@ -129,34 +137,47 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 	rulesText := s.getRulesText(ctx)
 	displayName := GetUserDisplayName(msg.Sender)
 
-	welcomeText := fmt.Sprintf("👋 欢迎 %s 加入本群！\n\n%s", displayName, rulesText)
-
-	// 检查是否强制确认
 	forceAccept, _ := ctx.Config["force_accept"].(bool)
-	var inlineKeys [][]telebot.InlineButton
-
-	if forceAccept {
-		buttonText := "我已阅读并同意群规 ✅"
-		if bt, ok := ctx.Config["accept_button_text"].(string); ok && bt != "" {
-			buttonText = bt
-		}
-
-		inlineKeys = [][]telebot.InlineButton{
-			{
-				{
-					Unique: fmt.Sprintf("rules_accept:%d:%d", msg.Chat.ID, msg.Sender.ID),
-					Text:   buttonText,
-				},
-			},
-		}
+	acceptButtonText := "我已阅读并同意群规 ✅"
+	if bt, ok := ctx.Config["accept_button_text"].(string); ok && bt != "" {
+		acceptButtonText = bt
 	}
 
-	sentMsg, err := ctx.Bot.Send(msg.Chat, welcomeText, &telebot.SendOptions{
-		ParseMode:   telebot.ModeMarkdown,
-		ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: inlineKeys},
-	})
-	if err != nil {
-		return err
+	var sentMsg *telebot.Message
+	var err error
+
+	if IsRichHTML(rulesText) {
+		// 富文本群规：渲染为图片发送
+		if _, e := ctx.Bot.Send(msg.Chat, fmt.Sprintf("👋 欢迎 %s 加入本群！", displayName)); e != nil {
+			ctx.Logger("error", "rules", fmt.Sprintf("发送欢迎语失败: %v", e))
+		}
+		sentMsg, err = SendRichContent(ctx, msg.Chat, rulesText, nil)
+		if err != nil {
+			ctx.Logger("error", "rules", fmt.Sprintf("发送群规图片失败: %v", err))
+		}
+		if forceAccept {
+			inlineKeys := [][]telebot.InlineButton{
+				{{Unique: fmt.Sprintf("rules_accept:%d:%d", msg.Chat.ID, msg.Sender.ID), Text: acceptButtonText}},
+			}
+			if _, e := ctx.Bot.Send(msg.Chat, "请点击下方按钮确认已阅读群规 ✅", &telebot.SendOptions{ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: inlineKeys}}); e != nil {
+				ctx.Logger("error", "rules", fmt.Sprintf("发送确认按钮失败: %v", e))
+			}
+		}
+	} else {
+		welcomeText := fmt.Sprintf("👋 欢迎 %s 加入本群！\n\n%s", displayName, rulesText)
+		var inlineKeys [][]telebot.InlineButton
+		if forceAccept {
+			inlineKeys = [][]telebot.InlineButton{
+				{{Unique: fmt.Sprintf("rules_accept:%d:%d", msg.Chat.ID, msg.Sender.ID), Text: acceptButtonText}},
+			}
+		}
+		sentMsg, err = ctx.Bot.Send(msg.Chat, welcomeText, &telebot.SendOptions{
+			ParseMode:   telebot.ModeMarkdown,
+			ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: inlineKeys},
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	// 强制确认：记录待确认状态，超时未确认则踢出

@@ -50,9 +50,15 @@ func (s *Translation) Priority() int { return 5 }
 
 func (s *Translation) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "tr", Description: "翻译文本 /tr [lang] <text>", AdminOnly: false, Handler: s.handleTranslate},
-		{Name: "tr_set", Description: "设置默认目标语言 /tr_set <lang>", AdminOnly: true, Handler: s.handleSetLang},
-		{Name: "tr_status", Description: "查看翻译配置", AdminOnly: false, Handler: s.handleStatus},
+		{Name: "tr", Description: "翻译文本 /tr [lang] <text>", AdminOnly: false, Handler: s.handleTranslate,
+			Usage:    "/tr [语言] <文本>",
+			Examples: []string{"/tr en 你好", "/tr 今天天气真好"}},
+		{Name: "tr_set", Description: "设置默认目标语言 /tr_set <lang>", AdminOnly: true, Handler: s.handleSetLang,
+			Usage:    "/tr_set <语言代码>",
+			Examples: []string{"/tr_set en"}},
+		{Name: "tr_status", Description: "查看翻译配置", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/tr_status",
+			Examples: []string{"/tr_status"}},
 	}
 }
 
@@ -291,8 +297,8 @@ func (s *Translation) updateConfig(c telebot.Context, key string, value interfac
 
 func (s *Translation) loadConfigFromDB(c telebot.Context) map[string]interface{} {
 	config := map[string]interface{}{
-		"target_lang":   "zh",
-		"api_provider":  "google",
+		"target_lang":  "zh",
+		"api_provider": "google",
 	}
 
 	botID, chatID := s.getBotAndChatID(c)

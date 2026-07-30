@@ -37,7 +37,7 @@ func (s *VoiceTranscribe) Manifest() SkillManifest {
 		ConfigSchema: []ConfigField{
 			{Key: "api_url", Label: "API 地址", Type: "text",
 				Default: "https://api.openai.com/v1/audio/transcriptions",
-				Hint: "Whisper API 的端点地址"},
+				Hint:    "Whisper API 的端点地址"},
 			{Key: "api_key", Label: "API Key", Type: "text", Default: "",
 				Placeholder: "sk-...", Hint: "OpenAI API 密钥"},
 			{Key: "model", Label: "模型", Type: "select", Default: "whisper-1",
@@ -57,9 +57,15 @@ func (s *VoiceTranscribe) Priority() int { return 5 }
 
 func (s *VoiceTranscribe) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "vt_status", Description: "查看转录配置状态", AdminOnly: false, Handler: s.handleStatus},
-		{Name: "vt_toggle", Description: "开关自动转录 on/off", AdminOnly: true, Handler: s.handleToggle},
-		{Name: "vt_set", Description: "设置 API Key", AdminOnly: true, Handler: s.handleSetKey},
+		{Name: "vt_status", Description: "查看转录配置状态", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/vt_status",
+			Examples: []string{"/vt_status"}},
+		{Name: "vt_toggle", Description: "开关自动转录 on/off", AdminOnly: true, Handler: s.handleToggle,
+			Usage:    "/vt_toggle <on|off>",
+			Examples: []string{"/vt_toggle on"}},
+		{Name: "vt_set", Description: "设置 API Key", AdminOnly: true, Handler: s.handleSetKey,
+			Usage:    "/vt_set <API Key>",
+			Examples: []string{"/vt_set sk-xxxxxxxx"}},
 	}
 }
 
@@ -144,7 +150,7 @@ func (s *VoiceTranscribe) HandleMemberLeave(ctx SkillContext, msg *telebot.Messa
 
 // whisperResponse 是 OpenAI Whisper API 的响应结构
 type whisperResponse struct {
-	Text string `json:"text"`
+	Text  string `json:"text"`
 	Error struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`

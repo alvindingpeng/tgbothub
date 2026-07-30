@@ -49,11 +49,21 @@ func (s *MediaSaver) Priority() int { return 5 }
 
 func (s *MediaSaver) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "save", Description: "保存媒体消息（回复媒体消息使用）", AdminOnly: false, Handler: s.handleSave},
-		{Name: "saved_list", Description: "查看收藏列表", AdminOnly: false, Handler: s.handleList},
-		{Name: "saved_get", Description: "按索引获取收藏的媒体", AdminOnly: false, Handler: s.handleGet},
-		{Name: "saved_remove", Description: "按索引删除收藏", AdminOnly: false, Handler: s.handleRemove},
-		{Name: "saved_clear", Description: "清空所有收藏", AdminOnly: true, Handler: s.handleClear},
+		{Name: "save", Description: "保存媒体消息（回复媒体消息使用）", AdminOnly: false, Handler: s.handleSave,
+			Usage:    "/save [备注]",
+			Examples: []string{"/save 旅行照片", "/save"}},
+		{Name: "saved_list", Description: "查看收藏列表", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/saved_list",
+			Examples: []string{"/saved_list"}},
+		{Name: "saved_get", Description: "按索引获取收藏的媒体", AdminOnly: false, Handler: s.handleGet,
+			Usage:    "/saved_get <序号>",
+			Examples: []string{"/saved_get 1"}},
+		{Name: "saved_remove", Description: "按索引删除收藏", AdminOnly: false, Handler: s.handleRemove,
+			Usage:    "/saved_remove <序号>",
+			Examples: []string{"/saved_remove 1"}},
+		{Name: "saved_clear", Description: "清空所有收藏", AdminOnly: true, Handler: s.handleClear,
+			Usage:    "/saved_clear",
+			Examples: []string{"/saved_clear"}},
 	}
 }
 

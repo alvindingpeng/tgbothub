@@ -95,6 +95,9 @@ func (s *RSSFeed) Manifest() SkillManifest {
 				Min: intPtr(5), Max: intPtr(360), Hint: "自动检查 RSS 更新的间隔时间"},
 			{Key: "max_feeds", Label: "最大订阅数", Type: "number", Default: 10,
 				Min: intPtr(1), Max: intPtr(30), Hint: "每个群组最多可订阅的 RSS 源数量"},
+			{Key: "item_template", Label: "推送模板(富文本)", Type: "richtext",
+				Default: "<div style=\"font-family:'PingFang SC','Microsoft YaHei',sans-serif;padding:4px\"><div style=\"font-size:20px;font-weight:bold;color:#229ed9;margin-bottom:8px\">📢 {feed_title}</div><div style=\"font-size:16px;margin-bottom:6px\"><a href=\"{link}\">{title}</a></div></div>",
+				Hint:    "支持 HTML 与变量 {feed_title} {title} {link}；保存为图片发送"},
 		},
 	}
 }
@@ -103,10 +106,18 @@ func (s *RSSFeed) Priority() int { return 5 }
 
 func (s *RSSFeed) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "rss_add", Description: "添加 RSS 订阅 /rss_add <url> [title]", AdminOnly: true, Handler: s.handleAdd},
-		{Name: "rss_remove", Description: "删除 RSS 订阅 /rss_remove <序号>", AdminOnly: true, Handler: s.handleRemove},
-		{Name: "rss_list", Description: "查看所有 RSS 订阅", AdminOnly: false, Handler: s.handleList},
-		{Name: "rss_check", Description: "手动检查所有 RSS 源", AdminOnly: true, Handler: s.handleCheck},
+		{Name: "rss_add", Description: "添加 RSS 订阅 /rss_add <url> [title]", AdminOnly: true, Handler: s.handleAdd,
+			Usage:    "/rss_add <url> [标题]",
+			Examples: []string{"/rss_add https://news.example.com/feed 每日新闻"}},
+		{Name: "rss_remove", Description: "删除 RSS 订阅 /rss_remove <序号>", AdminOnly: true, Handler: s.handleRemove,
+			Usage:    "/rss_remove <序号>",
+			Examples: []string{"/rss_remove 1"}},
+		{Name: "rss_list", Description: "查看所有 RSS 订阅", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/rss_list",
+			Examples: []string{"/rss_list"}},
+		{Name: "rss_check", Description: "手动检查所有 RSS 源", AdminOnly: true, Handler: s.handleCheck,
+			Usage:    "/rss_check",
+			Examples: []string{"/rss_check"}},
 	}
 }
 
@@ -190,12 +201,18 @@ func (s *RSSFeed) processFeeds(ctx SkillContext, chat *telebot.Chat, intervalSec
 			// 正序发送（旧到新）
 			for i := len(newEntries) - 1; i >= 0; i-- {
 				entry := newEntries[i]
-				text := fmt.Sprintf("📢 *%s*\n[%s](%s)",
-					escapeMarkdown(sub.Title),
-					escapeMarkdown(entry.Title),
-					entry.Link,
-				)
-				_, _ = ctx.Bot.Send(chat, text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown, DisableWebPagePreview: true})
+				tpl := "<div style=\"font-family:'PingFang SC','Microsoft YaHei',sans-serif;padding:4px\"><div style=\"font-size:20px;font-weight:bold;color:#229ed9;margin-bottom:8px\">📢 {feed_title}</div><div style=\"font-size:16px;margin-bottom:6px\"><a href=\"{link}\">{title}</a></div></div>"
+				if t, ok := ctx.Config["item_template"].(string); ok && t != "" {
+					tpl = t
+				}
+				html := strings.ReplaceAll(tpl, "{feed_title}", sub.Title)
+				html = strings.ReplaceAll(html, "{title}", entry.Title)
+				html = strings.ReplaceAll(html, "{link}", entry.Link)
+				if _, e := SendRichContent(ctx, chat, html, nil); e != nil {
+					ctx.Logger("error", "rss-feed", fmt.Sprintf("渲染推送图片失败: %v", e))
+					fallback := fmt.Sprintf("📢 *%s*\n[%s](%s)", escapeMarkdown(sub.Title), escapeMarkdown(entry.Title), entry.Link)
+					_, _ = ctx.Bot.Send(chat, fallback, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown, DisableWebPagePreview: true})
+				}
 			}
 
 			ctx.Logger("sent", "rss-feed", fmt.Sprintf("推送 %d 条新条目: %s", len(newEntries), sub.URL))

@@ -60,10 +60,18 @@ func (s *Lottery) Priority() int { return 5 }
 
 func (s *Lottery) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "lottery_create", Description: "创建抽奖 /lottery_create <奖品> [时长(分钟)]", AdminOnly: true, Handler: s.handleCreate},
-		{Name: "lottery_draw", Description: "手动开奖", AdminOnly: true, Handler: s.handleDraw},
-		{Name: "lottery_status", Description: "查看当前抽奖状态", AdminOnly: false, Handler: s.handleStatus},
-		{Name: "lottery_cancel", Description: "取消抽奖", AdminOnly: true, Handler: s.handleCancel},
+		{Name: "lottery_create", Description: "创建抽奖 /lottery_create <奖品> [时长(分钟)]", AdminOnly: true, Handler: s.handleCreate,
+			Usage:    "/lottery_create <奖品> [时长分钟(0-60)]",
+			Examples: []string{"/lottery_create 一个月大会员", "/lottery_create 红包 30"}},
+		{Name: "lottery_draw", Description: "手动开奖", AdminOnly: true, Handler: s.handleDraw,
+			Usage:    "/lottery_draw",
+			Examples: []string{"/lottery_draw"}},
+		{Name: "lottery_status", Description: "查看当前抽奖状态", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/lottery_status",
+			Examples: []string{"/lottery_status"}},
+		{Name: "lottery_cancel", Description: "取消抽奖", AdminOnly: true, Handler: s.handleCancel,
+			Usage:    "/lottery_cancel",
+			Examples: []string{"/lottery_cancel"}},
 	}
 }
 

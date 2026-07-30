@@ -46,32 +46,43 @@ func (s *AutoReply) Commands() []SkillCommand {
 			Name:        "reply_add",
 			Description: "添加回复规则（keyword;reply）",
 			AdminOnly:   true,
+			TextContent: true,
 			Handler:     s.handleReplyAdd,
-		},
+
+			Usage:    "/reply_add <关键词>;<自动回复>",
+			Examples: []string{"/reply_add 你好;您好，请问有什么可以帮您"}},
 		{
 			Name:        "reply_remove",
 			Description: "删除回复规则",
 			AdminOnly:   true,
 			Handler:     s.handleReplyRemove,
-		},
+
+			Usage:    "/reply_remove <关键词>",
+			Examples: []string{"/reply_remove 你好"}},
 		{
 			Name:        "reply_list",
 			Description: "查看所有规则",
 			AdminOnly:   false,
 			Handler:     s.handleReplyList,
-		},
+
+			Usage:    "/reply_list",
+			Examples: []string{"/reply_list"}},
 		{
 			Name:        "reply_mode",
 			Description: "匹配模式 exact/contains",
 			AdminOnly:   true,
 			Handler:     s.handleReplyMode,
-		},
+
+			Usage:    "/reply_mode <exact|contains>",
+			Examples: []string{"/reply_mode contains"}},
 		{
 			Name:        "reply_test",
 			Description: "测试匹配",
 			AdminOnly:   true,
 			Handler:     s.handleReplyTest,
-		},
+
+			Usage:    "/reply_test <关键词>",
+			Examples: []string{"/reply_test 你好"}},
 	}
 }
 
@@ -106,9 +117,15 @@ func (s *AutoReply) HandleMessage(ctx SkillContext, msg *telebot.Message) error 
 			// 多回复随机选择
 			reply := rule.Replies[rand.Intn(len(rule.Replies))]
 
-			_, err := ctx.Bot.Send(msg.Chat, reply, &telebot.SendOptions{
-				ReplyTo: msg,
-			})
+			var err error
+			if CommandRichTextEnabled(ctx.DB, "auto-reply", "reply_add") && IsRichHTML(reply) {
+				// 富文本模式：渲染为图片发送（不支持 ReplyTo）
+				_, err = SendRichContent(ctx, msg.Chat, reply, nil)
+			} else {
+				_, err = ctx.Bot.Send(msg.Chat, reply, &telebot.SendOptions{
+					ReplyTo: msg,
+				})
+			}
 			if err == nil {
 				ctx.Logger("replied", "auto-reply", fmt.Sprintf("匹配关键词「%s」已回复", rule.Keyword))
 			}

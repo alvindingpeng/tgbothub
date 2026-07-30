@@ -15,6 +15,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/planutil"
 )
 
 type BotHandler struct {
@@ -170,17 +171,13 @@ func (h *BotHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// 检查 plan 限制
-	var plan, maxBotsStr string
-	database.Pool.QueryRow(context.Background(), `SELECT plan FROM users WHERE id=$1`, userID).Scan(&plan)
-	database.Pool.QueryRow(context.Background(),
-		`SELECT value FROM system_settings WHERE key=$1`, "plan_"+plan+"_max_bots").Scan(&maxBotsStr)
-	if maxBotsStr != "" && maxBotsStr != "-1" {
+	// 检查 plan 限制（统一读取 plan_features，含到期惰性降级）
+	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+	maxBots := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_bots", -1)
+	if maxBots >= 0 {
 		var currentBots int
 		database.Pool.QueryRow(context.Background(),
 			`SELECT COUNT(*) FROM bots WHERE user_id=$1`, userID).Scan(&currentBots)
-		maxBots := 0
-		fmt.Sscanf(maxBotsStr, "%d", &maxBots)
 		if currentBots >= maxBots {
 			Errorf(c, http.StatusForbidden, "已达到 %s 等级的 Bot 数量上限（%d 个），请升级会员等级", plan, maxBots)
 			return
@@ -360,20 +357,12 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 }
 
 func (h *BotHandler) canAddChat(userID string) bool {
-	var plan, maxChatsStr string
-	if err := database.Pool.QueryRow(context.Background(), `SELECT plan FROM users WHERE id=$1`, userID).Scan(&plan); err != nil {
-		return false
-	}
-	if err := database.Pool.QueryRow(context.Background(),
-		`SELECT value FROM system_settings WHERE key=$1`, "plan_"+plan+"_max_chats").Scan(&maxChatsStr); err != nil {
+	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+	maxChats := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_chats", -1)
+	if maxChats < 0 {
 		return true
 	}
-	if maxChatsStr == "" || maxChatsStr == "-1" {
-		return true
-	}
-
-	var maxChats int
-	if _, err := fmt.Sscanf(maxChatsStr, "%d", &maxChats); err != nil || maxChats <= 0 {
+	if maxChats == 0 {
 		return false
 	}
 

@@ -10,8 +10,42 @@ import (
 	"strings"
 	"time"
 
+	"github.com/telegrambothub/backend/internal/planutil"
 	telebot "gopkg.in/telebot.v3"
 )
+
+// ============ 会员权益 ============
+
+// aiModelRank AI 模型档位：none 无权益；gpt-3.5/4o-mini 为基础档；gpt-4o 为高级档。
+var aiModelRank = map[string]int{
+	"none":          0,
+	"gpt-3.5-turbo": 1,
+	"gpt-4o-mini":   1,
+	"gpt-4o":        2,
+}
+
+// entitledAIModel 返回该 bot 所属会员计划允许使用的最高 AI 模型（plan_features.ai_assistant）。
+// 返回 "none" 表示当前会员等级不包含 AI 助手权益。
+func entitledAIModel(sctx SkillContext) string {
+	if sctx.DB == nil {
+		return "gpt-4o-mini" // 无 DB 环境（单测）不强制
+	}
+	plan := planutil.EffectivePlanByBot(context.Background(), sctx.DB, sctx.BotID)
+	return planutil.FeatureStr(context.Background(), sctx.DB, plan, "ai_assistant", "none")
+}
+
+// clampAIModel 若配置的模型超过会员权益档位，则降级为权益允许的模型。
+func clampAIModel(configured, entitled string) string {
+	cr, ok1 := aiModelRank[configured]
+	er, ok2 := aiModelRank[entitled]
+	if !ok1 || !ok2 {
+		return entitled
+	}
+	if cr > er {
+		return entitled
+	}
+	return configured
+}
 
 // ============ AI ASSISTANT 技能 ============
 
@@ -49,10 +83,18 @@ func (s *AIAssistant) Priority() int { return 5 }
 
 func (s *AIAssistant) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "ai", Description: "向 AI 助手提问", AdminOnly: false, Handler: s.handleAsk},
-		{Name: "ai_clear", Description: "清除对话上下文", AdminOnly: false, Handler: s.handleClear},
-		{Name: "ai_status", Description: "查看 AI 助手状态", AdminOnly: false, Handler: s.handleStatus},
-		{Name: "ai_prompt", Description: "设置系统提示词（管理员）", AdminOnly: false, Handler: s.handleSetPrompt},
+		{Name: "ai", Description: "向 AI 助手提问", AdminOnly: false, Handler: s.handleAsk,
+			Usage:    "/ai <问题>",
+			Examples: []string{"/ai 今天天气怎么样", "/ai 帮我写一首诗"}},
+		{Name: "ai_clear", Description: "清除对话上下文", AdminOnly: false, Handler: s.handleClear,
+			Usage:    "/ai_clear",
+			Examples: []string{"/ai_clear"}},
+		{Name: "ai_status", Description: "查看 AI 助手状态", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/ai_status",
+			Examples: []string{"/ai_status"}},
+		{Name: "ai_prompt", Description: "设置系统提示词（管理员）", AdminOnly: false, Handler: s.handleSetPrompt,
+			Usage:    "/ai_prompt <新的系统提示词>",
+			Examples: []string{"/ai_prompt 你是一个专业的客服助手"}},
 	}
 }
 
@@ -102,6 +144,13 @@ func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) erro
 		return nil
 	}
 
+	// 会员权益校验：等级不含 AI 助手权益时提示升级
+	entitled := entitledAIModel(ctx)
+	if entitled == "none" || entitled == "" {
+		_, _ = ctx.Bot.Reply(msg, "🔒 AI 助手为付费会员权益，当前套餐不可用。请联系管理员升级会员等级。")
+		return nil
+	}
+
 	// 获取上下文
 	chatID := fmt.Sprintf("%d", ctx.ChatID)
 	prefix := fmt.Sprintf("ai:%s:%s", ctx.BotID, chatID)
@@ -147,7 +196,7 @@ func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) erro
 	return nil
 }
 
-func (s *AIAssistant) HandleCallback(ctx SkillContext, cb *telebot.Callback) error { return nil }
+func (s *AIAssistant) HandleCallback(ctx SkillContext, cb *telebot.Callback) error    { return nil }
 func (s *AIAssistant) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error  { return nil }
 func (s *AIAssistant) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) error { return nil }
 
@@ -175,12 +224,19 @@ func (s *AIAssistant) handleStatus(c telebot.Context) error {
 	apiKey := getStringConfig(skillCtx.Config, "api_key", "")
 	model := getStringConfig(skillCtx.Config, "model", "gpt-4o-mini")
 
+	entitled := entitledAIModel(skillCtx)
+	planLine := "🔒 当前会员等级不含 AI 助手权益"
+	if entitled != "none" && entitled != "" {
+		planLine = fmt.Sprintf("🎫 会员权益模型上限: %s", entitled)
+		model = clampAIModel(model, entitled)
+	}
+
 	status := "❌ 未配置 API Key"
 	if apiKey != "" {
 		status = fmt.Sprintf("✅ 已配置 (模型: %s)", model)
 	}
 
-	return c.Reply(fmt.Sprintf("🤖 *AI 助手状态*\n\n🔑 API: %s\n📝 使用 /ai <问题> 提问\n🧹 /ai_clear 清除上下文", status),
+	return c.Reply(fmt.Sprintf("🤖 *AI 助手状态*\n\n🔑 API: %s\n%s\n📝 使用 /ai <问题> 提问\n🧹 /ai_clear 清除上下文", status, planLine),
 		&telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 }
 
@@ -219,10 +275,10 @@ func (s *AIAssistant) handleSetPrompt(c telebot.Context) error {
 // ============ OpenAI API 调用 ============
 
 type chatCompletionRequest struct {
-	Model       string            `json:"model"`
+	Model       string              `json:"model"`
 	Messages    []map[string]string `json:"messages"`
-	MaxTokens   int               `json:"max_tokens,omitempty"`
-	Temperature float64           `json:"temperature,omitempty"`
+	MaxTokens   int                 `json:"max_tokens,omitempty"`
+	Temperature float64             `json:"temperature,omitempty"`
 }
 
 type chatCompletionResponse struct {
@@ -240,11 +296,13 @@ func (s *AIAssistant) callOpenAI(ctx SkillContext, messages []map[string]string)
 	apiKey := getStringConfig(ctx.Config, "api_key", "")
 	apiBase := getStringConfig(ctx.Config, "api_base", "https://api.openai.com/v1")
 	model := getStringConfig(ctx.Config, "model", "gpt-4o-mini")
+	// 按会员权益钳制模型（配置超出档位时自动降级）
+	model = clampAIModel(model, entitledAIModel(ctx))
 	maxTokens := getIntConfig(ctx.Config, "max_tokens", 500)
 
 	reqBody := chatCompletionRequest{
-		Model:    model,
-		Messages: messages,
+		Model:     model,
+		Messages:  messages,
 		MaxTokens: maxTokens,
 	}
 

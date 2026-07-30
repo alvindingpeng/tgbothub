@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -104,7 +105,7 @@ func (h *AdminHandler) UpdateUserPlan(c *gin.Context) {
 		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
-	if req.Plan != "trial" && req.Plan != "silver" && req.Plan != "gold" {
+	if req.Plan != "free" && req.Plan != "pro" && req.Plan != "enterprise" {
 		Error(c, http.StatusBadRequest, "等级无效")
 		return
 	}
@@ -216,7 +217,7 @@ func (h *AdminHandler) GetStats(c *gin.Context) {
 
 	// 会员分布
 	database.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FILTER (WHERE plan='trial'), COUNT(*) FILTER (WHERE plan='silver'), COUNT(*) FILTER (WHERE plan='gold') FROM users`).Scan(&stats.TrialUsers, &stats.SilverUsers, &stats.GoldUsers)
+		`SELECT COUNT(*) FILTER (WHERE plan='free'), COUNT(*) FILTER (WHERE plan='pro'), COUNT(*) FILTER (WHERE plan='enterprise') FROM users`).Scan(&stats.FreeUsers, &stats.ProUsers, &stats.EnterpriseUsers)
 
 	// Bot 统计
 	database.Pool.QueryRow(context.Background(),
@@ -416,7 +417,7 @@ func (h *AdminHandler) GetHealth(c *gin.Context) {
 }
 
 func (h *AdminHandler) GetSkills(c *gin.Context) {
-	defs := h.registry.Definitions()
+	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
 	type item struct {
 		skills.SkillManifest
 	}
@@ -429,6 +430,90 @@ func (h *AdminHandler) GetSkills(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// UpdateSkillCommand 更新技能命令级配置（说明/用法/示例/富文本开关）
+// PUT /admin/skills/:id/commands/:cmd
+func (h *AdminHandler) UpdateSkillCommand(c *gin.Context) {
+	skillID := c.Param("id")
+	cmdName := c.Param("cmd")
+
+	skill, ok := h.registry.Get(skillID)
+	if !ok {
+		Error(c, http.StatusNotFound, "技能不存在")
+		return
+	}
+	var target *skills.SkillCommand
+	for _, cmd := range skill.Commands() {
+		if cmd.Name == cmdName {
+			cc := cmd
+			target = &cc
+			break
+		}
+	}
+	if target == nil {
+		Error(c, http.StatusNotFound, "命令不存在")
+		return
+	}
+
+	var req struct {
+		Description string   `json:"description"`
+		Usage       string   `json:"usage"`
+		Examples    []string `json:"examples"`
+		RichText    bool     `json:"rich_text"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		Error(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+
+	// 空串/空数组存 NULL，表示恢复代码内置默认值
+	var descVal, usageVal interface{}
+	if s := strings.TrimSpace(req.Description); s != "" {
+		descVal = s
+	}
+	if s := strings.TrimSpace(req.Usage); s != "" {
+		usageVal = s
+	}
+	var examplesVal interface{}
+	cleaned := make([]string, 0, len(req.Examples))
+	for _, ex := range req.Examples {
+		if e := strings.TrimSpace(ex); e != "" {
+			cleaned = append(cleaned, e)
+		}
+	}
+	if len(cleaned) > 0 {
+		b, _ := json.Marshal(cleaned)
+		examplesVal = string(b)
+	}
+
+	if descVal == nil && usageVal == nil && examplesVal == nil && !req.RichText {
+		// 全部为默认值：删除覆盖记录
+		_, err := database.Pool.Exec(context.Background(),
+			`DELETE FROM skill_command_overrides WHERE skill_id=$1 AND command_name=$2`, skillID, cmdName)
+		if err != nil {
+			Error(c, http.StatusInternalServerError, "保存失败")
+			return
+		}
+	} else {
+		_, err := database.Pool.Exec(context.Background(),
+			`INSERT INTO skill_command_overrides (skill_id, command_name, description, usage, examples, rich_text, updated_by, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+			 ON CONFLICT (skill_id, command_name) DO UPDATE SET
+			   description=$3, usage=$4, examples=$5, rich_text=$6, updated_by=$7, updated_at=NOW()`,
+			skillID, cmdName, descVal, usageVal, examplesVal, req.RichText, middleware.GetUserID(c))
+		if err != nil {
+			Error(c, http.StatusInternalServerError, "保存失败")
+			return
+		}
+	}
+
+	skills.InvalidateRichTextCache(skillID, cmdName)
+	Audit(c, "admin.skill.command.update", "skill", skillID, map[string]interface{}{
+		"command": cmdName, "rich_text": req.RichText,
+		"description": req.Description, "usage": req.Usage, "examples": cleaned,
+	})
+	OKMessage(c, "命令配置已更新")
 }
 
 func (h *AdminHandler) UpdateSkill(c *gin.Context) {
@@ -446,7 +531,7 @@ func (h *AdminHandler) UpdateSkill(c *gin.Context) {
 		return
 	}
 	if req.MinPlan == "" {
-		req.MinPlan = "trial"
+		req.MinPlan = "free"
 	}
 	if !validPlan(req.MinPlan) {
 		Error(c, http.StatusBadRequest, "会员等级无效")
@@ -490,14 +575,14 @@ func (h *AdminHandler) UpdateSkill(c *gin.Context) {
 func defaultSkillMinPlan(tier string) string {
 	switch tier {
 	case "pro":
-		return "silver"
+		return "pro"
 	case "enterprise":
-		return "gold"
+		return "enterprise"
 	default:
-		return "trial"
+		return "free"
 	}
 }
 
 func validPlan(plan string) bool {
-	return plan == "trial" || plan == "silver" || plan == "gold"
+	return plan == "free" || plan == "pro" || plan == "enterprise"
 }

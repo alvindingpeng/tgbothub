@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -110,15 +112,20 @@ func (h *ProfileHandler) UpdateProfile(c *gin.Context) {
 func (h *ProfileHandler) GetUsage(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
-	// 获取用户当前 plan
-	var plan string
-	database.Pool.QueryRow(context.Background(), `SELECT plan FROM users WHERE id=$1`, userID).Scan(&plan)
+	// 有效等级（含到期惰性降级）+ 到期时间
+	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+	var planExpiresAt *time.Time
+	database.Pool.QueryRow(context.Background(),
+		`SELECT plan_expires_at FROM users WHERE id=$1`, userID).Scan(&planExpiresAt)
 
 	// 获取 plan 限制，统一读取会员方案配置表
 	maxBots := planFeature(plan, "max_bots", "-1")
 	maxChats := planFeature(plan, "max_chats", "-1")
 	priceMonthly := planFeature(plan, "price_monthly", "0")
 	priceYearly := planFeature(plan, "price_yearly", "0")
+	maxScheduled := planFeature(plan, "max_scheduled_messages", "0")
+	maxDailySends := planFeature(plan, "max_daily_scheduled_sends", "0")
+	aiAssistant := planFeature(plan, "ai_assistant", "none")
 
 	// 当前用量
 	var currentBots, currentChats, totalMessages, todayAPICalls, monthAPICalls int
@@ -136,17 +143,51 @@ func (h *ProfileHandler) GetUsage(c *gin.Context) {
 		 WHERE tenant_id=$1 AND metric='api_calls'
 		   AND period >= date_trunc('month', CURRENT_DATE)::date`, userID).Scan(&monthAPICalls)
 
+	// 定时消息用量：当前生效实例数 + 今日各 bot 已发送次数（Redis）
+	var currentScheduled int
+	database.Pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM command_instances ci
+		 JOIN bots b ON b.id = ci.bot_id
+		 WHERE b.user_id=$1 AND ci.skill_id='scheduled-messages' AND ci.enabled=true`,
+		userID).Scan(&currentScheduled)
+
+	todayScheduledSends := 0
+	if database.Redis != nil {
+		rows, err := database.Pool.Query(context.Background(),
+			`SELECT id FROM bots WHERE user_id=$1`, userID)
+		if err == nil {
+			defer rows.Close()
+			today := time.Now().Format("2006-01-02")
+			for rows.Next() {
+				var botID string
+				if rows.Scan(&botID) != nil {
+					continue
+				}
+				if v, err := database.Redis.Get(context.Background(),
+					"sched:daily:"+botID+":"+today).Int(); err == nil {
+					todayScheduledSends += v
+				}
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"plan":            plan,
-		"max_bots":        maxBots,
-		"max_chats":       maxChats,
-		"price_monthly":   priceMonthly,
-		"price_yearly":    priceYearly,
-		"current_bots":    currentBots,
-		"current_chats":   currentChats,
-		"total_messages":  totalMessages,
-		"today_api_calls": todayAPICalls,
-		"month_api_calls": monthAPICalls,
+		"plan":                      plan,
+		"plan_expires_at":           planExpiresAt,
+		"max_bots":                  maxBots,
+		"max_chats":                 maxChats,
+		"price_monthly":             priceMonthly,
+		"price_yearly":              priceYearly,
+		"ai_assistant":              aiAssistant,
+		"max_scheduled_messages":    maxScheduled,
+		"max_daily_scheduled_sends": maxDailySends,
+		"current_scheduled":         currentScheduled,
+		"today_scheduled_sends":     todayScheduledSends,
+		"current_bots":              currentBots,
+		"current_chats":             currentChats,
+		"total_messages":            totalMessages,
+		"today_api_calls":           todayAPICalls,
+		"month_api_calls":           monthAPICalls,
 	})
 }
 

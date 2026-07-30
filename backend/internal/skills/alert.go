@@ -36,7 +36,7 @@ func (s *Alert) Manifest() SkillManifest {
 				Hint: "开启后将 @ 所有在线管理员"},
 			{Key: "alert_message_template", Label: "告警消息模板", Type: "textarea", Default: "🚨 安全告警\n\n群组: {chat_title}\n事件: 短时间内拦截 {count} 条违规消息\n时间: {time}\n\n请管理员检查群内情况！",
 				Placeholder: "使用 {chat_title} {count} {time} 变量",
-				Hint: "可用变量: {chat_title}, {count}, {time}"},
+				Hint:        "可用变量: {chat_title}, {count}, {time}"},
 		},
 	}
 }
@@ -45,10 +45,18 @@ func (s *Alert) Priority() int { return 5 }
 
 func (s *Alert) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "alert_status", Description: "查看告警配置状态", AdminOnly: true, Handler: s.handleStatus},
-		{Name: "alert_threshold", Description: "设置告警阈值", AdminOnly: true, Handler: s.handleThreshold},
-		{Name: "alert_test", Description: "发送测试告警", AdminOnly: true, Handler: s.handleTest},
-		{Name: "report", Description: "向管理员举报消息（回复消息使用）", AdminOnly: true, Handler: s.handleReport},
+		{Name: "alert_status", Description: "查看告警配置状态", AdminOnly: true, Handler: s.handleStatus,
+			Usage:    "/alert_status",
+			Examples: []string{"/alert_status"}},
+		{Name: "alert_threshold", Description: "设置告警阈值", AdminOnly: true, Handler: s.handleThreshold,
+			Usage:    "/alert_threshold <数量> [窗口分钟]",
+			Examples: []string{"/alert_threshold 15 10", "/alert_threshold 20"}},
+		{Name: "alert_test", Description: "发送测试告警", AdminOnly: true, Handler: s.handleTest,
+			Usage:    "/alert_test",
+			Examples: []string{"/alert_test"}},
+		{Name: "report", Description: "向管理员举报消息（回复消息使用）", AdminOnly: true, Handler: s.handleReport,
+			Usage:    "/report [原因]",
+			Examples: []string{"/report 广告", "/report"}},
 	}
 }
 
@@ -112,7 +120,7 @@ func (s *Alert) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 	return nil
 }
 
-func (s *Alert) HandleCallback(ctx SkillContext, cb *telebot.Callback) error { return nil }
+func (s *Alert) HandleCallback(ctx SkillContext, cb *telebot.Callback) error    { return nil }
 func (s *Alert) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error  { return nil }
 func (s *Alert) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) error { return nil }
 

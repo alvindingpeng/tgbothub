@@ -10,6 +10,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -54,7 +55,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	// 创建用户（默认 role=user, plan=trial）
+	// 创建用户（默认 role=user, plan=free）
 	var user models.User
 	err = database.Pool.QueryRow(context.Background(),
 		`INSERT INTO users (email, password_hash, name) VALUES ($1, $2, $3)
@@ -148,6 +149,9 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // Me 获取当前用户信息
 func (h *AuthHandler) Me(c *gin.Context) {
 	userID := middleware.GetUserID(c)
+
+	// 惰性降级：会员已过期则先降为 free 再返回
+	_ = planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
 
 	var user models.User
 	err := database.Pool.QueryRow(context.Background(),

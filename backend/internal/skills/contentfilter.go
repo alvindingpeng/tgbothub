@@ -18,10 +18,10 @@ type ContentFilter struct{}
 
 // 关键词规则结构
 type FilterRule struct {
-	Keyword  string `json:"keyword"`  // 关键词
-	Mode     string `json:"mode"`     // exact / prefix / wildcard / regex
-	Action   string `json:"action"`   // delete / warn / kick / ban
-	IsWhite  bool   `json:"is_white"` // true = 白名单，false = 黑名单
+	Keyword string `json:"keyword"`  // 关键词
+	Mode    string `json:"mode"`     // exact / prefix / wildcard / regex
+	Action  string `json:"action"`   // delete / warn / kick / ban
+	IsWhite bool   `json:"is_white"` // true = 白名单，false = 黑名单
 }
 
 func (s *ContentFilter) Manifest() SkillManifest {
@@ -58,37 +58,49 @@ func (s *ContentFilter) Commands() []SkillCommand {
 			Description: "添加关键词规则: /cf_add <模式> <关键词> [动作]\n模式: exact/prefix/wildcard/regex\n动作: delete/warn/kick/ban（可选，默认delete）",
 			AdminOnly:   true,
 			Handler:     s.handleAdd,
-		},
+
+			Usage:    "/cf_add <模式> <关键词> [动作]",
+			Examples: []string{"/cf_add exact 广告 delete", "/cf_add wildcard 代开发票 warn"}},
 		{
 			Name:        "cf_remove",
 			Description: "移除关键词规则: /cf_remove <关键词>",
 			AdminOnly:   true,
 			Handler:     s.handleRemove,
-		},
+
+			Usage:    "/cf_remove <关键词>",
+			Examples: []string{"/cf_remove 广告"}},
 		{
 			Name:        "cf_list",
 			Description: "查看关键词规则列表",
 			AdminOnly:   false,
 			Handler:     s.handleList,
-		},
+
+			Usage:    "/cf_list",
+			Examples: []string{"/cf_list"}},
 		{
 			Name:        "cf_whitelist",
 			Description: "添加白名单: /cf_whitelist <关键词>",
 			AdminOnly:   true,
 			Handler:     s.handleWhitelist,
-		},
+
+			Usage:    "/cf_whitelist <关键词>",
+			Examples: []string{"/cf_whitelist 官方通知"}},
 		{
 			Name:        "cf_clear",
 			Description: "清除所有规则",
 			AdminOnly:   true,
 			Handler:     s.handleClear,
-		},
+
+			Usage:    "/cf_clear",
+			Examples: []string{"/cf_clear"}},
 		{
 			Name:        "cf_status",
 			Description: "查看过滤配置状态",
 			AdminOnly:   false,
 			Handler:     s.handleStatus,
-		},
+
+			Usage:    "/cf_status",
+			Examples: []string{"/cf_status"}},
 	}
 }
 
@@ -468,7 +480,7 @@ func (s *ContentFilter) handleStatus(c telebot.Context) error {
 	// 加载配置
 	var configJSON []byte
 	config := map[string]interface{}{
-		"admin_exempt":  true,
+		"admin_exempt":   true,
 		"default_action": "delete",
 	}
 	err := database.Pool.QueryRow(context.Background(),

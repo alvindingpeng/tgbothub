@@ -47,10 +47,18 @@ func (s *AutoCleanup) Priority() int { return 5 }
 
 func (s *AutoCleanup) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "cleanup_now", Description: "立即执行一次清理", AdminOnly: true, Handler: s.handleCleanupNow},
-		{Name: "cleanup_set", Description: "设置消息最大存活时长(小时)", AdminOnly: true, Handler: s.handleCleanupSet},
-		{Name: "cleanup_status", Description: "查看当前清理配置", AdminOnly: false, Handler: s.handleStatus},
-		{Name: "cleanup_pinned", Description: "切换置顶消息豁免 on/off", AdminOnly: true, Handler: s.handlePinned},
+		{Name: "cleanup_now", Description: "立即执行一次清理", AdminOnly: true, Handler: s.handleCleanupNow,
+			Usage:    "/cleanup_now",
+			Examples: []string{"/cleanup_now"}},
+		{Name: "cleanup_set", Description: "设置消息最大存活时长(小时)", AdminOnly: true, Handler: s.handleCleanupSet,
+			Usage:    "/cleanup_set <小时数(1-720)>",
+			Examples: []string{"/cleanup_set 24"}},
+		{Name: "cleanup_status", Description: "查看当前清理配置", AdminOnly: false, Handler: s.handleStatus,
+			Usage:    "/cleanup_status",
+			Examples: []string{"/cleanup_status"}},
+		{Name: "cleanup_pinned", Description: "切换置顶消息豁免 on/off", AdminOnly: true, Handler: s.handlePinned,
+			Usage:    "/cleanup_pinned <on|off>",
+			Examples: []string{"/cleanup_pinned on"}},
 	}
 }
 
@@ -312,10 +320,10 @@ func (s *AutoCleanup) loadConfigFromDB(c telebot.Context) map[string]interface{}
 	botID, chatID := s.getBotAndChatID(c)
 
 	config := map[string]interface{}{
-		"max_age_hours":             24,
-		"cleanup_interval_minutes":  60,
-		"exempt_pinned":             true,
-		"exempt_media":              false,
+		"max_age_hours":            24,
+		"cleanup_interval_minutes": 60,
+		"exempt_pinned":            true,
+		"exempt_media":             false,
 	}
 
 	if botID == "" {

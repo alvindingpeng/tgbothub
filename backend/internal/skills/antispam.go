@@ -48,25 +48,33 @@ func (s *AntiSpam) Commands() []SkillCommand {
 			Description: "开关重复消息检测 on/off",
 			AdminOnly:   true,
 			Handler:     s.handleBlockRepeats,
-		},
+
+			Usage:    "/antispam_blockrepeats <on|off>",
+			Examples: []string{"/antispam_blockrepeats on"}},
 		{
 			Name:        "antispam_repeat_threshold",
 			Description: "重复消息阈值（默认3）",
 			AdminOnly:   true,
 			Handler:     s.handleRepeatThreshold,
-		},
+
+			Usage:    "/antispam_repeat_threshold <次数>",
+			Examples: []string{"/antispam_repeat_threshold 5"}},
 		{
 			Name:        "antispam_warning",
 			Description: "自定义警告文本",
 			AdminOnly:   true,
 			Handler:     s.handleWarning,
-		},
+
+			Usage:    "/antispam_warning <警告文本>",
+			Examples: []string{"/antispam_warning 请勿刷屏"}},
 		{
 			Name:        "antispam_status",
 			Description: "查看当前配置",
 			AdminOnly:   false,
 			Handler:     s.handleStatus,
-		},
+
+			Usage:    "/antispam_status",
+			Examples: []string{"/antispam_status"}},
 	}
 }
 

@@ -52,9 +52,15 @@ func (s *CustomCommands) Priority() int { return 5 }
 
 func (s *CustomCommands) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "cmd_add", Description: "添加自定义命令: /cmd_add <名称> <回复内容>", AdminOnly: true, Handler: s.handleAdd},
-		{Name: "cmd_remove", Description: "删除自定义命令: /cmd_remove <名称>", AdminOnly: true, Handler: s.handleRemove},
-		{Name: "cmd_list", Description: "查看所有自定义命令", AdminOnly: false, Handler: s.handleList},
+		{Name: "cmd_add", Description: "添加自定义命令: /cmd_add <名称> <回复内容>", AdminOnly: true, TextContent: true, Handler: s.handleAdd,
+			Usage:    "/cmd_add <名称> <回复内容>",
+			Examples: []string{"/cmd_add 公告 欢迎来到本群"}},
+		{Name: "cmd_remove", Description: "删除自定义命令: /cmd_remove <名称>", AdminOnly: true, Handler: s.handleRemove,
+			Usage:    "/cmd_remove <名称>",
+			Examples: []string{"/cmd_remove 公告"}},
+		{Name: "cmd_list", Description: "查看所有自定义命令", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/cmd_list",
+			Examples: []string{"/cmd_list"}},
 	}
 }
 
@@ -104,8 +110,12 @@ func (s *CustomCommands) HandleMessage(ctx SkillContext, msg *telebot.Message) e
 	// 匹配自定义命令
 	for _, cmd := range commands {
 		if cmd.Name == cmdName {
-			// 发送预设回复
-			_, _ = ctx.Bot.Send(msg.Chat, cmd.Response)
+			// 发送预设回复（富文本模式开启时按结构化富媒体发送，否则纯文本）
+			if CommandRichTextEnabled(ctx.DB, "custom-commands", "cmd_add") {
+				_ = SendRichMedia(ctx, msg.Chat, cmd.Response, nil)
+			} else {
+				_, _ = ctx.Bot.Send(msg.Chat, cmd.Response)
+			}
 
 			if ctx.Logger != nil {
 				ctx.Logger("triggered", "custom-commands", fmt.Sprintf("自定义命令 /%s 被触发", cmdName))

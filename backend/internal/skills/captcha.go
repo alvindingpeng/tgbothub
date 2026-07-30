@@ -53,37 +53,49 @@ func (s *Captcha) Commands() []SkillCommand {
 			Description: "设置验证类型 button/math/text（默认button）",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaMode,
-		},
+
+			Usage:    "/captcha_mode <button|math|text>",
+			Examples: []string{"/captcha_mode button"}},
 		{
 			Name:        "captcha_timeout",
 			Description: "超时时间秒（默认300）",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaTimeout,
-		},
+
+			Usage:    "/captcha_timeout <秒数(10-3600)>",
+			Examples: []string{"/captcha_timeout 300"}},
 		{
 			Name:        "captcha_fail_action",
 			Description: "超时/失败后动作 kick/ban（默认kick）",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaFailAction,
-		},
+
+			Usage:    "/captcha_fail_action <kick|ban>",
+			Examples: []string{"/captcha_fail_action kick"}},
 		{
 			Name:        "captcha_retries",
 			Description: "最大重试次数（默认2）",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaRetries,
-		},
+
+			Usage:    "/captcha_retries <次数(0-10)>",
+			Examples: []string{"/captcha_retries 3"}},
 		{
 			Name:        "captcha_welcome",
 			Description: "验证通过后是否发欢迎消息 on/off",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaWelcome,
-		},
+
+			Usage:    "/captcha_welcome <on|off>",
+			Examples: []string{"/captcha_welcome on"}},
 		{
 			Name:        "captcha_status",
 			Description: "查看当前配置",
 			AdminOnly:   false,
 			Handler:     s.handleCaptchaStatus,
-		},
+
+			Usage:    "/captcha_status",
+			Examples: []string{"/captcha_status"}},
 	}
 }
 
@@ -91,11 +103,11 @@ func (s *Captcha) Commands() []SkillCommand {
 
 func defaultCaptchaConfig() map[string]interface{} {
 	return map[string]interface{}{
-		"mode":                "button",
-		"timeout_seconds":     300,
-		"fail_action":         "kick",
-		"max_retries":         2,
-		"welcome_after_pass":  true,
+		"mode":               "button",
+		"timeout_seconds":    300,
+		"fail_action":        "kick",
+		"max_retries":        2,
+		"welcome_after_pass": true,
 	}
 }
 

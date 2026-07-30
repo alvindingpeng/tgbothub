@@ -60,9 +60,15 @@ func (s *Reminder) Priority() int { return 5 }
 
 func (s *Reminder) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "remind", Description: "设置提醒 /remind <时间> <内容>", AdminOnly: false, Handler: s.handleRemind},
-		{Name: "remind_list", Description: "查看我的提醒列表", AdminOnly: false, Handler: s.handleList},
-		{Name: "remind_cancel", Description: "取消提醒 /remind_cancel <序号>", AdminOnly: false, Handler: s.handleCancel},
+		{Name: "remind", Description: "设置提醒 /remind <时间> <内容>", AdminOnly: false, Handler: s.handleRemind,
+			Usage:    "/remind <时间> <内容>",
+			Examples: []string{"/remind 2h 开会", "/remind 14:30 交报告"}},
+		{Name: "remind_list", Description: "查看我的提醒列表", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/remind_list",
+			Examples: []string{"/remind_list"}},
+		{Name: "remind_cancel", Description: "取消提醒 /remind_cancel <序号>", AdminOnly: false, Handler: s.handleCancel,
+			Usage:    "/remind_cancel <序号>",
+			Examples: []string{"/remind_cancel 1"}},
 	}
 }
 

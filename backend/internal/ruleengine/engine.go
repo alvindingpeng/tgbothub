@@ -1,10 +1,16 @@
 package ruleengine
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,7 +145,7 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	var results []string
 
 	for _, action := range rule.Actions {
-		result, err := e.executeAction(action, msg)
+		result, err := e.executeAction(action, msg, rule.Trigger.Type)
 		if err != nil {
 			results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, err))
 		} else {
@@ -148,6 +154,20 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	}
 
 	return results
+}
+
+// ExecuteScheduled 执行「定时触发」规则：构造指向规则所在群的合成消息，
+// 依次执行动作（send_to_chat / webhook / reply 降级为发送 等）。
+// 定时触发无来源消息，delete/mute/kick/ban 等依赖发送者的动作会被跳过并记录。
+func (e *Engine) ExecuteScheduled(ctx context.Context, rule Rule) []string {
+	if !rule.Enabled || rule.Trigger.Type != TriggerScheduled {
+		return nil
+	}
+	if rule.ChatID == nil {
+		return []string{"⚠️ scheduled: 规则未指定目标群组(chat_id)，无法执行"}
+	}
+	synthetic := &telebot.Message{Chat: &telebot.Chat{ID: *rule.ChatID}}
+	return e.ExecuteActions(ctx, rule, synthetic)
 }
 
 // ============ 条件评估 ============
@@ -217,7 +237,7 @@ func (e *Engine) applyOperator(op, field, value string) bool {
 
 // ============ 动作执行 ============
 
-func (e *Engine) executeAction(action Action, msg *telebot.Message) (string, error) {
+func (e *Engine) executeAction(action Action, msg *telebot.Message, triggerType string) (string, error) {
 	if e.Bot == nil {
 		return "bot not available", fmt.Errorf("bot not initialized")
 	}
@@ -230,6 +250,13 @@ func (e *Engine) executeAction(action Action, msg *telebot.Message) (string, err
 		text := getStringConfig(action.Config, "text", "")
 		if text == "" {
 			return "", fmt.Errorf("reply text is empty")
+		}
+		if msg.Sender == nil {
+			// 定时触发等无来源消息场景：降级为发送到规则所在群
+			if _, err := e.Bot.Send(msg.Chat, text); err != nil {
+				return "", err
+			}
+			return "sent", nil
 		}
 		_, err := e.Bot.Reply(msg, text)
 		return "replied", err
@@ -263,12 +290,125 @@ func (e *Engine) executeAction(action Action, msg *telebot.Message) (string, err
 		_, err := e.Bot.Send(msg.Chat, text)
 		return "sent", err
 
+	case "forward":
+		target := getStringConfig(action.Config, "target_chat", "")
+		if target == "" {
+			return "", fmt.Errorf("forward target_chat 为空")
+		}
+		chat, err := parseChatTarget(target)
+		if err != nil {
+			return "", err
+		}
+		if _, err := e.Bot.Forward(chat, msg); err != nil {
+			return "", fmt.Errorf("转发失败: %w", err)
+		}
+		return "forwarded", nil
+
+	case "webhook":
+		url := getStringConfig(action.Config, "url", "")
+		if url == "" {
+			return "", fmt.Errorf("webhook url 为空")
+		}
+		method := getStringConfig(action.Config, "method", "POST")
+		secret := getStringConfig(action.Config, "sign_secret", "")
+		bodyTpl := getStringConfig(action.Config, "body_template", "")
+		if err := e.postWebhook(url, method, secret, bodyTpl, msg, map[string]interface{}{"trigger_type": triggerType}); err != nil {
+			return "", fmt.Errorf("webhook 失败: %w", err)
+		}
+		return "webhook sent", nil
+
 	default:
 		return "", fmt.Errorf("unknown action type: %s", action.Type)
 	}
 }
 
 // ============ 辅助函数 ============
+
+// parseChatTarget 解析转发目标：支持整数 chat_id（可带 -100 前缀）或 @username。
+func parseChatTarget(s string) (*telebot.Chat, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, fmt.Errorf("target_chat 为空")
+	}
+	if strings.HasPrefix(s, "@") || !isAllDigits(s) {
+		return &telebot.Chat{Username: strings.TrimPrefix(s, "@")}, nil
+	}
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("无效的 target_chat: %s", s)
+	}
+	return &telebot.Chat{ID: id}, nil
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// postWebhook 向外部 URL 发送 JSON 事件；可带 HMAC-SHA256 签名（header X-Signature）。
+// 超时 5s，失败返回错误（不阻塞主流程）。
+func (e *Engine) postWebhook(rawURL, method, secret, bodyTpl string, msg *telebot.Message, extra map[string]interface{}) error {
+	payload := map[string]interface{}{
+		"event":     "rule_triggered",
+		"timestamp": time.Now().Unix(),
+	}
+	if msg != nil {
+		payload["chat_id"] = msg.Chat.ID
+		payload["text"] = msg.Text
+		payload["caption"] = msg.Caption
+		payload["message_type"] = getMessageType(msg)
+		if msg.Sender != nil {
+			payload["user"] = map[string]interface{}{
+				"id":         msg.Sender.ID,
+				"username":  msg.Sender.Username,
+				"first_name": msg.Sender.FirstName,
+			}
+		}
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	if bodyTpl != "" {
+		var tpl map[string]interface{}
+		if err := json.Unmarshal([]byte(bodyTpl), &tpl); err == nil {
+			for k, v := range tpl {
+				payload[k] = v
+			}
+		}
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(method, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if secret != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		req.Header.Set("X-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("webhook 返回 HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
 
 func getMessageType(msg *telebot.Message) string {
 	if msg.Text != "" {

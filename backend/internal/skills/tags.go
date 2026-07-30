@@ -55,37 +55,49 @@ func (s *Tags) Commands() []SkillCommand {
 			Description: "创建标签 /tag_create <名称>",
 			AdminOnly:   true,
 			Handler:     s.handleTagCreate,
-		},
+
+			Usage:    "/tag_create <名称>",
+			Examples: []string{"/tag_create 管理员"}},
 		{
 			Name:        "tag_delete",
 			Description: "删除标签 /tag_delete <名称>",
 			AdminOnly:   true,
 			Handler:     s.handleTagDelete,
-		},
+
+			Usage:    "/tag_delete <名称>",
+			Examples: []string{"/tag_delete 管理员"}},
 		{
 			Name:        "tag_add",
 			Description: "添加成员到标签（回复目标消息）/tag_add <名称>",
 			AdminOnly:   true,
 			Handler:     s.handleTagAdd,
-		},
+
+			Usage:    "/tag_add <名称>",
+			Examples: []string{"/tag_add 管理员"}},
 		{
 			Name:        "tag_remove",
 			Description: "从标签移除成员（回复目标消息）/tag_remove <名称>",
 			AdminOnly:   true,
 			Handler:     s.handleTagRemove,
-		},
+
+			Usage:    "/tag_remove <名称>",
+			Examples: []string{"/tag_remove 管理员"}},
 		{
 			Name:        "tag_list",
 			Description: "查看所有标签 /tag_list",
 			AdminOnly:   false,
 			Handler:     s.handleTagList,
-		},
+
+			Usage:    "/tag_list",
+			Examples: []string{"/tag_list"}},
 		{
 			Name:        "tag_mention",
 			Description: "提及标签所有成员 /tag_mention <名称> [消息]",
 			AdminOnly:   false,
 			Handler:     s.handleTagMention,
-		},
+
+			Usage:    "/tag_mention <名称> [消息]",
+			Examples: []string{"/tag_mention 管理员 开会了", "/tag_mention 管理员"}},
 	}
 }
 

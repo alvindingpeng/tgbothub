@@ -32,25 +32,25 @@ type geocodingResponse struct {
 }
 
 type geoResult struct {
-	Name     string  `json:"name"`
-	Latitude float64 `json:"latitude"`
+	Name      string  `json:"name"`
+	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
-	Country  string  `json:"country"`
+	Country   string  `json:"country"`
 }
 
 // weatherResponse Open-Meteo Forecast API 响应
 type weatherResponse struct {
 	Current struct {
-		Temperature   float64 `json:"temperature_2m"`
-		Humidity      float64 `json:"relative_humidity_2m"`
-		WindSpeed     float64 `json:"wind_speed_10m"`
-		WeatherCode   int     `json:"weather_code"`
+		Temperature float64 `json:"temperature_2m"`
+		Humidity    float64 `json:"relative_humidity_2m"`
+		WindSpeed   float64 `json:"wind_speed_10m"`
+		WeatherCode int     `json:"weather_code"`
 	} `json:"current"`
 	Daily struct {
-		WeatherCode   []int     `json:"weather_code"`
-		TempMax       []float64 `json:"temperature_2m_max"`
-		TempMin       []float64 `json:"temperature_2m_min"`
-		Time          []string  `json:"time"`
+		WeatherCode []int     `json:"weather_code"`
+		TempMax     []float64 `json:"temperature_2m_max"`
+		TempMin     []float64 `json:"temperature_2m_min"`
+		Time        []string  `json:"time"`
 	} `json:"daily"`
 }
 
@@ -80,9 +80,15 @@ func (s *Weather) Priority() int { return 5 }
 
 func (s *Weather) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "weather", Description: "查询当前天气 /weather [城市]", AdminOnly: false, Handler: s.handleWeather},
-		{Name: "weather_set", Description: "设置默认城市 /weather_set <城市>", AdminOnly: true, Handler: s.handleSetCity},
-		{Name: "weather_forecast", Description: "查询3天预报 /weather_forecast [城市]", AdminOnly: false, Handler: s.handleForecast},
+		{Name: "weather", Description: "查询当前天气 /weather [城市]", AdminOnly: false, Handler: s.handleWeather,
+			Usage:    "/weather [城市]",
+			Examples: []string{"/weather 上海", "/weather"}},
+		{Name: "weather_set", Description: "设置默认城市 /weather_set <城市>", AdminOnly: true, Handler: s.handleSetCity,
+			Usage:    "/weather_set <城市>",
+			Examples: []string{"/weather_set 上海"}},
+		{Name: "weather_forecast", Description: "查询3天预报 /weather_forecast [城市]", AdminOnly: false, Handler: s.handleForecast,
+			Usage:    "/weather_forecast [城市]",
+			Examples: []string{"/weather_forecast 北京", "/weather_forecast"}},
 	}
 }
 

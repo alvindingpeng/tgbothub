@@ -50,10 +50,18 @@ func (s *Quotes) Priority() int { return 5 }
 
 func (s *Quotes) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "quote", Description: "随机名言 / 回复消息保存名言", AdminOnly: false, Handler: s.handleQuote},
-		{Name: "quote_list", Description: "查看名言列表", AdminOnly: false, Handler: s.handleList},
-		{Name: "quote_remove", Description: "删除名言 /quote_remove <序号>", AdminOnly: true, Handler: s.handleRemove},
-		{Name: "quote_random", Description: "随机名言", AdminOnly: false, Handler: s.handleRandom},
+		{Name: "quote", Description: "随机名言 / 回复消息保存名言", AdminOnly: false, Handler: s.handleQuote,
+			Usage:    "/quote",
+			Examples: []string{"/quote"}},
+		{Name: "quote_list", Description: "查看名言列表", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/quote_list",
+			Examples: []string{"/quote_list"}},
+		{Name: "quote_remove", Description: "删除名言 /quote_remove <序号>", AdminOnly: true, Handler: s.handleRemove,
+			Usage:    "/quote_remove <序号>",
+			Examples: []string{"/quote_remove 3"}},
+		{Name: "quote_random", Description: "随机名言", AdminOnly: false, Handler: s.handleRandom,
+			Usage:    "/quote_random",
+			Examples: []string{"/quote_random"}},
 	}
 }
 

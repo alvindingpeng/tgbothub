@@ -55,49 +55,65 @@ func (s *WarnSystem) Commands() []SkillCommand {
 			Description: "警告用户（回复目标消息）",
 			AdminOnly:   true,
 			Handler:     s.handleWarnAdd,
-		},
+
+			Usage:    "/warn [原因]",
+			Examples: []string{"/warn 刷屏", "/warn"}},
 		{
 			Name:        "dwarn",
 			Description: "警告 + 删除消息",
 			AdminOnly:   true,
 			Handler:     s.handleDWarn,
-		},
+
+			Usage:    "/dwarn [原因]",
+			Examples: []string{"/dwarn 广告"}},
 		{
 			Name:        "swarn",
 			Description: "静默警告（删除命令消息）",
 			AdminOnly:   true,
 			Handler:     s.handleSWarn,
-		},
+
+			Usage:    "/swarn [原因]",
+			Examples: []string{"/swarn 违规"}},
 		{
 			Name:        "warn_remove",
 			Description: "减少1次警告",
 			AdminOnly:   true,
 			Handler:     s.handleWarnRemove,
-		},
+
+			Usage:    "/warn_remove",
+			Examples: []string{"/warn_remove"}},
 		{
 			Name:        "warn_list",
 			Description: "查看用户警告数（不reply则看自己）",
 			AdminOnly:   false,
 			Handler:     s.handleWarnList,
-		},
+
+			Usage:    "/warn_list",
+			Examples: []string{"/warn_list"}},
 		{
 			Name:        "warn_limit",
 			Description: "设置封禁阈值（默认3）",
 			AdminOnly:   true,
 			Handler:     s.handleWarnLimit,
-		},
+
+			Usage:    "/warn_limit <次数(1-50)>",
+			Examples: []string{"/warn_limit 3"}},
 		{
 			Name:        "warn_reset",
 			Description: "清除用户所有警告",
 			AdminOnly:   true,
 			Handler:     s.handleWarnReset,
-		},
+
+			Usage:    "/warn_reset",
+			Examples: []string{"/warn_reset"}},
 		{
 			Name:        "warn_status",
 			Description: "查看警告配置",
 			AdminOnly:   false,
 			Handler:     s.handleWarnStatus,
-		},
+
+			Usage:    "/warn_status",
+			Examples: []string{"/warn_status"}},
 	}
 }
 

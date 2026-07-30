@@ -81,6 +81,7 @@ func main() {
 		&skills.AutoCleanup{},
 		&skills.VoiceTranscribe{},
 		&skills.MediaSaver{},
+		&skills.Checkin{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {
@@ -202,6 +203,13 @@ func main() {
 			authed.GET("/bots/:id/chats/:chatId/button-panel", cmdHandler.GetButtonPanel)
 			authed.PUT("/bots/:id/chats/:chatId/button-panel", cmdHandler.UpdateButtonPanel)
 
+			// Command Instances (命令多实例配置, Request 4 方案A)
+			instHandler := handlers.NewInstanceHandler(registry)
+			authed.GET("/bots/:id/chats/:chatId/command-instances", instHandler.GetInstances)
+			authed.POST("/bots/:id/chats/:chatId/command-instances", instHandler.CreateInstance)
+			authed.PUT("/bots/:id/chats/:chatId/command-instances/:instanceId", instHandler.UpdateInstance)
+			authed.DELETE("/bots/:id/chats/:chatId/command-instances/:instanceId", instHandler.DeleteInstance)
+
 			// Rules (规则引擎)
 			ruleHandler := handlers.NewRuleHandler()
 			authed.GET("/rules", ruleHandler.ListRules)
@@ -214,9 +222,18 @@ func main() {
 			// API Keys
 			apiKeyHandler := handlers.NewAPIKeyHandler()
 			authed.GET("/api-keys", apiKeyHandler.ListKeys)
+			authed.GET("/api-keys/permissions", apiKeyHandler.ListPermissions)
 			authed.POST("/api-keys", apiKeyHandler.CreateKey)
 			authed.DELETE("/api-keys/:id", apiKeyHandler.DeleteKey)
 			authed.POST("/api-keys/:id/toggle", apiKeyHandler.ToggleKey)
+
+			// Event Subscriptions（R7 事件订阅管理）
+			subHandler := handlers.NewSubscriptionHandler()
+			authed.GET("/subscriptions", subHandler.ListSubscriptions)
+			authed.POST("/subscriptions", subHandler.CreateSubscription)
+			authed.PUT("/subscriptions/:id", subHandler.UpdateSubscription)
+			authed.DELETE("/subscriptions/:id", subHandler.DeleteSubscription)
+			authed.POST("/subscriptions/:id/test", subHandler.TestSubscription)
 
 			// Profile（用户中心）
 			profileHandler := handlers.NewProfileHandler()
@@ -232,13 +249,26 @@ func main() {
 		api.GET("/payment/configs", planHandler.GetPaymentConfigs)
 		api.POST("/payment/callback/:channel", planHandler.PaymentCallback)
 
-		// Public API（API Key 鉴权）
+		// Public API（API Key 鉴权，R7 开放 API）
 		publicHandler := handlers.NewPublicAPIHandler(registry)
+		openRuleHandler := handlers.NewRuleHandler()
+		openSubHandler := handlers.NewSubscriptionHandler()
 		public := api.Group("/public")
 		{
 			public.GET("/bots", handlers.APIKeyAuthMiddleware("read:bots"), publicHandler.ListBots)
 			public.GET("/bots/:id/chats", handlers.APIKeyAuthMiddleware("read:bots"), publicHandler.ListBotChats)
 			public.GET("/skills", handlers.APIKeyAuthMiddleware("read:skills"), publicHandler.ListSkills)
+			// R7 新增端点
+			public.GET("/groups", handlers.APIKeyAuthMiddleware("read:groups"), publicHandler.ListGroups)
+			public.GET("/rules", handlers.APIKeyAuthMiddleware("read:rules"), openRuleHandler.ListRules)
+			public.POST("/rules", handlers.APIKeyAuthMiddleware("write:rules"), openRuleHandler.CreateRule)
+			public.POST("/rules/:id/toggle", handlers.APIKeyAuthMiddleware("write:rules"), openRuleHandler.ToggleRule)
+			public.DELETE("/rules/:id", handlers.APIKeyAuthMiddleware("write:rules"), openRuleHandler.DeleteRule)
+			public.POST("/messages", handlers.APIKeyAuthMiddleware("write:messages"), publicHandler.SendMessage)
+			public.GET("/subscriptions", handlers.APIKeyAuthMiddleware("read:subscriptions"), openSubHandler.ListSubscriptions)
+			public.POST("/subscriptions", handlers.APIKeyAuthMiddleware("write:subscriptions"), openSubHandler.CreateSubscription)
+			public.PUT("/subscriptions/:id", handlers.APIKeyAuthMiddleware("write:subscriptions"), openSubHandler.UpdateSubscription)
+			public.DELETE("/subscriptions/:id", handlers.APIKeyAuthMiddleware("write:subscriptions"), openSubHandler.DeleteSubscription)
 		}
 
 		// Admin（管理后 ?  ? 需 ? AuthMiddleware + AdminMiddleware ?
@@ -258,6 +288,7 @@ func main() {
 			admin.PUT("/settings", adminHandler.UpdateSettings)
 			admin.GET("/skills", adminHandler.GetSkills)
 			admin.PUT("/skills/:id", adminHandler.UpdateSkill)
+			admin.PUT("/skills/:id/commands/:cmd", adminHandler.UpdateSkillCommand)
 			admin.PUT("/plan-features", planHandler.UpdatePlanFeatures)
 			admin.GET("/payment/configs", planHandler.GetPaymentConfigs)
 			admin.PUT("/payment/configs", planHandler.UpdatePaymentConfig)

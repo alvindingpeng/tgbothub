@@ -25,9 +25,9 @@ func (s *Welcome) Manifest() SkillManifest {
 		Tier:        "free",
 		Version:     "1.0.0",
 		ConfigSchema: []ConfigField{
-			{Key: "welcome_text", Label: "欢迎文案", Type: "textarea", Default: "欢迎 {name} 加入 {chat_title}！🎉\n请先阅读群规。",
-				Placeholder: "��用 {name} {first_name} {last_name} {username} {chat_title} {user_id} 等变量",
-				Hint: "支持变量: {name}, {first_name}, {last_name}, {username}, {chat_title}, {user_id}"},
+			{Key: "welcome_text", Label: "欢迎文案", Type: "richtext", Default: "<div style=\"font-family:'PingFang SC','Microsoft YaHei',sans-serif;padding:4px\"><div style=\"font-size:22px;font-weight:bold;color:#229ed9;margin-bottom:10px\">🎉 欢迎加入 {chat_title}！</div><p>你好 {name}，请先阅读群规，友善交流。</p></div>",
+				Placeholder: "支持 {name} {first_name} {last_name} {username} {chat_title} {user_id} 等变量",
+				Hint:        "支持富文本（字体/字号/配图），保存为 HTML 后以图片形式发送；纯文本则按原样发送"},
 			{Key: "auto_delete", Label: "自动删除欢迎消息", Type: "toggle", Default: false, Hint: "发送后自动删除欢迎消息（需要删除消息权限）"},
 			{Key: "auto_delete_delay", Label: "自动删除延迟(秒)", Type: "number", Default: 60, Min: intPtr(10), Max: intPtr(600), Hint: "欢迎消息发送后多少秒自动删除"},
 			{Key: "send_as_reply", Label: "以回复形式发送", Type: "toggle", Default: false, Hint: "欢迎消息回复到新成员的入群消息"},
@@ -44,37 +44,49 @@ func (s *Welcome) Commands() []SkillCommand {
 			Description: "设置欢迎语模板",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeText,
-		},
+
+			Usage:    "/welcome_text <欢迎语>",
+			Examples: []string{"/welcome_text 欢迎加入我们的大家庭"}},
 		{
 			Name:        "welcome_reset",
 			Description: "恢复默认欢迎语",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeReset,
-		},
+
+			Usage:    "/welcome_reset",
+			Examples: []string{"/welcome_reset"}},
 		{
 			Name:        "welcome_test",
 			Description: "预览当前欢迎语",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeTest,
-		},
+
+			Usage:    "/welcome_test",
+			Examples: []string{"/welcome_test"}},
 		{
 			Name:        "welcome_button",
 			Description: "添加欢迎按钮（文本;URL）",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeButton,
-		},
+
+			Usage:    "/welcome_button <文本>;<链接>",
+			Examples: []string{"/welcome_button 点击加群;https://t.me/example"}},
 		{
 			Name:        "welcome_clean",
 			Description: "开关自动清理系统入群消息",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeClean,
-		},
+
+			Usage:    "/welcome_clean <on|off>",
+			Examples: []string{"/welcome_clean on"}},
 		{
 			Name:        "welcome_delay",
 			Description: "欢迎消息自动删除延迟（秒，0=不删）",
 			AdminOnly:   true,
 			Handler:     s.handleWelcomeDelay,
-		},
+
+			Usage:    "/welcome_delay <秒数>",
+			Examples: []string{"/welcome_delay 5"}},
 	}
 }
 
@@ -135,11 +147,7 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 
 		var sentMsg *telebot.Message
 		var err error
-		if markup != nil {
-			sentMsg, err = ctx.Bot.Send(msg.Chat, text, markup)
-		} else {
-			sentMsg, err = ctx.Bot.Send(msg.Chat, text)
-		}
+		sentMsg, err = SendRichContent(ctx, msg.Chat, text, markup)
 		if err != nil {
 			ctx.Logger("error", "welcome", fmt.Sprintf("发送欢迎消息失败: %v", err))
 			continue

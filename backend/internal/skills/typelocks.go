@@ -56,13 +56,13 @@ func (s *TypeLocks) Manifest() SkillManifest {
 	}
 
 	return SkillManifest{
-		ID:          "type-locks",
-		Name:        "消息类型锁定",
-		Description: "锁定 sticker/photo/gif/video/voice/forward/emoji 等 15 种消息类型 · 管理员可白名单特定类型",
-		Category:    "content",
-		Icon:        "lock",
-		Tier:        "free",
-		Version:     "1.0.0",
+		ID:           "type-locks",
+		Name:         "消息类型锁定",
+		Description:  "锁定 sticker/photo/gif/video/voice/forward/emoji 等 15 种消息类型 · 管理员可白名单特定类型",
+		Category:     "content",
+		Icon:         "lock",
+		Tier:         "free",
+		Version:      "1.0.0",
 		ConfigSchema: fields,
 	}
 }
@@ -76,31 +76,41 @@ func (s *TypeLocks) Commands() []SkillCommand {
 			Description: "查看当前消息类型锁定状态",
 			AdminOnly:   false,
 			Handler:     s.handleStatus,
-		},
+
+			Usage:    "/typelocks_status",
+			Examples: []string{"/typelocks_status"}},
 		{
 			Name:        "typelocks_lock",
 			Description: "锁定某种消息类型: /typelocks_lock <类型>",
 			AdminOnly:   true,
 			Handler:     s.handleLock,
-		},
+
+			Usage:    "/typelocks_lock <类型>",
+			Examples: []string{"/typelocks_lock sticker"}},
 		{
 			Name:        "typelocks_unlock",
 			Description: "解锁某种消息类型: /typelocks_unlock <类型>",
 			AdminOnly:   true,
 			Handler:     s.handleUnlock,
-		},
+
+			Usage:    "/typelocks_unlock <类型>",
+			Examples: []string{"/typelocks_unlock sticker"}},
 		{
 			Name:        "typelocks_lockall",
 			Description: "一键锁定所有消息类型",
 			AdminOnly:   true,
 			Handler:     s.handleLockAll,
-		},
+
+			Usage:    "/typelocks_lockall",
+			Examples: []string{"/typelocks_lockall"}},
 		{
 			Name:        "typelocks_unlockall",
 			Description: "一键解锁所有消息类型",
 			AdminOnly:   true,
 			Handler:     s.handleUnlockAll,
-		},
+
+			Usage:    "/typelocks_unlockall",
+			Examples: []string{"/typelocks_unlockall"}},
 	}
 }
 

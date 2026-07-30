@@ -19,14 +19,14 @@ import (
 
 // PollMeta 存储在 Redis 中的投票元数据
 type PollMeta struct {
-	MessageID  string    `json:"message_id"`
-	ChatID     int64     `json:"chat_id"`
-	Question   string    `json:"question"`
-	Options    []string  `json:"options"`
-	Multiple   bool      `json:"multiple"`
-	CreatedBy  string    `json:"created_by"`
-	CreatedAt  time.Time `json:"created_at"`
-	Closed     bool      `json:"closed"`
+	MessageID string    `json:"message_id"`
+	ChatID    int64     `json:"chat_id"`
+	Question  string    `json:"question"`
+	Options   []string  `json:"options"`
+	Multiple  bool      `json:"multiple"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	Closed    bool      `json:"closed"`
 }
 
 // Polls 投票系统技能
@@ -54,10 +54,18 @@ func (s *Polls) Priority() int { return 5 }
 
 func (s *Polls) Commands() []SkillCommand {
 	return []SkillCommand{
-		{Name: "poll_create", Description: "创建投票: /poll_create <问题> | 选项1 | 选项2 | ...", AdminOnly: true, Handler: s.handleCreate},
-		{Name: "poll_close", Description: "关闭投票: /poll_close <序号>", AdminOnly: true, Handler: s.handleClose},
-		{Name: "poll_list", Description: "查看活跃投票列表", AdminOnly: false, Handler: s.handleList},
-		{Name: "poll_results", Description: "查看投票结果: /poll_results <序号>", AdminOnly: false, Handler: s.handleResults},
+		{Name: "poll_create", Description: "创建投票: /poll_create <问题> | 选项1 | 选项2 | ...", AdminOnly: true, Handler: s.handleCreate,
+			Usage:    "/poll_create <问题> | 选项1 | 选项2 | ...",
+			Examples: []string{"/poll_create 今晚吃什么 | 火锅 | 烧烤 | 日料"}},
+		{Name: "poll_close", Description: "关闭投票: /poll_close <序号>", AdminOnly: true, Handler: s.handleClose,
+			Usage:    "/poll_close <序号>",
+			Examples: []string{"/poll_close 1"}},
+		{Name: "poll_list", Description: "查看活跃投票列表", AdminOnly: false, Handler: s.handleList,
+			Usage:    "/poll_list",
+			Examples: []string{"/poll_list"}},
+		{Name: "poll_results", Description: "查看投票结果: /poll_results <序号>", AdminOnly: false, Handler: s.handleResults,
+			Usage:    "/poll_results <序号>",
+			Examples: []string{"/poll_results 1"}},
 	}
 }
 
@@ -135,9 +143,9 @@ func (s *Polls) handleCreate(c telebot.Context) error {
 
 	// 创建 Telegram 原生投票
 	poll := &telebot.Poll{
-		Type:         telebot.PollRegular,
-		Question:     question,
-		Anonymous:    true,
+		Type:            telebot.PollRegular,
+		Question:        question,
+		Anonymous:       true,
 		MultipleAnswers: false,
 	}
 	poll.AddOptions(options...)

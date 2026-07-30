@@ -8,7 +8,7 @@ type User struct {
 	PasswordHash  string     `json:"-"`
 	Name          string     `json:"name"`
 	Role          string     `json:"role"` // admin / user
-	Plan          string     `json:"plan"` // trial / silver / gold
+	Plan          string     `json:"plan"` // free / pro / enterprise
 	PlanExpiresAt *time.Time `json:"plan_expires_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
@@ -35,9 +35,9 @@ type AdminStats struct {
 	ActiveBots    int `json:"active_bots"`
 	TotalChats    int `json:"total_chats"`
 	TotalMessages int `json:"total_messages"`
-	TrialUsers    int `json:"trial_users"`
-	SilverUsers   int `json:"silver_users"`
-	GoldUsers     int `json:"gold_users"`
+	FreeUsers       int `json:"free_users"`
+	ProUsers        int `json:"pro_users"`
+	EnterpriseUsers int `json:"enterprise_users"`
 }
 
 // SystemSetting 系统设置键值对
@@ -74,6 +74,19 @@ type SkillInstance struct {
 	Config    map[string]interface{} `json:"config"`
 	Enabled   bool                   `json:"enabled"`
 	CreatedAt time.Time              `json:"created_at"`
+}
+
+type CommandInstance struct {
+	ID        string                 `json:"id"`
+	BotID     string                 `json:"bot_id"`
+	ChatID    int64                  `json:"chat_id"`
+	SkillID   string                 `json:"skill_id"`
+	Command   string                 `json:"command"`
+	Config    map[string]interface{} `json:"config"`
+	NextRun   int64                  `json:"next_run"`
+	Enabled   bool                   `json:"enabled"`
+	CreatedAt time.Time              `json:"created_at"`
+	UpdatedAt time.Time              `json:"updated_at"`
 }
 
 type MessageLog struct {
@@ -163,6 +176,7 @@ type Order struct {
 	ID        string     `json:"id"`
 	UserID    string     `json:"user_id"`
 	Plan      string     `json:"plan"`
+	Period    string     `json:"period"`
 	Amount    float64    `json:"amount"`
 	Currency  string     `json:"currency"`
 	Channel   string     `json:"channel"`

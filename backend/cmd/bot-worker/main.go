@@ -83,6 +83,7 @@ func main() {
 		&skills.AutoCleanup{},
 		&skills.VoiceTranscribe{},
 		&skills.MediaSaver{},
+		&skills.Checkin{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {
@@ -200,25 +201,39 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			return
 		}
 
-		// 同步普通用户命令
+		chatIDStr := strconv.FormatInt(req.ChatID, 10)
+
+		// 同步普通用户命令（空列表时改用 deleteMyCommands 清除该 scope 的残留命令）
 		if len(req.UserCmds) > 0 {
 			params := map[string]interface{}{
 				"commands": req.UserCmds,
-				"scope":    map[string]string{"type": "chat", "chat_id": strconv.FormatInt(req.ChatID, 10)},
+				"scope":    map[string]string{"type": "chat", "chat_id": chatIDStr},
 			}
 			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
 				log.Printf("⚠️ 同步普通用户命令失败: %v", err)
 			}
+		} else {
+			if _, err := inst.Bot.Raw("deleteMyCommands", map[string]interface{}{
+				"scope": map[string]string{"type": "chat", "chat_id": chatIDStr},
+			}); err != nil {
+				log.Printf("⚠️ 清除普通用户命令失败: %v", err)
+			}
 		}
 
-		// 同步管理员命令
+		// 同步管理员命令（上游已合并普通命令，保证管理员可见全部有权命令）
 		if len(req.AdminCmds) > 0 {
 			params := map[string]interface{}{
 				"commands": req.AdminCmds,
-				"scope":    map[string]string{"type": "chat_administrators", "chat_id": strconv.FormatInt(req.ChatID, 10)},
+				"scope":    map[string]string{"type": "chat_administrators", "chat_id": chatIDStr},
 			}
 			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
 				log.Printf("⚠️ 同步管理员命令失败: %v", err)
+			}
+		} else {
+			if _, err := inst.Bot.Raw("deleteMyCommands", map[string]interface{}{
+				"scope": map[string]string{"type": "chat_administrators", "chat_id": chatIDStr},
+			}); err != nil {
+				log.Printf("⚠️ 清除管理员命令失败: %v", err)
 			}
 		}
 
