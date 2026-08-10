@@ -163,6 +163,9 @@ func main() {
 			engine.HandleHeartbeat(req)
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		})
+		nodeHandler := handlers.NewNodeHandler()
+		api.POST("/internal/nodes/register", nodeHandler.Register)
+		api.POST("/internal/nodes/:id/heartbeat", nodeHandler.Heartbeat)
 
 		// 认证（无需 token ?
 		authHandler := handlers.NewAuthHandler()
@@ -322,6 +325,11 @@ func main() {
 		admin.Use(middleware.AuthMiddleware(), middleware.AdminMiddleware(), handlers.AuditMiddleware())
 		{
 			adminHandler := handlers.NewAdminHandler(engine, registry)
+			admin.GET("/nodes", nodeHandler.List)
+			admin.POST("/nodes", nodeHandler.Create)
+			admin.GET("/nodes/:id", nodeHandler.Get)
+			admin.PUT("/nodes/:id", nodeHandler.Update)
+			admin.GET("/nodes/:id/bots", nodeHandler.Bots)
 			admin.GET("/users", adminHandler.GetUsers)
 			admin.DELETE("/users/:id", adminHandler.DeleteUser)
 			admin.PUT("/users/:id/role", adminHandler.UpdateUserRole)
