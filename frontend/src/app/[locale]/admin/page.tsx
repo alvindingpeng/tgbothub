@@ -1100,6 +1100,8 @@ export default function AdminPage() {
                   <tbody>
                     {(nodes as AdminNodeItem[]).map((n) => {
                       const stale = heartbeatStale(n.last_heartbeat);
+                      const wgPeer = (wgStatus?.peers ?? []).find((p) => p.node_id === n.id);
+                      const wgConnected = !!wgPeer && wgPeer.latest_handshake !== 'never' && wgPeer.latest_handshake !== 'unknown' && wgPeer.handshake_sec < 180;
                       const capPct = Math.min(100, (n.running_workers / Math.max(1, n.capacity)) * 100);
                       const available = Math.max(0, n.capacity - n.running_workers);
                       return (
@@ -1110,11 +1112,18 @@ export default function AdminPage() {
                             <div className="text-[11px] text-text-muted">{n.id === 'local' ? tr('nodes.controlPlaneLocal') : (n.address || n.wg_internal_ip || '-')}</div>
                           </td>
                           <td className="px-4 py-3">
-                            <span className={cn('text-xs px-2 py-0.5 rounded-full',
-                              n.status === 'online' ? 'bg-success/10 text-success' :
-                              n.status === 'draining' ? 'bg-warning/10 text-warning' : 'bg-tertiary text-text-muted')}>
-                              {n.status === 'online' ? tr('nodes.statusOnline') : n.status === 'draining' ? tr('nodes.statusDraining') : tr('nodes.statusOffline')}
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span className={cn('text-xs px-2 py-0.5 rounded-full',
+                                n.status === 'online' ? 'bg-success/10 text-success' :
+                                n.status === 'draining' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger')}>
+                                {n.status === 'online' ? tr('nodes.statusAgentOnline') : n.status === 'draining' ? tr('nodes.statusDraining') : tr('nodes.statusAgentOffline')}
+                              </span>
+                              {n.wg_enabled && (
+                                <span className={cn('text-[11px] px-2 py-0.5 rounded-full', wgConnected ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning')}>
+                                  {wgConnected ? tr('nodes.statusWGConnected') : tr('nodes.statusWGStale')}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="px-4 py-3">
                             {n.id === 'local' ? (
@@ -1144,7 +1153,7 @@ export default function AdminPage() {
                           <td className="px-4 py-3 text-sm text-text-secondary">{n.load1.toFixed(2)}</td>
                           <td className="px-4 py-3 text-xs font-mono text-text-muted">{n.version || '-'}</td>
                           <td className="px-4 py-3 text-xs">
-                            <span className={stale ? 'text-danger' : 'text-text-muted'}>{timeAgo(n.last_heartbeat)}{stale ? tr('nodes.lost') : ''}</span>
+                            <span className={stale ? 'text-danger' : 'text-text-muted'}>{tr('nodes.agentHeartbeat')}{timeAgo(n.last_heartbeat)}{stale ? tr('nodes.lost') : ''}</span>
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap gap-3">
