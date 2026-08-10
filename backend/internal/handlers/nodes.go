@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -214,5 +215,15 @@ func (h *NodeHandler) Register(c *gin.Context) {
 			"control_plane_ip": "10.66.0.1", "allowed_ips": "10.66.0.0/24",
 		}
 	}
-	c.JSON(200, gin.H{"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP})
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
+			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_HOST"),
+			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"))
+	}
+	c.JSON(200, gin.H{
+		"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP,
+		"database_url": dbURL, "redis_addr": os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
+		"encryption_key": os.Getenv("ENCRYPTION_KEY"),
+	})
 }
