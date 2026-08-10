@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -200,5 +201,18 @@ func (h *NodeHandler) Register(c *gin.Context) {
 		Error(c, 401, "invalid registration token")
 		return
 	}
-	c.JSON(200, gin.H{"id": id, "node_id": id, "name": name, "wireguard": wg, "wg_internal_ip": wgIP})
+	wgConfig := gin.H{"enabled": false}
+	if wg {
+		snapshot, _ := readWireGuardSnapshot(wireGuardDumpPath, time.Now())
+		port := snapshot.Port
+		if port == 0 {
+			port = 51820
+		}
+		wgConfig = gin.H{
+			"enabled": true, "node_ip": wgIP, "cp_public_key": snapshot.PublicKey,
+			"cp_endpoint": os.Getenv("WIREGUARD_PUBLIC_ENDPOINT"), "cp_port": port,
+			"control_plane_ip": "10.66.0.1", "allowed_ips": "10.66.0.0/24",
+		}
+	}
+	c.JSON(200, gin.H{"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP})
 }
