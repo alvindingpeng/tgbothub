@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Image as ImageIcon, Video as VideoIcon, Paperclip, Plus, Trash2, Type } from 'lucide-react';
 
 export interface RichMediaItem {
@@ -52,6 +53,8 @@ function parseValue(value: string): RichMediaValue {
 }
 
 export default function RichMediaEditor({ value, onChange, placeholder }: RichMediaEditorProps) {
+  const t = useTranslations('editor');
+  const tc = useTranslations('common');
   const [data, setData] = useState<RichMediaValue>(() => parseValue(value));
 
   // 外部 value 变化（如切换命令实例）时同步
@@ -79,9 +82,9 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
   }
 
   const typeLabel: Record<RichMediaItem['type'], string> = {
-    image: '图片',
-    video: '视频',
-    file: '附件',
+    image: t('mediaImage'),
+    video: t('mediaVideo'),
+    file: t('mediaFile'),
   };
 
   return (
@@ -89,13 +92,13 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
       {/* 文本区 */}
       <div className="p-2.5 border-b border-border">
         <div className="flex items-center gap-1.5 text-[11px] text-text-muted mb-1.5">
-          <Type size={13} /> 文本内容
+          <Type size={13} /> {t('textContent')}
         </div>
         <textarea
           value={data.text}
           onChange={(e) => emit({ ...data, text: e.target.value })}
           rows={3}
-          placeholder={placeholder || '输入要发送的文本（可选）'}
+          placeholder={placeholder || t('textPlaceholder')}
           className="w-full px-2 py-1.5 text-xs rounded border border-border bg-background focus:outline-none focus:border-accent resize-y"
         />
       </div>
@@ -103,12 +106,12 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
       {/* 媒体区 */}
       <div className="p-2.5 space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] text-text-muted">媒体链接（图片 / 视频 / 附件）</span>
+          <span className="text-[11px] text-text-muted">{t('mediaSection')}</span>
         </div>
 
         {data.media.length === 0 && (
           <div className="text-[11px] text-text-muted/70 text-center py-2 border border-dashed border-border rounded">
-            暂无媒体，点击下方按钮添加
+            {t('noMedia')}
           </div>
         )}
 
@@ -121,14 +124,14 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
               <input
                 value={m.url}
                 onChange={(e) => updateMedia(idx, { url: e.target.value })}
-                placeholder="粘贴媒体链接（https://...）"
+                placeholder={t('urlPlaceholder')}
                 className="flex-1 px-2 py-1 text-xs rounded border border-border bg-card focus:outline-none focus:border-accent font-mono"
               />
               <button
                 type="button"
                 onClick={() => removeMedia(idx)}
                 className="p-1 rounded text-red-500 hover:bg-red-500/10"
-                title="删除"
+                title={tc('delete')}
               >
                 <Trash2 size={14} />
               </button>
@@ -136,7 +139,7 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
             <input
               value={m.caption}
               onChange={(e) => updateMedia(idx, { caption: e.target.value })}
-              placeholder="该条媒体说明（可选）"
+              placeholder={t('captionPlaceholder')}
               className="w-full px-2 py-1 text-xs rounded border border-border bg-card focus:outline-none focus:border-accent"
             />
           </div>
@@ -148,27 +151,27 @@ export default function RichMediaEditor({ value, onChange, placeholder }: RichMe
             onClick={() => addMedia('image')}
             className="flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-border hover:border-accent hover:text-accent transition-colors"
           >
-            <ImageIcon size={13} /> 添加图片
+            <ImageIcon size={13} /> {t('addImage')}
           </button>
           <button
             type="button"
             onClick={() => addMedia('video')}
             className="flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-border hover:border-accent hover:text-accent transition-colors"
           >
-            <VideoIcon size={13} /> 添加视频
+            <VideoIcon size={13} /> {t('addVideo')}
           </button>
           <button
             type="button"
             onClick={() => addMedia('file')}
             className="flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-border hover:border-accent hover:text-accent transition-colors"
           >
-            <Paperclip size={13} /> 添加附件
+            <Paperclip size={13} /> {t('addFile')}
           </button>
         </div>
       </div>
 
       <div className="px-2.5 pb-2 text-[10px] text-text-muted/70 flex items-center gap-1">
-        <Plus size={11} /> 发送时文本作为首条媒体说明，图片/视频/附件以真实媒体形式送达群组
+        <Plus size={11} /> {t('sendHint')}
       </div>
     </div>
   );

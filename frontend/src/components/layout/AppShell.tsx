@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useRouter } from '@/i18n/navigation';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { me } from '@/lib/api';
@@ -13,8 +14,9 @@ interface AppShellProps {
   onAddBot?: () => void;
 }
 
-export default function AppShell({ children, title = 'Dashboard', subtitle, onAddBot }: AppShellProps) {
+export default function AppShell({ children, title, subtitle, onAddBot }: AppShellProps) {
   const router = useRouter();
+  const t = useTranslations('common');
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export default function AppShell({ children, title = 'Dashboard', subtitle, onAd
   if (!checked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-primary">
-        <div className="text-sm text-text-muted">加载中...</div>
+        <div className="text-sm text-text-muted">{t('loading')}</div>
       </div>
     );
   }
@@ -37,7 +39,7 @@ export default function AppShell({ children, title = 'Dashboard', subtitle, onAd
     <div className="flex h-screen overflow-hidden">
       <Sidebar />
       <main className="flex-1 flex flex-col overflow-hidden">
-        <TopBar title={title} subtitle={subtitle} onAddBot={onAddBot} />
+        <TopBar title={title ?? t('dashboard')} subtitle={subtitle} onAddBot={onAddBot} />
         <div className="flex-1 overflow-y-auto p-6">{children}</div>
       </main>
     </div>

@@ -1,0 +1,2301 @@
+{
+  "meta": {
+    "title": "TelegramBotHub — Telegram Bot Management & Automation",
+    "description": "Manage multiple Telegram bots from one dashboard. Built-in group skills (anti-spam, captcha, welcome), visual automation rules, open API and multi-node hosting."
+  },
+  "lang": {
+    "switchLanguage": "Language"
+  },
+  "common": {
+    "loading": "Loading...",
+    "dashboard": "Dashboard",
+    "save": "Save",
+    "saving": "Saving...",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "delete": "Delete",
+    "edit": "Edit",
+    "create": "Create",
+    "close": "Close",
+    "back": "Back",
+    "search": "Search",
+    "refresh": "Refresh",
+    "enable": "Enable",
+    "disable": "Disable",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "yes": "Yes",
+    "no": "No",
+    "empty": "No data yet",
+    "loadFailed": "Failed to load",
+    "saveFailed": "Failed to save",
+    "saved": "Saved",
+    "unknown": "Unknown",
+    "actions": "Actions",
+    "status": "Status",
+    "name": "Name",
+    "type": "Type",
+    "createdAt": "Created at",
+    "updatedAt": "Updated at",
+    "optional": "Optional",
+    "required": "Required",
+    "all": "All",
+    "online": "Online",
+    "offline": "Offline",
+    "running": "Running",
+    "stopped": "Stopped",
+    "unlimited": "Unlimited",
+    "processing": "Processing..."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "description": "The page you are looking for does not exist or has been moved.",
+    "backHome": "Back to home"
+  },
+  "topbar": {
+    "allOnline": "All online",
+    "addBot": "Add bot",
+    "logout": "Sign out"
+  },
+  "nav": {
+    "section": {
+      "overview": "Overview",
+      "configuration": "Configuration",
+      "operations": "Operations",
+      "administration": "Administration"
+    },
+    "item": {
+      "bots": "Bot overview",
+      "groups": "Groups",
+      "skills": "Skill store",
+      "automation": "Automation rules",
+      "analytics": "Analytics",
+      "profile": "Account",
+      "settings": "Settings",
+      "admin": "Admin console"
+    },
+    "selectBot": "Select a bot",
+    "noBots": "No bots yet",
+    "manageAllBots": "Manage all bots",
+    "upgradeTitle": "Upgrade to Pro",
+    "upgradeDesc": "Unlock premium skills, analytics and more group quota",
+    "upgradeCta": "Upgrade now"
+  },
+  "login": {
+    "brandTagline": "Intelligent Telegram group management platform",
+    "brandSubline": "Composable skills · One-click setup · Plug and play",
+    "signIn": "Sign in",
+    "signUp": "Sign up",
+    "signInSubtitle": "Sign in to your TelegramBotHub console",
+    "signUpSubtitle": "Create an account to get started",
+    "nameLabel": "Username",
+    "emailLabel": "Email",
+    "passwordLabel": "Password",
+    "namePlaceholder": "Enter your username",
+    "emailPlaceholder": "Enter your email",
+    "passwordPlaceholder": "Enter your password",
+    "processing": "Processing...",
+    "noAccount": "No account yet?",
+    "haveAccount": "Already have an account?",
+    "submitFailed": "Operation failed, please try again"
+  },
+  "groups": {
+    "title": "Groups",
+    "subtitle": "{count, plural, =0 {No groups} one {# group} other {# groups}} in total",
+    "emptyTitle": "No group data yet",
+    "emptyHint": "Add a bot under Bot management first and invite it to a group",
+    "goToBots": "Go to bot management",
+    "colName": "Group name",
+    "colType": "Type",
+    "colMembers": "Members",
+    "colBot": "Bot",
+    "typeSupergroup": "Supergroup",
+    "typeGroup": "Group",
+    "configureSkills": "Configure skills"
+  },
+  "bots": {
+    "title": "Bot management",
+    "subtitle": "Manage your Telegram bots",
+    "addBot": "Add bot",
+    "addFirst": "Add your first bot",
+    "loadFailed": "Failed to load the bot list",
+    "timeout": "Request timed out, please check your network",
+    "networkError": "Network error: {detail}",
+    "createFailed": "Creation failed, please check whether the token is correct",
+    "colGroups": "Groups",
+    "colMessages": "Messages",
+    "paused": "Paused",
+    "viewDetail": "View details",
+    "pause": "Pause",
+    "start": "Start",
+    "tokenPlaceholder": "Token obtained from @BotFather",
+    "nameOptional": "Name (optional)",
+    "namePlaceholder": "Display name of the bot",
+    "creating": "Creating..."
+  },
+  "skills": {
+    "title": "Skill store",
+    "subtitle": "Pick skills to power up your bot",
+    "loadFailed": "Failed to load the skill list",
+    "empty": "No skills available",
+    "commandCount": "{count, plural, one {# command} other {# commands}}",
+    "category": {
+      "all": "All",
+      "moderation": "Moderation",
+      "member": "Members",
+      "content": "Content",
+      "engagement": "Engagement",
+      "analytics": "Analytics",
+      "advanced": "Advanced"
+    }
+  },
+  "upgrade": {
+    "title": "Upgrade plan",
+    "subtitle": "Choose the membership tier that fits you and unlock more features",
+    "plan": {
+      "free": "Free",
+      "pro": "Pro",
+      "enterprise": "Enterprise",
+      "trial": "Trial",
+      "silver": "Silver",
+      "gold": "Gold"
+    },
+    "currentPlan": "Current plan",
+    "upgradeTo": "Upgrade to {plan}",
+    "orderCreated": "Order created",
+    "orderCreatedHint": "You will be upgraded to <strong>{plan}</strong> automatically once the payment is confirmed",
+    "orderCreatedDetail": "Order created ({period}). Waiting for the {channel} payment callback. Order ID: {orderId}",
+    "gotIt": "Got it",
+    "upgradeFailed": "Upgrade failed",
+    "perMonth": "/mo",
+    "perYear": "/yr",
+    "monthly": "Monthly",
+    "yearly": "Yearly",
+    "botLimit": "Bot limit: {value}",
+    "groupLimit": "Group limit: {value}",
+    "aiAssistant": "AI assistant: {value}",
+    "included": "Included",
+    "allSkills": "All {count} skills",
+    "confirmUpgrade": "Confirm upgrade",
+    "billingPeriod": "Billing period",
+    "targetPlan": "Target plan",
+    "price": "Price",
+    "validity": "Validity",
+    "validityHint": "+{days} days after successful payment (renewals of the same tier extend automatically)",
+    "choosePayment": "Choose a payment method",
+    "payNow": "Pay ¥{amount}"
+  },
+  "payment": {
+    "channel": {
+      "alipay": "Alipay",
+      "wechat": "WeChat Pay",
+      "creditcard": "Credit card (Stripe)",
+      "paypal": "PayPal"
+    },
+    "desc": {
+      "alipay": "Alipay Open Platform (desktop web / mobile web / app payment).",
+      "wechat": "WeChat Pay merchant platform (JSAPI / Native / H5).",
+      "creditcard": "Accept credit and debit cards through Stripe or a similar acquirer.",
+      "paypal": "PayPal online payment (international cards / account balance)."
+    },
+    "callbackHint": {
+      "alipay": "Alipay async notifications are POSTed to /api/payment/callback/alipay. Configure the notify URL in the Open Platform console.",
+      "wechat": "WeChat payment result notifications are POSTed to /api/payment/callback/wechat. Configure the APIv2/APIv3 keys in the merchant platform.",
+      "creditcard": "Stripe webhook events are POSTed to /api/payment/callback/creditcard with the Stripe-Signature header.",
+      "paypal": "PayPal webhook events are POSTed to /api/payment/callback/paypal."
+    },
+    "field": {
+      "alipay": {
+        "app_id": {
+          "label": "App ID",
+          "hint": ""
+        },
+        "app_private_key": {
+          "label": "App private key (RSA2)",
+          "hint": "The application private key matching the app public certificate. Keep line breaks."
+        },
+        "alipay_public_key": {
+          "label": "Alipay public key",
+          "hint": "The \"Alipay public key\" from the Open Platform, used to verify async notifications."
+        },
+        "gateway": {
+          "label": "Gateway URL",
+          "hint": "Sandbox: https://openapi.alipaydev.com/gateway.do"
+        },
+        "webhook_secret": {
+          "label": "Notification signing secret",
+          "hint": "HMAC secret used to verify /callback/alipay notifications (recommended)."
+        }
+      },
+      "wechat": {
+        "app_id": {
+          "label": "Official account / Mini program AppID",
+          "hint": ""
+        },
+        "mch_id": {
+          "label": "Merchant ID (MchID)",
+          "hint": ""
+        },
+        "api_key": {
+          "label": "APIv2 key",
+          "hint": "The \"APIv2 key\" from the merchant platform."
+        },
+        "api_v3_key": {
+          "label": "APIv3 key",
+          "hint": "The \"APIv3 key\" (32 characters) from the merchant platform."
+        },
+        "apiclient_key": {
+          "label": "Certificate private key (apiclient_key.pem)",
+          "hint": "Content of the merchant certificate private key file."
+        },
+        "webhook_secret": {
+          "label": "Payment notification signing secret",
+          "hint": "Used to verify /callback/wechat notifications."
+        }
+      },
+      "creditcard": {
+        "api_key": {
+          "label": "Secret Key",
+          "hint": "Server-side key. Never expose it to the frontend."
+        },
+        "publishable_key": {
+          "label": "Publishable Key",
+          "hint": "Public key that is safe to use in the frontend."
+        },
+        "webhook_secret": {
+          "label": "Webhook Signing Secret",
+          "hint": "Stripe webhook signing secret (whsec_xxx)."
+        }
+      },
+      "paypal": {
+        "client_id": {
+          "label": "Client ID",
+          "hint": ""
+        },
+        "client_secret": {
+          "label": "Client Secret",
+          "hint": "PayPal application secret."
+        },
+        "mode": {
+          "label": "Mode",
+          "hint": "sandbox for testing, live for production."
+        },
+        "webhook_id": {
+          "label": "Webhook ID",
+          "hint": "The PayPal webhook ID, used to verify events."
+        }
+      }
+    }
+  },
+  "profile": {
+    "title": "Account",
+    "subtitle": "Manage your account information",
+    "roleAdmin": "Administrator",
+    "roleUser": "Member",
+    "expiresOn": "Expires {date}",
+    "lifetime": "No expiry",
+    "usage": "Usage",
+    "botCount": "Bots",
+    "chatCount": "Groups",
+    "totalMessages": "Total messages",
+    "todayApi": "API calls today",
+    "monthApi": "API calls this month",
+    "scheduledTasks": "Scheduled message jobs",
+    "todayScheduledSends": "Scheduled sends today",
+    "aiAssistant": "AI assistant",
+    "aiNone": "Not included",
+    "freeHint": "The free plan limits how many bots and groups you can run",
+    "upgradeCta": "Upgrade",
+    "profileSection": "Profile",
+    "name": "Name",
+    "email": "Email",
+    "timezone": "Base time zone",
+    "timezoneHint": "Used by time-based skills (scheduled rules and messages) so they fire in your local time. Detected automatically as {tz}.",
+    "save": "Save changes",
+    "passwordSection": "Change password",
+    "currentPassword": "Current password",
+    "newPassword": "New password",
+    "changing": "Updating...",
+    "fillAll": "Please fill in all fields",
+    "pwdChanged": "Password updated",
+    "changeFailed": "Update failed",
+    "noChanges": "Nothing to update",
+    "profileUpdated": "Profile updated"
+  },
+  "analytics": {
+    "title": "Analytics",
+    "subtitle": "Group activity · Member growth · Moderation stats",
+    "source": "Source: live statistics from /api/dashboard",
+    "noData": "No data yet",
+    "loadError": "Failed to load analytics: ",
+    "checkNetwork": "please check your network or the backend service",
+    "kpiActiveBots": "Active bots",
+    "kpiTotalChats": "Groups",
+    "kpiTodayMessages": "Messages today",
+    "kpiTodayBlocked": "Blocked today",
+    "chartTrendTitle": "Message activity trend",
+    "chartTrendDesc": "Normal vs blocked messages over the last 14 days",
+    "chartBotStatusTitle": "Bot status",
+    "chartBotStatusDesc": "Online / offline distribution",
+    "chartBlockRatioTitle": "Moderation ratio",
+    "chartBlockRatioDesc": "Normal vs blocked, last 14 days",
+    "chartChatDistTitle": "Groups per bot",
+    "chartChatDistDesc": "Groups managed by each bot (top 8)",
+    "seriesNormal": "Normal",
+    "seriesBlocked": "Blocked",
+    "legendChats": "Groups",
+    "recentActivity": "Recent activity",
+    "noActivity": "No activity yet",
+    "unknownUser": "Unknown user",
+    "skillLabel": "Skill"
+  },
+  "home": {
+    "brandTagline": "Flexible multi-bot operations platform",
+    "loginConsole": "Sign in to console",
+    "nav": {
+      "value": "Value",
+      "store": "Skill Store",
+      "features": "Features",
+      "how": "How it works",
+      "scenarios": "Use cases",
+      "developer": "Developers",
+      "diff": "Comparison",
+      "plans": "Pricing"
+    },
+    "hero": {
+      "badge": "A flexible operations system built for Telegram communities",
+      "title": "Pick modules from the Skill Store and launch your own bot in minutes",
+      "desc": "TelegramBotHub brings the Skill Store, visual automation, rich-media broadcasting and AI assistants into a single console. Pick the modules you need and shape every bot exactly the way your community works.",
+      "ctaPrimary": "Start for free",
+      "ctaSecondary": "Browse the Skill Store"
+    },
+    "highlights": [
+      {
+        "label": "Skill Store",
+        "value": "28 modules, freely combined"
+      },
+      {
+        "label": "Multi-bot control",
+        "value": "One single console"
+      },
+      {
+        "label": "Open API + Webhook",
+        "value": "Connect your stack"
+      }
+    ],
+    "demo": {
+      "groupName": "My Community",
+      "memberStatus": "Members online · Bot running",
+      "running": "Running",
+      "footer": "Modular skills · Auto welcome · Ad filtering · AI answers, all live",
+      "messages": [
+        {
+          "type": "system",
+          "text": "Alice joined “My Community”"
+        },
+        {
+          "type": "bot",
+          "text": "👋 Welcome, Alice! Send /checkin to claim today’s points."
+        },
+        {
+          "type": "user",
+          "text": "/checkin"
+        },
+        {
+          "type": "bot",
+          "text": "✅ Checked in — +10 points · 3-day streak 🔥"
+        },
+        {
+          "type": "bot",
+          "media": true,
+          "text": "📢 Today’s featured post has been delivered"
+        },
+        {
+          "type": "bot",
+          "text": "🚫 An ad message was removed automatically"
+        },
+        {
+          "type": "user",
+          "text": "What is the USD rate today?"
+        },
+        {
+          "type": "bot",
+          "text": "💡 USD/CNY ≈ 7.23, up 0.4% from yesterday"
+        }
+      ]
+    },
+    "value": {
+      "eyebrow": "Core value",
+      "heading": "We do not solve “how to build a bot” — we solve “how to run bots as a business”",
+      "summaryLabel": "In one sentence: ",
+      "summary": "TelegramBotHub = BotFather (create bots) + group console (manage chats) + rule engine (automation) + Skill Store (extensibility) + membership (monetization) + Open API (integration) — all inside one console that you control.",
+      "items": [
+        {
+          "title": "Centralized operations, no more scattered tools",
+          "description": "Manage many bots and groups from one console. Permissions, configuration, data and billing all live in one place, so operators stop juggling a dozen chat windows."
+        },
+        {
+          "title": "Visual configuration, zero code",
+          "description": "Skills, command panels, scheduled jobs and automation rules are all form-driven. If you can fill in a form, you can ship on day one."
+        },
+        {
+          "title": "Pluggable skills plus a rule engine",
+          "description": "Combine moderation, engagement, content, information and AI skills freely, then orchestrate no-code automation with trigger-condition-action to replace repetitive manual work."
+        },
+        {
+          "title": "Built-in monetization",
+          "description": "Free, Pro and Enterprise tiers with quotas and usage metering out of the box, plus paid upgrades and order management — turn traffic into revenue directly."
+        },
+        {
+          "title": "Security and self-hosting",
+          "description": "Bot tokens are stored with AES-256 encryption, with multi-tenant isolation and audit logs. Self-hosted deployment keeps your data fully yours."
+        },
+        {
+          "title": "High availability and horizontal scale",
+          "description": "Every bot runs in its own process with heartbeat monitoring and automatic restart; multi-instance schedulers are coordinated by distributed locks so a scheduled job fires exactly once."
+        },
+        {
+          "title": "Open integration, no data silos",
+          "description": "An Open API with scope-based keys lets your CRM, ticketing or BI systems call bots, groups, rules and message sending directly."
+        }
+      ]
+    },
+    "store": {
+      "eyebrow": "Skill Store",
+      "heading": "Build your bot like stacking blocks",
+      "desc": "No code required. Pick modules from the store, enable what you need and combine them freely. Configure only the capabilities you actually use and add or remove them at any time — flexible and scalable, from a single group to a network of communities.",
+      "badge": "All 28 skills · 123 commands — add or remove anytime, changes take effect instantly"
+    },
+    "capabilities": {
+      "eyebrow": "Core platform",
+      "heading": "The engine behind flexible skill composition",
+      "desc": "Above the Skill Store sits a unified multi-bot console with automation, rich media and AI, plus outward-facing Open API and event subscriptions — so every bot you compose is stable, usable and ready to plug into your existing systems.",
+      "items": [
+        {
+          "title": "One console for all bots",
+          "description": "Manage all of your Telegram bots and groups from a single back office, with runtime status, skill assignment and member interaction in one place."
+        },
+        {
+          "title": "Visual automation rules",
+          "description": "Configure trigger, condition and action with simple if-then logic, no code required. Templates for ad removal, member welcome and keyword bans are built in."
+        },
+        {
+          "title": "Rich-media broadcasting",
+          "description": "Combine text, images, video and attachments in one message and schedule delivery to your groups for livelier content distribution."
+        },
+        {
+          "title": "AI assistant",
+          "description": "GPT-4o capabilities unlocked by plan tier, answering questions, drafting copy and summarizing threads around the clock."
+        },
+        {
+          "title": "Open API and event subscriptions",
+          "description": "Call bots, groups, rules and message sending with an API key; receive in-group events through signed webhooks in real time."
+        },
+        {
+          "title": "Reliable scheduling, horizontal scale",
+          "description": "Scheduled jobs are coordinated by distributed locks so they fire once even across instances; process heartbeats self-heal and you scale by adding machines."
+        }
+      ]
+    },
+    "features": {
+      "eyebrow": "Feature highlights",
+      "heading": "Hand operations back to the business team, not the engineers",
+      "desc": "From per-command multi-instance rules to built-in monetization, every capability is designed to be low-barrier, scalable and commercially viable.",
+      "whyTitle": "Why these capabilities matter",
+      "cards": [
+        {
+          "title": "Commands and multi-instance: manage features through forms",
+          "points": [
+            "Visual command panel: every command ships a parameter schema that renders as a form, so there is no syntax to memorize.",
+            "Multi-instance: a skill such as Scheduled Messages can hold several independent rules in the same group (morning digest, hourly reminder, hydration nudge) without conflicts.",
+            "Button panels: configure shortcut menus so ordinary members can trigger actions with one tap.",
+            "Layered permissions: choose everyone or admins only, and commands run only in groups where the matching skill is enabled."
+          ]
+        },
+        {
+          "title": "Membership and monetization: plans as a product",
+          "points": [
+            "Three tiers and their quotas are configured visually in the console and take effect immediately.",
+            "When a quota such as daily sends is exceeded, the system skips and defers instead of flooding the chat.",
+            "Usage is metered and auditable, supporting both pay-as-you-go and tiered subscriptions.",
+            "Alipay, WeChat Pay, credit card and PayPal are supported, monthly or yearly."
+          ]
+        },
+        {
+          "title": "Open API and events: two-way integration with your stack",
+          "points": [
+            "Open API: bots, groups, skills, automation rules and message sending are all programmable.",
+            "API keys use least-privilege scopes (8 of them, such as read:bots and write:messages), can be revoked anytime and are rate limited.",
+            "Event subscriptions: joins, leaves, rule hits and group messages are pushed to your system by webhook in real time.",
+            "Deliveries are signed with HMAC-SHA256, retried on failure and disabled automatically after repeated errors so downstream systems stay safe."
+          ]
+        }
+      ],
+      "advantages": [
+        "Form-driven, zero-code operations — if you can fill a form, you can go live today.",
+        "Multi-instance commands never collide; several rules run independently in the same group.",
+        "Exceeded quotas are skipped silently, so members are never spammed.",
+        "AES-256 encrypted tokens plus multi-tenant isolation keep your data yours.",
+        "An Open API with scoped keys connects the platform to your enterprise systems.",
+        "Signed webhook subscriptions sync in-group activity to your business systems in real time.",
+        "Distributed locks coordinate multi-instance deployments so scheduled jobs never duplicate or go missing.",
+        "Process monitoring and self-healing keep one failing bot from affecting the rest."
+      ]
+    },
+    "how": {
+      "eyebrow": "How it works",
+      "heading": "Four steps to your first composed bot",
+      "steps": [
+        {
+          "title": "Connect your bots",
+          "description": "Paste the bot token, go live in a minute, and bring every bot into the same console."
+        },
+        {
+          "title": "Pick modules from the store",
+          "description": "Enable check-in, welcome, moderation or AI assistant modules on demand — no development, free composition."
+        },
+        {
+          "title": "Configure automation",
+          "description": "Choose triggers and actions, then let the system handle welcomes, ad cleanup and scheduled broadcasts."
+        },
+        {
+          "title": "Upgrade for more",
+          "description": "Move to Pro or Enterprise for advanced skills, higher quotas and stronger AI models."
+        }
+      ]
+    },
+    "scenarios": {
+      "eyebrow": "Use cases",
+      "heading": "Every role can compose a setup that fits",
+      "items": [
+        {
+          "title": "Community managers",
+          "description": "Automatic welcomes, ad cleanup and keyword bans keep order without anyone on duty."
+        },
+        {
+          "title": "Fan community owners",
+          "description": "Daily check-ins, point rewards and giveaways keep members engaged and the room alive."
+        },
+        {
+          "title": "Content creators",
+          "description": "Schedule posts, videos and attachments to your groups for consistent, predictable reach."
+        },
+        {
+          "title": "Support teams",
+          "description": "An AI assistant answers around the clock, with instant replies for rates, weather and translation."
+        }
+      ]
+    },
+    "developer": {
+      "eyebrow": "Developers",
+      "heading": "Your community data flows into your own systems",
+      "desc": "Call out, receive in. Use an API key to drive the platform, and webhook subscriptions to receive group activity in real time — CRM, ticketing, BI or internal chat tools connect in a few dozen lines of code.",
+      "apiTitle": "Outbound: Open API",
+      "apiSubtitle": "Push a message into a group with one API key",
+      "apiPoints": [
+        "Bots, groups, skills, automation rules and message sending are all programmable",
+        "API keys use least-privilege scopes, can be revoked anytime and are rate limited"
+      ],
+      "webhookTitle": "Inbound: event subscriptions",
+      "webhookSubtitle": "Your systems know what happens in the group first",
+      "webhookPoints": [
+        "Subscribe to four event types: join, leave, rule hit and group message",
+        "HMAC-SHA256 signatures verify authenticity; repeated failures auto-disable the endpoint to protect downstream"
+      ],
+      "ctaNoteBold": "Generate API keys and event subscriptions in Settings with one click",
+      "ctaNoteRest": " — no application, no ticket, ready the moment you create it.",
+      "docsBtn": "Read the Open API docs"
+    },
+    "plans": {
+      "eyebrow": "Pricing",
+      "heading": "Grow as you need, pay only for what you use",
+      "desc": "Alipay, WeChat Pay, credit card and PayPal are supported, with flexible monthly or yearly billing.",
+      "loginBtn": "Sign in to see benefits",
+      "recommended": "Popular",
+      "choose": "Choose {name}",
+      "items": [
+        {
+          "name": "Free",
+          "price": "From ¥0",
+          "description": "For individuals validating a single bot and basic group management.",
+          "items": [
+            "Core skills free to try",
+            "Basic automation rules",
+            "Basic bot onboarding"
+          ],
+          "highlight": false
+        },
+        {
+          "name": "Pro",
+          "price": "For teams",
+          "description": "For small teams running several groups and bots at once.",
+          "items": [
+            "All advanced skills unlocked",
+            "Multi-bot and group management",
+            "AI assistant (GPT-4o-mini)",
+            "Higher sending limits and quotas"
+          ],
+          "highlight": true
+        },
+        {
+          "name": "Enterprise",
+          "price": "At scale",
+          "description": "For agencies, community networks and paid bot services.",
+          "items": [
+            "Enterprise skills and quotas",
+            "AI assistant (GPT-4o)",
+            "Open API and webhook subscriptions",
+            "Priority support and customization"
+          ],
+          "highlight": false
+        }
+      ]
+    },
+    "diff": {
+      "eyebrow": "Comparison",
+      "heading": "Why TelegramBotHub instead of the alternatives",
+      "desc": "We do not compete with single-purpose moderation bots — we deliver a full platform, ecosystem and monetization stack.",
+      "colDim": "Capability",
+      "colA": "BotFather (official)",
+      "colB": "Third-party moderation bots",
+      "colC": "Build it yourself",
+      "summaryLabel": "The difference in one line: ",
+      "summaryA": "Third-party moderation bots are fixed in features, keep your data elsewhere and cannot be monetized; building your own is flexible but needs a team; BotFather can create bots but cannot operate them. ",
+      "summaryB": "TelegramBotHub gives you platform-grade capability, data ownership and a monetization loop through a low-barrier, form-driven console.",
+      "rows": [
+        {
+          "dim": "Unified multi-bot and multi-group management",
+          "tbh": "One console",
+          "a": "Creates bots only",
+          "b": "Single-bot view",
+          "c": "Build it yourself"
+        },
+        {
+          "dim": "Visual web console",
+          "tbh": "Yes",
+          "a": "Chat only",
+          "b": "Limited",
+          "c": "Costly to build"
+        },
+        {
+          "dim": "Skill and plugin ecosystem",
+          "tbh": "28 pluggable skills",
+          "a": "None",
+          "b": "Fixed features",
+          "c": "All custom"
+        },
+        {
+          "dim": "No-code automation rules",
+          "tbh": "Trigger-condition-action",
+          "a": "None",
+          "b": "Simple keywords",
+          "c": "Time-consuming"
+        },
+        {
+          "dim": "Multiple scheduled-message rules",
+          "tbh": "Multi-instance",
+          "a": "None",
+          "b": "Single",
+          "c": "Needs development"
+        },
+        {
+          "dim": "Plans and monetization",
+          "tbh": "Built in",
+          "a": "None",
+          "b": "None",
+          "c": "Separate payment stack"
+        },
+        {
+          "dim": "Self-hosting and data ownership",
+          "tbh": "Supported",
+          "a": "Official cloud",
+          "b": "Someone else's cloud",
+          "c": "Supported"
+        },
+        {
+          "dim": "Open API integration",
+          "tbh": "API key (8 scopes)",
+          "a": "Raw Bot API",
+          "b": "None",
+          "c": "Build it yourself"
+        },
+        {
+          "dim": "Event webhooks",
+          "tbh": "Subscriptions + signatures",
+          "a": "Needs your own service",
+          "b": "None",
+          "c": "Build it yourself"
+        },
+        {
+          "dim": "Horizontal scaling",
+          "tbh": "Distributed-lock dedupe",
+          "a": "N/A",
+          "b": "Vendor black box",
+          "c": "Build it yourself"
+        },
+        {
+          "dim": "Launch and ops cost",
+          "tbh": "Low (form-driven)",
+          "a": "Low",
+          "b": "Low",
+          "c": "High"
+        }
+      ]
+    },
+    "cta": {
+      "heading": "Compose your first bot now",
+      "desc": "Start free, enable the skills you need and get automated operations running in minutes.",
+      "primary": "Start free",
+      "secondary": "View pricing"
+    },
+    "security": {
+      "eyebrow": "Security and reliability",
+      "heading": "Operate with confidence — the fundamentals are covered",
+      "desc": "Bot credentials are encrypted at rest, sign-in and access are protected, and runtime health is observable. Focus on your community while the platform handles the plumbing.",
+      "cta": "Start free",
+      "items": [
+        "Bot tokens encrypted at rest, read only by controlled runtimes",
+        "Sign-in and access protection reduce abuse risk",
+        "Least-privilege API keys, revocable and rate limited",
+        "Signed webhook delivery blocks internal-network callback risks",
+        "Service, database and bot runtime status are all observable",
+        "Alipay, WeChat Pay, credit card and PayPal"
+      ]
+    },
+    "footer": {
+      "brand": "TelegramBotHub · Flexible multi-bot operations platform"
+    }
+  },
+  "skillStore": {
+    "searchPlaceholder": "Search skills, e.g. check-in / translate / rich media",
+    "clear": "Clear",
+    "noMatch": "No skills match “{keyword}”. Try another keyword.",
+    "expandHint": "Click to expand {count} skills",
+    "freeToggle": "Toggle freely · Mix and match",
+    "combosTitle": "Recommended bundles · One-click apply",
+    "combosDesc": "Not sure where to start? Pick a preset bundle and enable all its skills right after signing in.",
+    "comboCta": "Sign in to enable",
+    "categories": [
+      {
+        "category": "Group Moderation",
+        "desc": "Keep your group orderly on autopilot — no manual babysitting.",
+        "scenario": "Ad spam, bot raids, banned words, off-topic floods — rules handle it all automatically, admins just read the reports.",
+        "skills": [
+          "Ad Filter",
+          "Join Verification",
+          "Banned Words",
+          "Auto Mute"
+        ],
+        "detail": [
+          {
+            "name": "Ad Filter",
+            "example": "Rule: message contains http → auto delete"
+          },
+          {
+            "name": "Join Verification",
+            "example": "/captcha on (new members answer a challenge to join)"
+          },
+          {
+            "name": "Banned Words",
+            "example": "Rule: contains banned word → delete and warn"
+          },
+          {
+            "name": "Auto Mute",
+            "example": "/mute @user 600 (mute for 10 minutes)"
+          }
+        ]
+      },
+      {
+        "category": "Engagement",
+        "desc": "Boost activity and retention, build a lively community.",
+        "scenario": "Turn lurkers into active members with check-ins, giveaways, polls and points — a self-reinforcing loop.",
+        "skills": [
+          "Daily Check-in",
+          "Giveaway",
+          "Poll",
+          "Points Leaderboard"
+        ],
+        "detail": [
+          {
+            "name": "Daily Check-in",
+            "example": "/checkin (earn points for streaks)"
+          },
+          {
+            "name": "Giveaway",
+            "example": "/lottery (draw a random lucky member)"
+          },
+          {
+            "name": "Poll",
+            "example": "/poll This week's topic? A/B/C"
+          },
+          {
+            "name": "Points Leaderboard",
+            "example": "/rank (view the points leaderboard)"
+          }
+        ]
+      },
+      {
+        "category": "Content Delivery",
+        "desc": "Deliver text, images, video and files to members on a schedule.",
+        "scenario": "Push curated content to your groups on a timer, with rich media and automatic RSS sync — content ops made easy.",
+        "skills": [
+          "Scheduled Push",
+          "Rich Media",
+          "RSS Feeds",
+          "Media Archive"
+        ],
+        "detail": [
+          {
+            "name": "Scheduled Push",
+            "example": "/sched_send 09:00 Morning digest"
+          },
+          {
+            "name": "Rich Media",
+            "example": "Enable the rich editor: text + image + video + files"
+          },
+          {
+            "name": "RSS Feeds",
+            "example": "/rss add https://blog/feed"
+          },
+          {
+            "name": "Media Archive",
+            "example": "/save (archive group media to your library)"
+          }
+        ]
+      },
+      {
+        "category": "Productivity",
+        "desc": "Everyday lookups and reminders, always one command away.",
+        "scenario": "Translation, FX rates, weather and reminders in a single command — perfect for global communities and cross-timezone teams.",
+        "skills": [
+          "Translation",
+          "Live FX Rates",
+          "Weather",
+          "Reminders"
+        ],
+        "detail": [
+          {
+            "name": "Translation",
+            "example": "/tr Hello zh:en"
+          },
+          {
+            "name": "Live FX Rates",
+            "example": "/rate USD CNY"
+          },
+          {
+            "name": "Weather",
+            "example": "/weather London"
+          },
+          {
+            "name": "Reminders",
+            "example": "/remind 30m Weekly sync starts"
+          }
+        ]
+      },
+      {
+        "category": "AI Capabilities",
+        "desc": "Unlocked by plan — automated answers and content generation.",
+        "scenario": "An AI assistant answers questions 24/7, drafts copy and summarises threads, freeing your team from repetitive Q&A.",
+        "skills": [
+          "AI Assistant",
+          "Summarisation",
+          "Auto Q&A"
+        ],
+        "detail": [
+          {
+            "name": "AI Assistant",
+            "example": "/ai Draft a group announcement for me"
+          },
+          {
+            "name": "Summarisation",
+            "example": "/summary (extract key points from long text)"
+          },
+          {
+            "name": "Auto Q&A",
+            "example": "Rule: message → AI auto reply"
+          }
+        ]
+      }
+    ],
+    "combos": [
+      {
+        "name": "Community Ops Bundle",
+        "desc": "Beginner friendly — order and engagement out of the box.",
+        "skills": [
+          "Join Verification",
+          "Ad Filter",
+          "Auto Welcome",
+          "Daily Check-in",
+          "Scheduled Push"
+        ]
+      },
+      {
+        "name": "Content Delivery Bundle",
+        "desc": "The perfect kit for creators who publish on a regular cadence.",
+        "skills": [
+          "Scheduled Push",
+          "Rich Media",
+          "RSS Feeds",
+          "Media Archive"
+        ]
+      },
+      {
+        "name": "Support Assistant Bundle",
+        "desc": "Let AI take over repetitive questions and respond instantly.",
+        "skills": [
+          "AI Assistant",
+          "Auto Q&A",
+          "Translation",
+          "Live FX Rates"
+        ]
+      }
+    ]
+  },
+  "editor": {
+    "fonts": {
+      "default": "Default font",
+      "songti": "SimSun",
+      "heiti": "SimHei",
+      "yahei": "Microsoft YaHei",
+      "kaiti": "KaiTi"
+    },
+    "imageUrlPrompt": "Enter an image URL (http(s):// or data: prefixed)",
+    "textColor": "Text colour",
+    "bgColor": "Highlight colour",
+    "imageFromUrl": "Insert image from URL",
+    "imageFromFile": "Insert image from file",
+    "clearFormat": "Clear",
+    "mediaImage": "Image",
+    "mediaVideo": "Video",
+    "mediaFile": "File",
+    "textContent": "Text content",
+    "textPlaceholder": "Text to send (optional)",
+    "mediaSection": "Media links (image / video / file)",
+    "noMedia": "No media yet — use the buttons below to add some",
+    "urlPlaceholder": "Paste a media link (https://...)",
+    "captionPlaceholder": "Caption for this item (optional)",
+    "addImage": "Add image",
+    "addVideo": "Add video",
+    "addFile": "Add file",
+    "sendHint": "On send, the text becomes the caption of the first media item; images/videos/files are delivered to the group as real media."
+  },
+  "admin": {
+    "title": "Admin Console",
+    "subtitle": "Platform-wide operations, members, nodes and system settings",
+    "tabs": {
+      "overview": "Overview",
+      "health": "Health",
+      "users": "Users",
+      "bots": "Bots",
+      "plans": "Plans",
+      "orders": "Orders",
+      "payment": "Payment",
+      "settings": "Settings",
+      "webhook": "Webhook",
+      "skills": "Skills",
+      "nodes": "Nodes",
+      "monitor": "Monitoring",
+      "audit": "Audit Log"
+    },
+    "stats": {
+      "totalUsers": "Total users",
+      "totalBots": "Total bots",
+      "totalChats": "Total groups",
+      "totalMessages": "Total messages",
+      "activeBots": "Active bots",
+      "activeUsers": "Active users",
+      "freeUsers": "Free users",
+      "paidUsers": "Paid users"
+    },
+    "health": {
+      "database": "Database",
+      "connections": "{n} open connections",
+      "cacheAndLimit": "Cache & rate limiting",
+      "onlineActive": "Online / active",
+      "registration": "Registration",
+      "open": "Open",
+      "closed": "Closed",
+      "on": "On",
+      "errorBots": "Bots in error",
+      "paused": "{n} paused",
+      "runtimeTitle": "Runtime breakdown",
+      "botTotal": "Total",
+      "botActive": "Running",
+      "botPaused": "Paused",
+      "botError": "Error",
+      "updatedAt": "Updated at "
+    },
+    "users": {
+      "searchPlaceholder": "Search by email or username",
+      "colUser": "User",
+      "colRole": "Role",
+      "colPlan": "Plan",
+      "roleUser": "User",
+      "roleAdmin": "Admin",
+      "frozen": "Frozen",
+      "trialEndsOn": "Trial ends {date}",
+      "lifetime": "Lifetime",
+      "expiresOn": "Expires {date}"
+    },
+    "plan": {
+      "free": "Free",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    },
+    "botsTab": {
+      "colChats": "Groups",
+      "colMessages": "Messages",
+      "colProcess": "Process",
+      "colPid": "PID",
+      "colOwner": "Owner"
+    },
+    "nodes": {
+      "controlPlaneLocal": "Control plane (local)",
+      "migrateAway": "Migrate away",
+      "migrateHere": "Migrate here",
+      "intro": "A node is a server running Bot Workers. The main server is registered as the “control plane” by default; add more worker nodes to spread the load — just run a single install command on the target server to onboard a remote agent.",
+      "addNode": "Add node",
+      "colName": "Node",
+      "colStatus": "Status",
+      "colOrder": "Order",
+      "colCapacity": "Running / capacity",
+      "colCpu": "CPU",
+      "colMem": "Memory",
+      "colLoad": "Load",
+      "colVersion": "Agent version",
+      "colHeartbeat": "Last heartbeat",
+      "colActions": "Actions",
+      "badgeDefault": "Default",
+      "statusOnline": "Online",
+      "statusDraining": "Draining",
+      "statusOffline": "Offline",
+      "fallbackLast": "Fallback (last)",
+      "setDefault": "Set default",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "available": "{n} available",
+      "lost": " (lost)",
+      "migrateBot": "Migrate bots",
+      "edit": "Edit",
+      "collapse": "Collapse",
+      "detail": "Details",
+      "resume": "Resume",
+      "drain": "Drain",
+      "revoke": "Revoke",
+      "controlPlane": "Control plane",
+      "dNodeId": "Node ID",
+      "dAddress": "Internal address",
+      "dVersion": "Agent version",
+      "dRegisteredAt": "Registered at",
+      "dHeartbeat": "Heartbeat age",
+      "dCapacity": "Capacity",
+      "capacityDetail": "{running}/{cap} ({avail} available)",
+      "runningBots": "Bots running on this node ({n})",
+      "processLabel": "· process",
+      "noRunningBots": "No bots running on this node",
+      "editTitle": "Edit node",
+      "editName": "Node name",
+      "editCapacity": "Max bot capacity",
+      "editAddress": "Internal address (WireGuard IP, optional)",
+      "editAddressPh": "e.g. 10.66.0.2"
+    },
+    "cmd": {
+      "saved": "Saved",
+      "saveFailed": "Save failed",
+      "badgeAdmin": "Admin only",
+      "badgeMulti": "Multi-instance",
+      "badgeText": "Rich text",
+      "saving": "Saving...",
+      "save": "Save",
+      "descLabel": "Description",
+      "usageLabel": "Usage",
+      "examplesLabel": "Examples",
+      "richLabel": "Reply content",
+      "leaveEmpty": "Leave empty to use the built-in default",
+      "richToggle": "Rich text / media",
+      "richHint": "When enabled the reply supports formatting, images, videos and files",
+      "descEnLabel": "Description (English, optional)",
+      "descEnPlaceholder": "Leave empty to use the built-in English default"
+    },
+    "pay": {
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "enable": "Enable this channel",
+      "missingRequired": "Missing required fields: {fields}",
+      "sep": ", ",
+      "colon": ": ",
+      "hide": "Hide",
+      "show": "Show",
+      "collapseHelp": "Collapse help",
+      "expandHelp": "How to get these",
+      "saveConfig": "Save configuration",
+      "fieldHelp": "Field help",
+      "callback": "Callback",
+      "callbackUrl": "Callback URL",
+      "requiredMark": " *"
+    },
+    "msg": {
+      "wgNeedNodeKey": "Select a node and enter its public key",
+      "wgPeerAdded": "Peer added. Start wg0 on the node with this config to complete the handshake",
+      "wgAddFailed": "Failed to add",
+      "wgPeerRemoved": "WireGuard peer removed",
+      "wgRemoveFailed": "Failed to remove",
+      "loadFailedAdmin": "Load failed. Please confirm you have admin permission",
+      "defaultNodeName": "Worker node",
+      "migrateDispatched": "Migration dispatched. The target node will start it within seconds",
+      "migrateFailed": "Migration failed",
+      "opFailed": "Operation failed",
+      "revokeConfirm": "Revoke node “{name}”? Its bots will fall back to auto-scheduling and the node goes offline immediately.",
+      "revokeFailed": "Revoke failed",
+      "setDefaultOk": "“{name}” is now the default deployment node",
+      "setDefaultFailed": "Failed to set default node",
+      "orderUpdated": "Deployment order updated",
+      "orderFailed": "Failed to reorder",
+      "saveFailed": "Save failed",
+      "noPermission": "You do not have access to the admin console",
+      "pleaseLogin": "Please sign in first",
+      "expiryPrompt": "Enter the plan expiry date (YYYY-MM-DD, leave empty for lifetime):",
+      "invalidDate": "Invalid date format, expected YYYY-MM-DD",
+      "monitorSaved": "Monitoring settings saved",
+      "testSent": "Test alert sent: {msg}",
+      "testFailed": "Test failed: {msg}",
+      "unknownError": "Unknown error",
+      "plansSaved": "Plans saved",
+      "updateFailed": "Update failed",
+      "deleteUserConfirm": "Delete user {name}? This action cannot be undone.",
+      "deleteFailed": "Delete failed",
+      "settingsSaved": "Settings saved"
+    },
+    "time": {
+      "justNow": "just now",
+      "secAgo": "{n}s ago",
+      "minAgo": "{n}m ago",
+      "hourAgo": "{n}h ago"
+    },
+    "feature": {
+      "label": {
+        "price_monthly": "Monthly price (¥)",
+        "price_yearly": "Yearly price (¥)",
+        "max_bots": "Max bots",
+        "max_chats": "Max groups",
+        "max_scheduled_messages": "Max scheduled messages (per group)",
+        "max_daily_scheduled_sends": "Max daily scheduled sends (per bot)",
+        "ai_assistant": "AI assistant model"
+      },
+      "group": {
+        "pricing": "Pricing",
+        "baseQuota": "Base quota",
+        "scheduledQuota": "Scheduled message quota",
+        "ai": "AI features",
+        "other": "Other"
+      },
+      "hint": {
+        "max_scheduled_messages": "0 = feature disabled",
+        "max_daily_scheduled_sends": "Overflow is deferred automatically"
+      }
+    },
+    "wg": {
+      "title": "WireGuard mesh (control plane)",
+      "refresh": "Refresh",
+      "loading": "Loading...",
+      "disabled": "WireGuard is disabled on the control plane (WIREGUARD_ENABLED=false or wg/wg-quick missing). Nodes will connect over the public internet.",
+      "running": "Running",
+      "ifaceNotReady": "Interface not ready",
+      "iface": "Interface",
+      "internal": "Internal",
+      "publicEndpoint": "Public endpoint",
+      "controlPublicKey": "Control-plane public key:",
+      "peersTitle": "Connected peers ({n})",
+      "noPeers": "No WireGuard peers yet. Tick “Enable WireGuard” in the “Add node” wizard and run the install command with --wireguard to mesh automatically, or add a peer manually below.",
+      "colNode": "Node",
+      "colInternalIp": "Internal IP",
+      "colEndpoint": "Endpoint",
+      "colHandshake": "Handshake",
+      "colTraffic": "Traffic (↓/↑)",
+      "colActions": "Actions",
+      "configure": "Configure",
+      "remove": "Remove",
+      "manualTitle": "Add a peer manually (for nodes that cannot self-register)",
+      "selectNode": "Select node...",
+      "joined": " (connected)",
+      "phPublicKey": "Node public key (base64)",
+      "phEndpoint": "Endpoint host:port (optional, e.g. 1.2.3.4:51820)",
+      "phInternalIp": "Internal IP (optional, auto-assigned if empty)",
+      "addPeer": "Add peer",
+      "nodeCfgTitle": "WireGuard config for “{name}”",
+      "close": "Close",
+      "dInternalIp": "Internal IP",
+      "dHandshake": "Live handshake",
+      "dEndpoint": "Endpoint",
+      "dTraffic": "Traffic (↓/↑)",
+      "notHandshaked": "No handshake yet",
+      "clientConfLabel": "Client config file (node side: /etc/wireguard/wg0.conf)",
+      "copy": "Copy",
+      "removePeer": "Remove peer",
+      "notConfigured": "This node has no WireGuard peer yet. Enter its public key and endpoint to connect manually, or reinstall with the --wireguard flag to register automatically.",
+      "lblPublicKey": "Node public key (base64)",
+      "lblEndpoint": "Endpoint host:port (node public address)",
+      "phEndpoint2": "Endpoint host:port (e.g. 1.2.3.4:51820)",
+      "cancel": "Cancel"
+    },
+    "wizard": {
+      "title": "Add worker node (guided)",
+      "step": "Step {cur}/2",
+      "intro": "A node is a standalone server running Bot Workers. After you set a name and capacity, the system issues a one-time registration token; run a single install command on the target server to onboard it automatically (download agent, register as a system service, report heartbeats).",
+      "nameLabel": "Node name",
+      "capacityLabel": "Max bot capacity (0 = unlimited for remote nodes)",
+      "wgTitle": "Enable WireGuard mesh",
+      "wgDesc": "The node connects through an encrypted tunnel; bot traffic and database/Redis connections stay on the internal network with no public ports exposed. The install command will include --wireguard.",
+      "createFailed": "Creation failed, please retry",
+      "cancel": "Cancel",
+      "creating": "Generating...",
+      "genToken": "Generate token and continue",
+      "onlineOk": "Node is online — you can close the wizard",
+      "waiting": "Waiting for the node (after running the command on the target server, the heartbeat is detected in about 10–20 seconds)",
+      "cmdLabel": "Run as root on the target server (token is shown only once)",
+      "copy": "Copy",
+      "prereq": "Prerequisites: the target server runs Linux (systemd), can reach the internet, and has curl installed. The script downloads node-agent and bot-worker and registers them as system services; the control plane then schedules bots onto it.",
+      "manualRefresh": "Refresh status",
+      "close": "Close",
+      "finish": "Done"
+    },
+    "migrate": {
+      "title": "Migrate bots to “{name}”",
+      "close": "Close",
+      "loading": "Loading...",
+      "onNodeTitle": "Bots running on this node ({n})",
+      "noRunningBots": "No bots running on this node",
+      "canMigrateTitle": "Bots that can be migrated here",
+      "noCandidates": "No other bots available to migrate"
+    },
+    "settings": {
+      "title": "System settings",
+      "k": {
+        "system_name": "System name",
+        "system_description": "System description",
+        "default_timezone": "Default timezone (IANA, e.g. Asia/Shanghai)",
+        "registration_enabled": "Open registration",
+        "registration_invite_code": "Invite code",
+        "trial_days": "Trial days for new users (default 30)",
+        "login_rate_limit_ip_per_minute": "Logins per IP per minute",
+        "login_rate_limit_email_per_15m": "Logins per email per 15 min",
+        "maintenance_mode": "Maintenance mode"
+      },
+      "on": "On",
+      "off": "Off",
+      "saveBtn": "Save settings"
+    },
+    "webhook": {
+      "title": "Telegram webhook",
+      "enableLabel": "Enable webhook",
+      "yes": "Yes",
+      "no": "No",
+      "domainLabel": "Webhook domain",
+      "note": "After saving, restart the affected bots so Telegram re-registers or revokes the webhook.",
+      "saveBtn": "Save webhook settings"
+    },
+    "plans": {
+      "title": "Plan feature matrix",
+      "desc1": "Enter ",
+      "desc2": " for unlimited and ",
+      "desc3": " to disable. Click “Save plans” at the bottom to apply.",
+      "noData": "No plan data found. Check the backend /api/plans endpoint and the plan_features table.",
+      "colItem": "Feature",
+      "aiOff": "Off",
+      "phUnlimited": "Unlimited",
+      "unlimited": "Unlimited",
+      "saveBtn": "Save plans"
+    },
+    "orders": {
+      "colId": "ID",
+      "colUser": "User",
+      "colPlan": "Plan",
+      "colAmount": "Amount",
+      "colChannel": "Channel",
+      "colStatus": "Status",
+      "colTime": "Time",
+      "empty": "No orders yet"
+    },
+    "payTab": {
+      "title": "Payment channels",
+      "d1": "Enter the API credentials for each payment provider. Once saved, the platform uses them to call the provider APIs for collection and callback signature verification.",
+      "d2a": "The unified callback URL is ",
+      "d2b": " — point your provider dashboard at this address. ",
+      "d3a": "Channels that configure ",
+      "d3b": " verify callbacks with HMAC-SHA256 (request body → ",
+      "d3c": ")."
+    },
+    "skillsTab": {
+      "back": "Back to skill list",
+      "opened": "Open",
+      "closedState": "Closed",
+      "minPlanLabel": "Minimum plan",
+      "planFreeUp": "Free and above",
+      "planProUp": "Pro and above",
+      "planEnterprise": "Enterprise only",
+      "openLabel": "Available to users",
+      "yes": "Yes",
+      "no": "No",
+      "cmdTitle": "Command settings ({n})",
+      "cmdDesc1": "Changes to description / usage / examples apply platform-wide (frontend display and the Telegram command menu — the menu must be re-synced on the group commands page). Leave a field empty to use the built-in default.",
+      "cmdDesc2": "Commands marked “rich text” can enable rich-text mode.",
+      "noCommands": "This skill has no commands (event-driven skill)",
+      "badgeOpen": "Open",
+      "badgeClosed": "Closed",
+      "cmdCount": "{n} commands",
+      "richCount": "{n} rich text",
+      "i18nBtn": "Edit multilingual",
+      "i18nTitle": "Multilingual settings",
+      "i18nNameZh": "Name (Chinese)",
+      "i18nNameEn": "Name (English, optional)",
+      "i18nDescZh": "Description (Chinese)",
+      "i18nDescEn": "Description (English, optional)",
+      "i18nCatZh": "Category (Chinese)",
+      "i18nCatEn": "Category (English, optional)",
+      "i18nRequired": "Chinese name is required",
+      "i18nSave": "Save multilingual",
+      "i18nSaving": "Saving...",
+      "i18nSaved": "Saved",
+      "i18nClose": "Close"
+    },
+    "monitor": {
+      "cfgTitle": "Monitoring & alerting",
+      "refreshStatus": "Refresh status",
+      "enable": "Enable monitoring (automatic node failover + offline/lost alerts)",
+      "webhookLabel": "Alert webhook URL (leave empty to log only)",
+      "cooldownLabel": "Alert cooldown (minutes)",
+      "deadAfterLabel": "Node considered lost after (seconds, heartbeat timeout)",
+      "autoFailover": "Automatically fail over bots when a node is lost",
+      "alertNodeOffline": "Node offline alerts",
+      "alertBotDown": "Bot down alerts",
+      "saveBtn": "Save settings",
+      "testBtn": "Send test alert",
+      "offlineNodesTitle": "Offline / lost nodes",
+      "noOfflineNodes": "No offline nodes",
+      "downBotsTitle": "Bots down",
+      "noDownBots": "No bots down",
+      "nodeWord": "node",
+      "recentTitle": "Recent alerts (delivered)",
+      "recentEmpty": "No alerts delivered yet. Once a webhook is configured, triggered alerts accumulate here with counts and last-fired time.",
+      "colKey": "Alert key",
+      "colLast": "Last fired",
+      "colCount": "Count"
+    },
+    "audit": {
+      "title": "Audit log",
+      "subtitle": "Last {n} key operations",
+      "refresh": "Refresh",
+      "colTime": "Time",
+      "colActor": "Actor",
+      "colAction": "Action",
+      "colTarget": "Target",
+      "colIp": "IP",
+      "colDetail": "Detail",
+      "empty": "No audit records"
+    }
+  },
+  "skillsConfig": {
+    "title": "Skill Configuration",
+    "loading": "Loading...",
+    "tagline": "Modular composition, toggle as needed",
+    "badgeModular": "Modular",
+    "groupFallback": "Group",
+    "subtitleDesc": "Pick skills from the Skill Store and toggle them as needed",
+    "hiddenNotice": "{count} skill(s) unavailable on your {plan} plan are hidden",
+    "noSkills": "No skills available",
+    "noConfigurable": "This skill has no configurable options. It will run with default settings once enabled.",
+    "saving": "Saving...",
+    "saveConfig": "Save configuration",
+    "availableCommands": "Available commands",
+    "arrayPlaceholder": "Type and press Enter to add",
+    "loadFailed": "Failed to load skill configuration. Please try again later.",
+    "plan": {
+      "free": "Free",
+      "pro": "Pro",
+      "enterprise": "Enterprise"
+    }
+  },
+  "botDetail": {
+    "title": "Bot Details",
+    "loading": "Loading...",
+    "notFound": "Bot not found or access denied",
+    "loadFailed": "Failed to load. Please try again later.",
+    "backToList": "Back to bot list",
+    "statusRunning": "Running",
+    "statusPaused": "Paused",
+    "proc": {
+      "title": "Process Status",
+      "restarting": "Restarting...",
+      "restart": "Restart process",
+      "state": "State",
+      "uptime": "Uptime",
+      "restartCount": "Restarts",
+      "running": "Running",
+      "crashed": "Crashed",
+      "stopped": "Stopped",
+      "starting": "Starting",
+      "restartingState": "Restarting",
+      "uptimeValue": "{m}m {s}s"
+    },
+    "chats": {
+      "title": "Managed groups ({count})",
+      "add": "Add group",
+      "emptyTitle": "No groups found yet",
+      "emptyDesc": "Once you add the bot to a Telegram group, the group will appear here automatically. You can also add one manually by Chat ID.",
+      "addManually": "Add group manually",
+      "supergroup": "Supergroup",
+      "group": "Group",
+      "members": "{count} members",
+      "configSkills": "Configure skills",
+      "manageCommands": "Command & Menu Studio",
+      "manageCommandsHint": "Visually edit commands, menus and button panels — the legacy command page now lives here",
+      "menusBadge": "Menus"
+    },
+    "modal": {
+      "title": "Add group manually",
+      "chatIdLabel": "Group Chat ID",
+      "chatIdPlaceholder": "e.g. -1001234567890",
+      "hint1": "After a message is sent in the Telegram group, the bot will discover it automatically. You can also enter the Chat ID manually.",
+      "hint2": "Supergroup IDs start with <code>-100</code>.",
+      "invalidChatId": "Please enter a valid Chat ID",
+      "addFailed": "Failed to add",
+      "adding": "Adding...",
+      "add": "Add",
+      "cancel": "Cancel"
+    }
+  },
+  "commands": {
+    "meta": {
+      "title": "Telegram Bot Command Management — TelegramBotHub",
+      "description": "Centrally manage Telegram bot commands: menu commands, slash commands, per-group permissions, rich-media replies, and quick-button panels. Set up in minutes, no coding."
+    },
+    "brandTagline": "Bot Management Platform",
+    "loginConsole": "Open Console",
+    "nav": {
+      "features": "Features",
+      "how": "How it works",
+      "scenarios": "Use cases"
+    },
+    "hero": {
+      "eyebrow": "Command Management",
+      "title": "Run every Telegram bot command from one dashboard",
+      "subtitle": "Create menu commands, slash commands, and group quick-button panels with rich-media replies and fine-grained permissions — no coding required.",
+      "primaryCta": "Start Free",
+      "secondaryCta": "View Plans"
+    },
+    "highlights": [
+      {
+        "label": "Menu & slash commands",
+        "value": "Publish /menu and /command entries that Telegram shows to users out of the box."
+      },
+      {
+        "label": "Per-group permissions",
+        "value": "Control who can use each command — admins only or everyone, per chat."
+      },
+      {
+        "label": "Rich-media replies",
+        "value": "Attach images, buttons, and formatted text to any command response."
+      }
+    ],
+    "features": {
+      "title": "Everything you need to manage bot commands",
+      "intro": "From simple slash commands to multi-instance configurations, manage it all in one place.",
+      "cards": [
+        {
+          "title": "Command library",
+          "points": [
+            "Central catalog of all commands across your bots",
+            "Reuse the same command in multiple groups",
+            "Instant updates pushed to Telegram"
+          ]
+        },
+        {
+          "title": "Permission control",
+          "points": [
+            "Admin-only or everyone visibility per command",
+            "Show or hide commands in the Telegram menu",
+            "Sync permissions to Telegram in one click"
+          ]
+        },
+        {
+          "title": "Rich responses",
+          "points": [
+            "Image, video, and file attachments",
+            "Inline keyboards and quick-button panels",
+            "HTML and Markdown formatting"
+          ]
+        }
+      ]
+    },
+    "how": {
+      "title": "Set up in three steps",
+      "steps": [
+        {
+          "title": "Connect your bot",
+          "description": "Add your Telegram bot token once; TelegramBotHub handles the API."
+        },
+        {
+          "title": "Define commands",
+          "description": "Create menu and slash commands, set permissions, and attach rich-media replies."
+        },
+        {
+          "title": "Sync to Telegram",
+          "description": "Push everything to Telegram instantly and manage updates from the dashboard."
+        }
+      ]
+    },
+    "scenarios": {
+      "title": "Built for real group operations",
+      "items": [
+        {
+          "title": "Community groups",
+          "description": "Give members self-service commands for rules, links, and FAQs."
+        },
+        {
+          "title": "Support bots",
+          "description": "Route users to commands that open tickets or check order status."
+        },
+        {
+          "title": "Broadcast & engagement",
+          "description": "Use quick-button panels to drive polls, sign-ups, and campaigns."
+        }
+      ]
+    },
+    "cta": {
+      "heading": "Take control of your bot commands",
+      "desc": "Start free and publish your first command in minutes.",
+      "primary": "Start Free",
+      "secondary": "View Plans"
+    },
+    "security": {
+      "eyebrow": "Trust & reliability",
+      "heading": "Your commands, safe and available",
+      "desc": "Enterprise-grade infrastructure keeps your bot commands responsive and secure.",
+      "cta": "Open Console",
+      "items": [
+        "99.9% uptime SLA",
+        "Encrypted token storage",
+        "Multi-node redundancy",
+        "Role-based access control",
+        "Full audit log",
+        "GDPR-ready"
+      ]
+    },
+    "footer": {
+      "brand": "© 2026 TelegramBotHub. All rights reserved."
+    }
+  },
+  "commandsPage": {
+    "title": "Command Management",
+    "loading": "Loading...",
+    "loadFailed": "Failed to load data",
+    "saveFailed": "Save failed",
+    "savePanelFailed": "Failed to save the button panel",
+    "syncOk": "Sync complete! {user} user command(s), {admin} admin command(s).",
+    "syncFailed": "Sync failed",
+    "perm": {
+      "title": "Command permissions ({count})",
+      "saving": "Saving...",
+      "save": "Save settings",
+      "syncing": "Syncing...",
+      "sync": "Sync to Telegram",
+      "skillDisabled": "Skill disabled · not pushed or executed",
+      "adminOnly": "Admins",
+      "everyone": "Everyone",
+      "inMenu": "Show in menu"
+    },
+    "inst": {
+      "badgeMulti": "Multi-instance",
+      "add": "Add config",
+      "createFailed": "Create failed",
+      "deleteConfirm": "Delete this configuration?",
+      "example": "Example: {list}",
+      "saving": "Saving...",
+      "save": "Save",
+      "cancel": "Cancel",
+      "empty": "No configurations yet. Click “Add config” to create the first one.",
+      "nextRun": "Next run: {time}",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "selectPlaceholder": "Please select...",
+      "richMedia": " [{n} rich media item(s)]",
+      "once": "One-off",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "hourly": "Hourly",
+      "minutely": "Every N minutes",
+      "atMinute": "at minute {v}",
+      "everyMinutes": "every {v} min"
+    },
+    "panel": {
+      "title": "Group quick-button panel",
+      "trigger": "/menu trigger",
+      "enable": "Enable",
+      "saving": "Saving...",
+      "save": "Save panel",
+      "empty": "No buttons added yet. Use the button below to add one.",
+      "selectCommand": "Select a command...",
+      "labelPlaceholder": "Button text",
+      "rowTitle": "Row number (buttons on the same row are grouped together)",
+      "addButton": "Add button"
+    }
+  },
+  "settingsPage": {
+    "title": "Settings",
+    "subtitle": "API Keys · Subscriptions · Notification Preferences",
+    "cancel": "Cancel",
+    "keys": {
+      "manageTitle": "API Key Management",
+      "createBtnShort": "Create Key",
+      "loading": "Loading...",
+      "empty": "No API keys yet. Click \"Create Key\" to generate one.",
+      "copyPrefixTitle": "Copy key prefix",
+      "delKeyTitle": "Delete key",
+      "createdAt": "Created {date}",
+      "lastUsed": " · Last used {date}",
+      "createTitle": "Create API Key",
+      "nameLabel": "Key name",
+      "namePlaceholder": "e.g. Production API Key",
+      "scopeLabel": "Permission scope",
+      "createBtn": "Create",
+      "createdTitle": "Key created",
+      "createdHint": "Please store this key securely. You won't be able to view the full key again after closing.",
+      "copied": "Copied",
+      "copyBtn": "Copy key",
+      "closeBtn": "Close",
+      "loadFailed": "⚠️ Failed to load API keys: ",
+      "loadFailedHint": "Check network or backend service",
+      "nameRequired": "Please enter a key name",
+      "permRequired": "Please select at least one permission",
+      "createFailed": "⚠️ Failed to create key: ",
+      "createFailedHint": "Please try again later"
+    },
+    "sub": {
+      "title": "Event Subscriptions (Webhook Push)",
+      "newBtn": "New Subscription",
+      "desc1": "Push group events (member join/leave, rule matched, messages) to your server in real time, for integrating with enterprise IM, CRM or data platforms.",
+      "docLink": "Open API Docs",
+      "desc2": "Carries an HMAC-SHA256 signature header X-Signature to verify the source.",
+      "empty": "No event subscriptions yet. Click \"New Subscription\" to connect your system.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "signed": "Signed",
+      "lastFail": "Last failure ×{count}: {error}",
+      "testTitle": "Send test event",
+      "enableTitle": "Enable",
+      "disableTitle": "Disable",
+      "delTitle": "Delete subscription",
+      "createTitle": "New Event Subscription",
+      "nameLabel": "Subscription name",
+      "namePlaceholder": "e.g. Connect WeCom alerts",
+      "urlLabel": "Receiver URL (https)",
+      "secretLabel": "Signing secret (optional)",
+      "secretPlaceholder": "For HMAC-SHA256 signature verification (X-Signature)",
+      "eventsLabel": "Subscription events",
+      "createBtn": "Create subscription",
+      "defaultName": "Unnamed subscription",
+      "urlRequired": "Please fill in the URL and select at least one event",
+      "createFailed": "Creation failed, check the URL",
+      "testOk": "Test event pushed successfully",
+      "testFailed": "Test push failed"
+    },
+    "planInfo": "Subscription",
+    "plan": {
+      "current": "Current plan",
+      "priceMonthly": "¥{price}/mo",
+      "yearly": "Yearly ¥{price}",
+      "upgrade": "Upgrade to Business",
+      "free": "Free",
+      "pro": "Pro",
+      "enterprise": "Enterprise",
+      "unlimited": "Unlimited"
+    },
+    "usage": {
+      "bots": "Bots",
+      "groups": "Groups",
+      "messages": "Total messages",
+      "apiCalls": "API calls this month"
+    },
+    "notif": {
+      "title": "Notification Preferences",
+      "blockAlert": "Block alerts",
+      "blockAlertDesc": "Notify when a message is blocked",
+      "memberChange": "Member changes",
+      "memberChangeDesc": "Notify on new member join or leave",
+      "botStatus": "Bot status",
+      "botStatusDesc": "Notify when a bot goes offline or errors",
+      "usageAlert": "Usage alert",
+      "usageAlertDesc": "Notify when API usage nears the limit",
+      "weeklyReport": "Weekly report",
+      "weeklyReportDesc": "Send group data summary every Monday"
+    },
+    "perm": {
+      "readBots": "Read bot list",
+      "readGroups": "Read group list",
+      "readSkills": "Read skill catalog",
+      "readRules": "Read automation rules",
+      "writeRules": "Create/manage rules",
+      "writeMessages": "Send group messages",
+      "readSubs": "Read event subscriptions",
+      "writeSubs": "Manage event subscriptions"
+    },
+    "event": {
+      "memberJoin": "Member join",
+      "memberLeave": "Member leave",
+      "ruleMatched": "Rule matched",
+      "message": "Group messages (high freq.)"
+    }
+  },
+  "automation": {
+    "title": "Automation Rules",
+    "subtitle": "Trigger → Condition → Action visual orchestration",
+    "helpBtn": "Configuration Guide",
+    "createBtn": "Create Rule",
+    "loading": "Loading...",
+    "emptyTitle": "No automation rules yet",
+    "emptyDesc": "Create an automation rule to let the bot act automatically based on triggers (e.g. auto-delete ads, welcome new members).",
+    "emptyCreate": "Create your first rule",
+    "listCount": "{n} rule(s) in total",
+    "listEnabled": "{n} enabled",
+    "cardPriority": "Priority {n}",
+    "cardSpecificBot": "Specific bot",
+    "cardConditionsAll": "Conditions (all must match)",
+    "cardNoCondition": "No conditions (runs on trigger)",
+    "cardActionsSeq": "Actions (in order)",
+    "titleLogs": "Execution Log",
+    "titleEdit": "Edit",
+    "titleDelete": "Delete",
+    "togglePause": "Pause",
+    "toggleEnable": "Enable",
+    "modalCreate": "Create Automation Rule",
+    "modalEdit": "Edit Automation Rule",
+    "modalSub": "Trigger → Condition (multiple, all match) → Action (in order)",
+    "formName": "Rule name *",
+    "formNamePlaceholder": "e.g. Auto-delete ad links",
+    "formPriority": "Priority",
+    "formPriorityHint": "Higher value runs first.",
+    "formDesc": "Rule description (optional)",
+    "formDescPlaceholder": "Briefly describe what this rule does",
+    "formScope": "Scope",
+    "formScopeAll": "All bots (applies to all your bots/groups)",
+    "formScopeHint": "If empty, applies to all your bots/groups; if a bot is selected, only that bot.",
+    "formTriggerTitle": "① Trigger",
+    "formTriggerType": "Trigger type",
+    "formTargetChat": "Target group *",
+    "formTargetChatPlaceholder": "Select target group",
+    "formSelectBotFirst": "Please select a bot in “Scope” above before choosing a target group.",
+    "formFreq": "Frequency",
+    "formFreqInterval": "By interval (e.g. every 30 min)",
+    "formFreqDaily": "Daily at fixed time",
+    "formInterval": "Interval (e.g. 30m / 1h / 1d)",
+    "formTime": "Time (HH:MM)",
+    "formTimezone": "Timezone",
+    "formInheritTz": "Inherit my base timezone (current: {tz})",
+    "formTzHint": "Empty uses your base timezone (set in profile); you can also set a timezone for this rule only.",
+    "formScheduledHint": "Scheduled triggers need no conditions; they run the action at the time (suggested: send-to-chat / webhook).",
+    "formConditionTitle": "② Condition",
+    "formConditionScheduled": "Scheduled triggers run at fixed times with no message conditions; leave this empty.",
+    "formConditionTitleAll": "② Condition · all must match",
+    "formAddCondition": "Add condition",
+    "formNoCondition": "No conditions: the action runs whenever the trigger fires.",
+    "formCompareValue": "Compare value",
+    "formNoValue": "No value needed",
+    "formNegate": "Negate",
+    "titleDeleteCond": "Delete condition",
+    "formActionTitleSeq": "③ Action · in order",
+    "formAddAction": "Add action",
+    "titleDeleteAction": "Delete action",
+    "saveLoading": "Saving...",
+    "saveEdit": "Save changes",
+    "saveCreate": "Create rule",
+    "cancel": "Cancel",
+    "helpTitle": "Automation Rule Configuration Guide",
+    "helpIntro": "An automation rule consists of <b>Trigger → Condition → Action</b>. When the trigger fires and <b>all</b> conditions match, the configured actions run <b>in order</b>.",
+    "helpTriggerTitle": "① Trigger",
+    "helpTrig1": "<b>Message</b>: fires when a message is sent in the group; combine with conditions to filter content (e.g. links, keywords).",
+    "helpTrig2": "<b>Member join</b>: fires when a new member joins; often used for auto-welcome or blocklist username interception.",
+    "helpTrig3": "<b>Member leave</b>: fires when a member leaves the group.",
+    "helpTrig4": "<b>Scheduled</b>: fires at a fixed interval or daily time; requires a target group. Often used for broadcasts, morning reports, reminders. No conditions needed.",
+    "helpConditionTitle": "② Condition",
+    "helpConditionDesc": "Checks a field of the message using an operator. Multiple conditions can be added and must <b>all</b> match (AND).",
+    "helpConditionFields": "Fields: message text / caption / username / user ID / first name / last name / message type.",
+    "helpConditionOps": "Operators: contains, equals, regex, starts with, ends with, is empty, is not empty. “Negate” reverses the match.",
+    "helpActionTitle": "③ Action",
+    "helpAct1": "<b>Delete message</b>: deletes the triggering message.",
+    "helpAct2": "<b>Reply</b>: replies to the trigger sender with text (requires reply content).",
+    "helpAct3": "<b>Send to chat</b>: sends a message to the current group (e.g. welcome text).",
+    "helpAct4": "<b>Mute</b>: mutes the trigger sender for a duration (seconds, default 3600).",
+    "helpAct5": "<b>Warn</b>: records a warning (reason optional).",
+    "helpAct6": "<b>Kick</b>: removes the trigger sender from the group (can rejoin).",
+    "helpAct7": "<b>Ban</b>: permanently bans the trigger sender.",
+    "helpActionNote": "Note: “Forward” and “Webhook” are planned features, not yet enabled in this version.",
+    "helpOtherTitle": "Other notes",
+    "helpOther1": "<b>Priority</b>: higher value runs first; among the same trigger type, higher-priority rules are evaluated first.",
+    "helpOther2": "<b>Scope</b>: empty applies to all your bots/groups; selecting a bot limits it to that bot.",
+    "helpOther3": "All actions run in list order; click “Execution Log” on a rule card to view hits and execution.",
+    "helpTemplates": "Quick templates",
+    "helpUse": "Use",
+    "logsTitle": "Execution Log · {name}",
+    "logsEmpty": "No execution records yet",
+    "logsHit": "✅ Hit",
+    "logsMiss": "⚪ Miss",
+    "logsTrigger": "Trigger: {type} · User: {user}",
+    "logsAction": "Action: {action}",
+    "loadFailed": "⚠️ Failed to load rules: ",
+    "loadFailedHint": "Check network or backend service",
+    "nameRequired": "Please enter a rule name",
+    "saveFailed": "⚠️ Save failed: ",
+    "retry": "Please try again later",
+    "confirmDelete": "Delete this rule? This cannot be undone.",
+    "trig": {
+      "message": "On message",
+      "messageDesc": "Evaluate the rule when a new message arrives",
+      "memberJoin": "Member joined",
+      "memberJoinDesc": "Evaluate the rule when a member joins",
+      "memberLeave": "Member left",
+      "memberLeaveDesc": "Evaluate the rule when a member leaves",
+      "scheduled": "Scheduled",
+      "scheduledDesc": "Run on an interval or at a fixed daily time",
+      "callbackQuery": "Callback query",
+      "callbackQueryDesc": "Evaluate the rule when a user clicks an inline button",
+      "editedMessage": "Message edited",
+      "editedMessageDesc": "Evaluate the rule when a message is edited",
+      "poll": "Poll",
+      "pollDesc": "Evaluate when a poll is posted (requires a message hook to capture poll messages)"
+    },
+    "field": {
+      "text": "Message text",
+      "caption": "Media caption",
+      "username": "Username",
+      "userId": "User ID",
+      "firstName": "First name",
+      "lastName": "Last name",
+      "messageType": "Message type",
+      "chatTitle": "Chat title"
+    },
+    "op": {
+      "contains": "Contains",
+      "equals": "Equals",
+      "regex": "Regex",
+      "startsWith": "Starts with",
+      "endsWith": "Ends with",
+      "isEmpty": "Is empty",
+      "isNotEmpty": "Is not empty",
+      "notContains": "Not contains",
+      "notEquals": "Not equals",
+      "greaterThan": "Greater than",
+      "lessThan": "Less than"
+    },
+    "act": {
+      "delete": "Delete message",
+      "deleteDesc": "Delete the message that triggered the rule",
+      "reply": "Reply",
+      "replyDesc": "Reply to the message with fixed text",
+      "sendToChat": "Send to chat",
+      "sendToChatDesc": "Send a message to a specific chat",
+      "mute": "Mute user",
+      "muteDesc": "Restrict the triggering user for a given duration",
+      "warn": "Warn user",
+      "warnDesc": "Record a warning and auto-punish once the threshold is reached",
+      "kick": "Kick user",
+      "kickDesc": "Remove the triggering user from the chat (they can rejoin)",
+      "ban": "Ban user",
+      "banDesc": "Permanently ban the triggering user",
+      "forward": "Forward",
+      "forwardDesc": "Forward the message to another chat",
+      "webhook": "Webhook",
+      "webhookDesc": "Send an HTTP request to a custom URL",
+      "pin": "Pin message",
+      "pinDesc": "Pin the trigger message in the chat",
+      "unpinAll": "Unpin all",
+      "unpinAllDesc": "Remove all pinned messages in the chat",
+      "react": "Add reaction",
+      "reactDesc": "Add an emoji reaction to the trigger message",
+      "unban": "Unban user",
+      "unbanDesc": "Remove the ban on the triggering user",
+      "callApi": "Call external API",
+      "callApiDesc": "Make an HTTP request to an external API and extract response fields into variables for later actions (e.g. reply)"
+    },
+    "cfg": {
+      "replyText": "Reply text",
+      "replyPlaceholder": "Text to reply",
+      "sendText": "Message text",
+      "sendPlaceholder": "Text to send",
+      "muteDuration": "Duration (seconds)",
+      "warnReason": "Reason",
+      "warnReasonDefault": "Violated group rules",
+      "forwardTarget": "Target chat",
+      "forwardPlaceholder": "Chat ID or @username",
+      "webhookUrl": "Webhook URL",
+      "webhookUrlPlaceholder": "https://example.com/hook",
+      "webhookMethod": "Method",
+      "webhookMethodDefault": "POST",
+      "webhookSecret": "Signing secret",
+      "webhookSecretPlaceholder": "HMAC secret (optional)",
+      "webhookBody": "Body template",
+      "webhookBodyPlaceholder": "JSON template, supports '{{message.text}}'",
+      "reactEmoji": "Emoji",
+      "reactEmojiPlaceholder": "e.g. 👍 or 🔥",
+      "unbanNote": "Note",
+      "unbanNotePlaceholder": "Optional unban note",
+      "apiUrl": "URL",
+      "apiUrlPlaceholder": "https://api.example.com/lookup",
+      "apiMethod": "HTTP method",
+      "apiHeaders": "Headers (JSON)",
+      "apiHeadersPlaceholder": "{\"Authorization\":\"Bearer xxx\"}",
+      "apiBody": "Body",
+      "apiBodyPlaceholder": "supports '{{vars.x}}' templates",
+      "apiExtract": "Extract fields (JSON)",
+      "apiExtractPlaceholder": "{\"uid\":\"data.id\",\"name\":\"data.name\"}",
+      "apiTimeout": "Timeout (s)",
+      "apiFollow": "Follow redirects",
+      "apiFail": "Fail on error"
+    },
+    "cond": {
+      "formatWithValue": "{field} {op} \"{value}\"",
+      "formatNoValue": "{field} {op}",
+      "negatePrefix": "NOT "
+    },
+    "actDetail": {
+      "detailText": ": {text}",
+      "detailReason": " ({reason})",
+      "detailDuration": " ({duration}s)",
+      "detailTarget": " → {target}",
+      "detailUrl": " → {url}"
+    },
+    "tmpl": {
+      "advLinkName": "Auto-delete ad links",
+      "advLinkDesc": "Automatically deletes a message when it contains an http link.",
+      "advLinkRuleName": "Auto-delete ad links",
+      "advLinkRuleDesc": "Auto-delete when a message contains a link",
+      "welcomeName": "Auto-welcome new members",
+      "welcomeDesc": "Automatically sends a welcome message when someone joins.",
+      "welcomeRuleName": "Auto-welcome new members",
+      "welcomeRuleDesc": "Send welcome on new member join",
+      "welcomeText": "Welcome to the group 🎉 Please read the rules /rules",
+      "banWordName": "Ban on banned keyword",
+      "banWordDesc": "Bans and warns when a message contains a banned word.",
+      "banWordRuleName": "Ban on banned keyword",
+      "banWordRuleDesc": "Ban and warn when message contains a banned word",
+      "banWordKeyword": "banned-word",
+      "banWordReason": "Posted prohibited content",
+      "linkRemindName": "Link message reminder",
+      "linkRemindDesc": "Replies a reminder (without deleting) when a message contains a link.",
+      "linkRemindRuleName": "Link message reminder",
+      "linkRemindRuleDesc": "Reply reminder when message contains a link",
+      "linkRemindText": "Please do not post external links randomly in the group. Thank you."
+    },
+    "credTitle": "Credential Vault",
+    "credSub": "Store API keys & tokens encrypted; reference them in call_api via '{{credential.name}}'",
+    "credManage": "Manage",
+    "credList": "Your credentials",
+    "credEmpty": "No credentials yet. Create one below to use in call_api.",
+    "credCreate": "Add credential",
+    "credNamePlaceholder": "e.g. openai_key",
+    "credKind": "Type",
+    "credKindSecret": "Secret",
+    "credKindToken": "Token",
+    "credKindPassword": "Password",
+    "credKindApikey": "API Key",
+    "credValuePlaceholder": "Paste the secret value",
+    "credValueHint": "Stored encrypted (AES-256-GCM). Plaintext never leaves the server.",
+    "credDelete": "Delete",
+    "credDeleteConfirm": "Delete this credential? Rules referencing it will fail.",
+    "credRefHint": "Insert a credential reference:",
+    "credNameValueRequired": "Name and value are required",
+    "credCreateFailed": "Create failed: ",
+    "vf.mode": "Editor",
+    "vf.form": "Form",
+    "vf.canvas": "Visual",
+    "vf.trigger": "Trigger",
+    "vf.conditions": "Conditions",
+    "vf.actions": "Actions",
+    "vf.items": "items",
+    "vf.none": "None",
+    "vf.addCondition": "Add condition",
+    "vf.addAction": "Add action",
+    "vf.delete": "Delete",
+    "vf.moveUp": "Move up",
+    "vf.moveDown": "Move down",
+    "vf.selectTrigger": "Trigger type",
+    "vf.selectAction": "Action type",
+    "vf.params": "Parameters",
+    "vf.noParams": "This action has no parameters.",
+    "vf.emptyHint": "Select a node on the canvas to edit its settings.",
+    "vf.triggerHint": "Trigger type can also be set in the form above.",
+    "vf.triggerNodeHint": "Entry point of the rule",
+    "vf.dragHint": "Drag action nodes vertically to reorder the execution sequence.",
+    "vf.compareValue": "Compare value",
+    "vf.negate": "Negate",
+    "m3.onError": "On failure",
+    "m3.onErrorContinue": "Continue with remaining actions (default)",
+    "m3.onErrorStop": "Stop the whole rule",
+    "m3.onErrorHint": "Choose \"Stop\" for prerequisite steps (e.g. an API call whose result later actions depend on).",
+    "m3.onErrorStopBadge": "[stop on failure]",
+    "m3.filtersHint": "Templates support filters: '{{user.name | upper}}', '{{text | trim | default \"N/A\"}}' — available filters: upper / lower / trim / title / len / replace / default. Credential values are always masked in execution logs.",
+    "m4.ifLabel": "Condition",
+    "m4.source": "Value source",
+    "m4.sourceMessage": "Message field",
+    "m4.sourceVar": "Flow variable",
+    "m4.messageField": "Field",
+    "m4.varKey": "Variable name",
+    "m4.varKeyPlaceholder": "e.g. api_status",
+    "m4.operator": "Operator",
+    "m4.compareValue": "Value",
+    "m4.compareValuePlaceholder": "Value to compare",
+    "m4.negate": "Negate (NOT)",
+    "m4.thenLabel": "Then",
+    "m4.elseLabel": "Else",
+    "m4.addAction": "Add",
+    "m4.addBranch": "Add branch",
+    "m4.emptyBranch": "No action yet — this leg is skipped.",
+    "m4.noActionYet": "No action yet. Add at least one so the rule does something.",
+    "m4.maxDepth": "Maximum nesting depth reached — no further branches allowed here.",
+    "m4.totalActions": "{n} actions in total",
+    "m4.totalLabel": "Total actions"
+  },
+  "interaction": {
+    "title": "Command & Menu Studio",
+    "subtitle": "Edit built-in commands, build custom ones, and design button menus",
+    "loading": "Loading...",
+    "validate": "Validate",
+    "save": "Save",
+    "publish": "Publish",
+    "commands": "Commands",
+    "disabled": "off",
+    "noCommands": "No commands yet. Click + to add one.",
+    "inspectorPlaceholder": "Select a command to edit its details and action chain.",
+    "issues": "Validation",
+    "issuePlaceholder": "Run Validate to check the configuration.",
+    "versions": "Versions",
+    "versionPlaceholder": "Publish to create a version.",
+    "addCommand": "Add Command",
+    "addCommandName": "e.g. welcome",
+    "add": "Add",
+    "nameRequired": "Command name is required",
+    "nameInvalid": "Use letters, numbers and underscore only",
+    "nameDuplicate": "A command with this name already exists",
+    "delete": "Delete command",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "toggleEnabled": "Toggle enabled",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "unnamed": "unnamed",
+    "deleteConfirmBody": "Remove /{name} from the draft?",
+    "enabled": "enabled",
+    "params": "Params",
+    "actions": "Actions",
+    "visibility": "Visibility",
+    "inMenu": "Add to Telegram command menu",
+    "inMenuTip": "When ticked, this command appears in the slash-command list users see after typing \"/\" (Telegram setMyCommands). This is NOT the same as the button panel menus on the Menus tab.",
+    "inMenuBadge": "in command menu",
+    "inMenuHint": "This command is part of the Telegram slash-command menu.",
+    "disabledBadge": "disabled",
+    "cmdMenuTitle": "Telegram Command Menu",
+    "cmdMenuHint": "The command list users see when typing \"/\" in chat. Tick \"Add to Telegram command menu\" on the Commands tab to add one.",
+    "cmdMenuEmpty": "No commands in the command menu yet. Go to the Commands tab, pick a command and tick \"Add to Telegram command menu\".",
+    "cmdMenuEditHint": "Open on the Commands tab to edit",
+    "menuConceptHint": "Two kinds of \"menu\" live here: above is the Telegram command menu (the slash-command list, toggled from the Commands tab); below are button panel menus (inline keyboards sent to users) which you create and edit here.",
+    "yes": "yes",
+    "no": "no",
+    "selectToEdit": "Select a command on the left to edit it.",
+    "inspectorComing": "Full editor (params, action chain) arrives in the next step.",
+    "publishProOnly": "Publishing requires the Pro plan. Upgrade to publish.",
+    "rollbackProOnly": "Rollback requires the Pro plan. Upgrade to roll back.",
+    "basic": "Basic Info",
+    "name": "Command name",
+    "enabledLabel": "Enabled",
+    "description": "Description (zh)",
+    "descriptionEn": "Description (EN)",
+    "visAll": "Everyone",
+    "visAdmin": "Admins only",
+    "visMember": "Members only",
+    "visWhitelist": "Whitelist",
+    "paramMode": "Parameter mode",
+    "pmPositional": "Positional",
+    "pmPrompt": "Prompt",
+    "pmNone": "None",
+    "visible": "Visible",
+    "whitelistUsers": "Whitelist user IDs (comma separated)",
+    "rateLimit": "Rate limit",
+    "rlPerUser": "Per user (seconds)",
+    "rlPerChat": "Per chat (seconds)",
+    "rlExceeded": "Rate limit message",
+    "paramsTitle": "Parameters",
+    "addParam": "Add parameter",
+    "noParams": "No parameters yet.",
+    "paramKey": "Key",
+    "paramLabel": "Label (zh)",
+    "paramLabelEn": "Label (EN)",
+    "paramType": "Type",
+    "paramRequired": "Required",
+    "paramPattern": "Pattern (regex)",
+    "paramEnum": "Enum (comma separated)",
+    "paramPrompt": "Prompt text",
+    "actionsTitle": "Action Chain",
+    "validating": "Validating...",
+    "noIssues": "No issues found.",
+    "issueError": "error",
+    "issueWarning": "warning",
+    "versionStatusPublished": "Published",
+    "versionStatusDraft": "Draft",
+    "versionStatusArchived": "Archived",
+    "currentVersion": "current",
+    "versionBy": "by {user}",
+    "rollback": "Rollback",
+    "rollbackConfirm": "Roll back to version {v}? The current draft will be replaced.",
+    "publishing": "Publishing...",
+    "publishHint": "Publishes the draft to this chat's Telegram menu.",
+    "saved": "Saved",
+    "draftLabel": "Draft",
+    "addCommandHint": "Name without slash. Letters, numbers and underscore only.",
+    "menuHint": "Commands marked 'In menu' appear in the Telegram command list.",
+    "scopeHint": "Controls who can trigger this command.",
+    "tabCommands": "Commands",
+    "tabMenus": "Menus & Buttons",
+    "menus": "Button Panel Menus",
+    "addMenu": "Add Menu",
+    "addSubMenu": "Add Submenu",
+    "deleteMenu": "Delete menu",
+    "menuTreeEmpty": "No button panel menus yet. Click \"Add Menu\" to create a root menu.",
+    "menuTitle": "Title (zh)",
+    "menuTitleEn": "Title (EN)",
+    "menuEnabled": "Enabled",
+    "layout": "Layout",
+    "columns": "Columns (1-8)",
+    "pageSize": "Page size",
+    "pagination": "Pagination",
+    "showBack": "Show back button",
+    "showClose": "Show close button",
+    "header": "Header Message",
+    "headerMode": "Mode",
+    "headerText": "Text",
+    "headerModeText": "Plain text",
+    "headerModeRichtext": "Rich text",
+    "headerModeMedia": "Photo / media",
+    "headerModeNone": "Hidden",
+    "parseMode": "Parse mode",
+    "parseModeNone": "None",
+    "parseModeHtml": "HTML",
+    "parseModeMarkdown": "Markdown",
+    "parseModeMarkdownV2": "MarkdownV2",
+    "mediaUrl": "Media URL",
+    "mediaCaption": "Media caption",
+    "rtToolbar": "Rich text toolbar",
+    "rtBold": "Bold",
+    "rtItalic": "Italic",
+    "rtUnderline": "Underline",
+    "rtStrike": "Strikethrough",
+    "rtCode": "Inline code",
+    "rtPre": "Code block",
+    "rtSpoiler": "Spoiler",
+    "rtQuote": "Blockquote",
+    "rtLink": "Insert link",
+    "rtLinkPrompt": "Enter the link URL (http/https)",
+    "rtPreview": "Preview",
+    "rtPreviewEmpty": "Type something to see the preview.",
+    "rtShowPreview": "Show preview",
+    "rtHidePreview": "Hide preview",
+    "rtHint": "Telegram HTML tags: b / i / u / s / code / pre / a / tg-spoiler / blockquote. Parse mode must be HTML.",
+    "access": "Access Control",
+    "deniedText": "Denied text",
+    "onEnter": "On Enter Actions",
+    "buttons": "Buttons",
+    "addButton": "Add Button",
+    "noButtons": "No buttons yet.",
+    "buttonText": "Button text (zh)",
+    "buttonTextEn": "Button text (EN)",
+    "buttonRow": "Row",
+    "buttonCol": "Col",
+    "behavior": "Behavior",
+    "behaviorNavigate": "Navigate to menu",
+    "behaviorRunActions": "Run actions",
+    "behaviorUrl": "Open URL",
+    "behaviorWebApp": "Open Web App",
+    "behaviorShare": "Share (inline query)",
+    "behaviorCommand": "Run command",
+    "commandPick": "Pick command",
+    "commandArgs": "Command arguments",
+    "commandArgsHint": "Same as what you'd type after /command, e.g. alice 18",
+    "cmdReplyMarkup": "Reply keyboard",
+    "cmdReplyMarkupHint": "When triggered, the command can attach an inline keyboard. Reference a panel menu to open it.",
+    "cmdReplyMarkupType": "Keyboard source",
+    "cmdReplyMarkupNone": "None",
+    "cmdReplyMarkupMenu": "Reference menu",
+    "cmdReplyMarkupMenuRef": "Referenced menu",
+    "refByButtonsTitle": "Referenced by these buttons",
+    "refByButtonsNone": "No menu button calls this command yet.",
+    "gotoButton": "Go",
+    "targetMenu": "Target menu",
+    "answerCallbackText": "Callback popup text",
+    "showAlert": "Show as alert",
+    "afterAction": "After actions",
+    "afterStay": "Stay",
+    "afterNavigate": "Navigate",
+    "afterClose": "Close",
+    "mode": "Mode",
+    "modeEdit": "Edit (replace menu)",
+    "modeSend": "Send (new message)",
+    "shareQuery": "Share query",
+    "condition": "Condition (show only if)",
+    "conditionSource": "Source",
+    "conditionKey": "Key",
+    "conditionOperator": "Operator",
+    "conditionValue": "Value",
+    "conditionNegate": "Negate",
+    "preview": "Keyboard Preview",
+    "previewPaginationNote": "Paginated: {n} per page",
+    "backBtn": "Back",
+    "closeBtn": "Close",
+    "moveHint": "Drag to reorder; drag right to nest, left to promote",
+    "movedTo": "Moved",
+    "reparented": "Reparented",
+    "promoted": "Promoted",
+    "selectMenuToEdit": "Select a menu node on the left to edit it.",
+    "commandsTab": "Commands",
+    "menusTab": "Menus",
+    "importCommands": "Import built-in commands",
+    "importCommandsHint": "Pull commands from skills enabled in this chat into the list as menu-override entries (existing entries are never overwritten).",
+    "autoFilledNote": "{count} built-in skill commands were imported automatically so you can edit their text and visibility here. Their behaviour is unchanged. Nothing is applied until you Save and Publish.",
+    "importedCount": "Imported {count} command(s).",
+    "importedNone": "Nothing to import — every built-in command is already in the list.",
+    "dismiss": "Dismiss",
+    "searchCommands": "Search commands",
+    "filterLabel": "Filter commands",
+    "filterAll": "All",
+    "filterCustom": "Custom",
+    "filterBuiltin": "Built-in",
+    "noMatch": "No command matches the current filter.",
+    "menuOnlyBadge": "override",
+    "menuOnlyHint": "Overrides only the menu text and visibility — behaviour still comes from the original skill. Unrelated to whether the command is in the command menu.",
+    "menuOnly": "Menu override only",
+    "menuOnlyOn": "Only the Telegram menu entry is overridden (text, visibility, order). The command still runs its original skill logic.",
+    "menuOnlyOff": "This command is fully custom: the action chain below takes over execution and shadows any built-in command with the same name.",
+    "nameLockedHint": "The name is locked because it is bound to a built-in command. Turn off menu-override mode to rename.",
+    "menuOnlyBehaviorTitle": "Behaviour is provided by the original skill",
+    "menuOnlyBehaviorDesc": "In menu-override mode you only control how the command appears in the Telegram menu. Take over the behaviour to configure parameters and an action chain — the original skill logic will then be replaced.",
+    "menuOnlyTakeOver": "Take over behaviour",
+    "panelsTab": "Schedules & Panel",
+    "panelsTabHint": "Migrated from the legacy command page: multi-instance scheduled tasks and the /menu button panel. New visual menus live in the Menus tab.",
+    "customGroup": "Custom commands",
+    "skillOffBadge": "Skill off",
+    "skillOffHint": "Skill not enabled in this chat — command will not be pushed or executed",
+    "skillOffNoticeTitle": "Skill not enabled in this chat",
+    "skillOffNotice": "This command belongs to a skill that is not enabled in this chat. Even with \"Enabled\" checked above, it will not be pushed to the Telegram command menu and will not run. Enable the skill in the bot’s skill settings first.",
+    "menuButtonTab": "Menu Button",
+    "menuButtonTitle": "Telegram menu button",
+    "menuButtonHint": "This is the button next to the input box in a private chat with your bot. Choose what it opens.",
+    "menuButtonType": "Button type",
+    "menuButtonTypeCommands": "Commands",
+    "menuButtonTypeWebApp": "Web App",
+    "menuButtonTypeDefault": "BotFather default",
+    "menuButtonText": "Button text",
+    "menuButtonTextPlaceholder": "e.g. Open App",
+    "menuButtonTextHint": "1–16 characters.",
+    "menuButtonUrl": "Web App URL",
+    "menuButtonUrlPlaceholder": "https://your-app.example.com",
+    "menuButtonDefaultHint": "Uses the default menu button configured in @BotFather. Nothing is pushed to Telegram for this option.",
+    "menuButtonCommandsHint": "Opens the bot command list (the commands you defined in the Commands tab and published). This is the standard Telegram menu button."
+  }
+}

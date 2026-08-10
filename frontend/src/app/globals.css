@@ -41,3 +41,57 @@ body {
 .stat-bar {
   background: linear-gradient(90deg, #3B82F6, #8B5CF6);
 }
+
+/* Telegram 富文本预览：Tailwind preflight 抹平了语义标签，这里按 Telegram 的渲染效果还原 */
+.tg-rich-preview b,
+.tg-rich-preview strong {
+  font-weight: 700;
+}
+.tg-rich-preview i,
+.tg-rich-preview em {
+  font-style: italic;
+}
+.tg-rich-preview u,
+.tg-rich-preview ins {
+  text-decoration: underline;
+}
+.tg-rich-preview s,
+.tg-rich-preview strike,
+.tg-rich-preview del {
+  text-decoration: line-through;
+}
+.tg-rich-preview a {
+  color: #2563eb;
+  text-decoration: underline;
+}
+.tg-rich-preview code,
+.tg-rich-preview pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 4px;
+}
+.tg-rich-preview code {
+  padding: 0 3px;
+}
+.tg-rich-preview pre {
+  display: block;
+  padding: 6px 8px;
+  margin: 4px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.tg-rich-preview blockquote {
+  display: block;
+  border-left: 3px solid #94a3b8;
+  padding-left: 8px;
+  margin: 4px 0;
+  opacity: 0.9;
+}
+.tg-rich-preview tg-spoiler {
+  background: currentColor;
+  border-radius: 3px;
+  transition: background 0.15s ease;
+}
+.tg-rich-preview tg-spoiler:hover {
+  background: transparent;
+}

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TelegramBotHub 开放 API 文档</title>
+<title>TelegramBotHub Open API Documentation</title>
 <style>
   :root {
     --bg: #0f172a; --panel: #1e293b; --border: #334155;
@@ -38,10 +38,242 @@
   .toc a { color: var(--accent); text-decoration: none; font-size: 14px; }
   .toc li { margin: 4px 0; }
   a { color: var(--accent); }
+  /* language bar */
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+  .topbar .home { font-size: 13px; color: var(--muted); text-decoration: none; }
+  .topbar .home:hover { color: var(--accent); }
+  .langsw { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .langsw button { appearance: none; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; padding: 6px 14px; cursor: pointer; font-family: inherit; transition: background .15s, color .15s; }
+  .langsw button:hover { color: var(--text); }
+  .langsw button[aria-pressed="true"] { background: rgba(56,189,248,.15); color: var(--accent); }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div class="wrap">
+
+<div class="topbar">
+  <a class="home" href="/" id="home-link">&larr; <span id="home-text">Back to TelegramBotHub</span></a>
+  <div class="langsw" role="group" aria-label="Language">
+    <button type="button" id="btn-en" aria-pressed="true">EN</button>
+    <button type="button" id="btn-zh" aria-pressed="false">CN</button>
+  </div>
+</div>
+
+<!-- ==================== ENGLISH ==================== -->
+<div id="doc-en">
+
+<h1>TelegramBotHub Open API</h1>
+<p>Version v1 &middot; Built for two-way integration between enterprise systems (CRM / data platforms / internal IM) and TelegramBotHub: <strong>outbound</strong>, receive group events in real time via event subscriptions (webhooks); <strong>inbound</strong>, manage rules and send messages through the REST API.</p>
+
+<div class="toc">
+<strong style="color:var(--text)">Contents</strong>
+<ul>
+  <li><a href="#auth">1. Authentication (API Key)</a></li>
+  <li><a href="#scopes">2. Scopes</a></li>
+  <li><a href="#endpoints">3. REST Endpoints</a></li>
+  <li><a href="#events">4. Event Subscriptions (Webhook Delivery)</a></li>
+  <li><a href="#signature">5. Signature Verification</a></li>
+  <li><a href="#example">6. Minimal Integration Example</a></li>
+  <li><a href="#errors">7. Error Codes &amp; Rate Limits</a></li>
+</ul>
+</div>
+
+<h2 id="auth">1. Authentication (API Key)</h2>
+<p>Create a key under <strong>Settings &rarr; API Keys</strong> in the console (format <code>tbh_sk_&lt;64-char hex&gt;</code>). <strong>The full key is shown only once at creation time</strong> &mdash; the platform stores only a hash, so keep it safe.</p>
+<p>Send it with every request using either method:</p>
+<pre><code># Option 1: X-API-Key header (recommended)
+curl -H "X-API-Key: tbh_sk_xxxx" https://&lt;your-host&gt;/api/public/bots
+
+# Option 2: Bearer token
+curl -H "Authorization: Bearer tbh_sk_xxxx" https://&lt;your-host&gt;/api/public/bots</code></pre>
+<div class="note">Each API key can have an expiry date and a per-minute rate limit (default 60 req/min, max 600). Revoking a key (delete or disable) takes effect immediately.</div>
+
+<h2 id="scopes">2. Scopes</h2>
+<p>Select the scopes you need when creating a key &mdash; follow the principle of least privilege. If none are selected, the key defaults to <code>read:bots</code> + <code>read:skills</code>.</p>
+<table>
+<tr><th>Scope</th><th>Description</th></tr>
+<tr><td><code>read:bots</code></td><td>Read the bot list and each bot's groups/chats</td></tr>
+<tr><td><code>read:groups</code></td><td>Read all groups you own (across bots)</td></tr>
+<tr><td><code>read:skills</code></td><td>Read the list of available skills</td></tr>
+<tr><td><code>read:rules</code></td><td>Read automation rules</td></tr>
+<tr><td><code>write:rules</code></td><td>Create / toggle / delete automation rules</td></tr>
+<tr><td><code>write:messages</code></td><td>Send messages to groups through a bot</td></tr>
+<tr><td><code>read:subscriptions</code></td><td>Read event subscription configuration</td></tr>
+<tr><td><code>write:subscriptions</code></td><td>Create / update / delete event subscriptions</td></tr>
+</table>
+
+<h2 id="endpoints">3. REST Endpoints</h2>
+<p>Base URL: <code>https://&lt;your-host&gt;/api/public</code>. All requests and responses are JSON (UTF-8).</p>
+
+<h3>3.1 Bots and groups</h3>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/bots</span><span class="scope">read:bots</span>
+<p>List the bots of the current tenant. Returns <code>id / username / name / status / created_at</code>.</p></div>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/bots/:id/chats</span><span class="scope">read:bots</span>
+<p>List the groups/chats a given bot has joined. Returns <code>id (Telegram chat id) / title / type / member_count</code>.</p></div>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/groups</span><span class="scope">read:groups</span>
+<p>List every group you own across all bots (including the owning bot info).</p></div>
+
+<h3>3.2 Skills</h3>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/skills</span><span class="scope">read:skills</span>
+<p>List the platform skill catalog (id / name / description / tier).</p></div>
+
+<h3>3.3 Automation rules</h3>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/rules</span><span class="scope">read:rules</span>
+<p>Query the rule list. Supports <code>?bot_id=</code> / <code>?chat_id=</code> filters.</p></div>
+<div class="endpoint"><span class="method post">POST</span><span class="path">/rules</span><span class="scope">write:rules</span>
+<p>Create a rule. The body matches the console format:</p>
+<pre><code>{
+  "bot_id": "&lt;uuid&gt;",
+  "chat_id": -100123456789,
+  "name": "Keyword auto-reply",
+  "trigger": { "type": "message", "config": { "keywords": ["price"] } },
+  "conditions": [],
+  "actions": [ { "type": "reply", "config": { "text": "Please see the pinned price list" } } ],
+  "enabled": true
+}</code></pre>
+<p>Triggers: <code>message</code> / <code>member_join</code> / <code>member_leave</code> / <code>scheduled</code> (interval or daily). Actions: <code>reply / delete_message / send_to_chat / mute / warn / kick / ban / forward / webhook</code>.</p></div>
+<div class="endpoint"><span class="method post">POST</span><span class="path">/rules/:id/toggle</span><span class="scope">write:rules</span>
+<p>Enable or disable a rule. Body: <code>{"enabled": true}</code></p></div>
+<div class="endpoint"><span class="method del">DELETE</span><span class="path">/rules/:id</span><span class="scope">write:rules</span>
+<p>Delete a rule.</p></div>
+
+<h3>3.4 Sending messages</h3>
+<div class="endpoint"><span class="method post">POST</span><span class="path">/messages</span><span class="scope">write:messages</span>
+<pre><code>{
+  "bot_id": "&lt;uuid&gt;",          // required, must belong to this tenant
+  "chat_id": -100123456789,     // required, the bot must have joined this chat
+  "text": "Hello from ERP",     // required, max 4000 characters
+  "parse_mode": "HTML"          // optional: HTML / MarkdownV2
+}</code></pre>
+<p>On success returns <code>{"ok": true, "message_id": 123}</code>.</p></div>
+
+<h3>3.5 Event subscription management</h3>
+<div class="endpoint"><span class="method get">GET</span><span class="path">/subscriptions</span><span class="scope">read:subscriptions</span>
+<p>List subscriptions (the secret is never echoed back; <code>has_secret</code> is returned instead).</p></div>
+<div class="endpoint"><span class="method post">POST</span><span class="path">/subscriptions</span><span class="scope">write:subscriptions</span>
+<pre><code>{
+  "name": "Sync to CRM",
+  "url": "https://erp.example.com/tbh/webhook",
+  "secret": "your-shared-secret",          // optional, used for HMAC signing
+  "bot_id": "&lt;uuid&gt;",                      // optional, omit = all bots
+  "events": ["member_join", "member_leave", "rule_matched", "message"]
+}</code></pre>
+<p>Up to 10 subscriptions per tenant. The URL must be a public http(s) address (private and loopback addresses are rejected).</p></div>
+<div class="endpoint"><span class="method put">PUT</span><span class="path">/subscriptions/:id</span><span class="scope">write:subscriptions</span>
+<p>Partial update (any of name/url/secret/events/enabled).</p></div>
+<div class="endpoint"><span class="method del">DELETE</span><span class="path">/subscriptions/:id</span><span class="scope">write:subscriptions</span>
+<p>Delete a subscription.</p></div>
+
+<h2 id="events">4. Event Subscriptions (Webhook Delivery)</h2>
+<p>Once a subscription is active, the platform pushes events asynchronously to your URL as <code>POST application/json</code> (5-second timeout). <strong>After 20 consecutive failures the subscription is disabled automatically</strong>; re-enable it from the console or the API once fixed.</p>
+<table>
+<tr><th>Event</th><th>Fires when</th><th>Key fields</th></tr>
+<tr><td><code>member_join</code></td><td>A member joins the group</td><td><code>chat_id, user{id,username,first_name,last_name}</code></td></tr>
+<tr><td><code>member_leave</code></td><td>A member leaves the group</td><td><code>chat_id, user{...}</code></td></tr>
+<tr><td><code>rule_matched</code></td><td>An automation rule matches</td><td><code>chat_id, rule_id, rule_name, action_taken, user, text</code></td></tr>
+<tr><td><code>message</code></td><td>A group message (high volume &mdash; subscribe with care)</td><td><code>chat_id, message_id, text, user</code></td></tr>
+</table>
+<p>Common fields: every payload contains <code>event</code> (event type), <code>bot_id</code> and <code>timestamp</code> (Unix seconds). Example:</p>
+<pre><code>{
+  "event": "member_join",
+  "bot_id": "8b2f...c1",
+  "timestamp": 1753872000,
+  "chat_id": -100123456789,
+  "user": { "id": 123456, "username": "alice", "first_name": "Alice", "last_name": "" }
+}</code></pre>
+
+<h2 id="signature">5. Signature Verification</h2>
+<p>If the subscription has a <code>secret</code>, every delivery carries these headers:</p>
+<pre><code>X-Signature: sha256=&lt;hex(HMAC-SHA256(secret, rawBody))&gt;
+User-Agent: TelegramBotHub-Events/1.0</code></pre>
+<p>Your receiver <strong>must compute the HMAC over the raw request body bytes</strong> (do not parse the JSON and re-serialize it) and compare in constant time. The <code>webhook</code> action of the rule engine uses the same signing scheme.</p>
+
+<h2 id="example">6. Minimal Integration Example</h2>
+<h3>6.1 Node.js (Express) webhook receiver</h3>
+<pre><code>const express = require("express");
+const crypto = require("crypto");
+
+const SECRET = process.env.TBH_SECRET || "your-shared-secret";
+const app = express();
+
+// Important: keep the raw body for signature verification
+app.use(express.json({ verify: (req, _res, buf) =&gt; { req.rawBody = buf; } }));
+
+app.post("/tbh/webhook", (req, res) =&gt; {
+  const sig = req.get("X-Signature") || "";
+  const expect = "sha256=" +
+    crypto.createHmac("sha256", SECRET).update(req.rawBody).digest("hex");
+  if (!sig || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) {
+    return res.status(401).json({ error: "bad signature" });
+  }
+
+  const ev = req.body;
+  switch (ev.event) {
+    case "member_join":
+      console.log(`[join] chat=${ev.chat_id} user=@${ev.user?.username}`);
+      // TODO: write to CRM / open a welcome ticket
+      break;
+    case "rule_matched":
+      console.log(`[rule matched] ${ev.rule_name} -&gt; ${ev.action_taken}`);
+      break;
+    default:
+      console.log("[event]", ev.event, ev);
+  }
+  res.json({ ok: true });   // any 2xx counts as delivered
+});
+
+app.listen(9000, () =&gt; console.log("TBH webhook receiver on :9000"));</code></pre>
+
+<h3>6.2 Python (Flask) webhook receiver</h3>
+<pre><code>import hmac, hashlib, os
+from flask import Flask, request, jsonify
+
+SECRET = os.environ.get("TBH_SECRET", "your-shared-secret").encode()
+app = Flask(__name__)
+
+@app.post("/tbh/webhook")
+def tbh_webhook():
+    raw = request.get_data()          # raw bytes
+    expect = "sha256=" + hmac.new(SECRET, raw, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(request.headers.get("X-Signature", ""), expect):
+        return jsonify(error="bad signature"), 401
+    ev = request.get_json()
+    print("event:", ev.get("event"), ev)
+    return jsonify(ok=True)
+
+app.run(port=9000)</code></pre>
+
+<h3>6.3 Reverse call: send a message to a group from your system</h3>
+<pre><code>curl -X POST https://&lt;your-host&gt;/api/public/messages \
+  -H "X-API-Key: tbh_sk_xxxx" -H "Content-Type: application/json" \
+  -d '{"bot_id":"&lt;uuid&gt;","chat_id":-100123456789,"text":"&lt;b&gt;Ticket #1024 resolved&lt;/b&gt;","parse_mode":"HTML"}'</code></pre>
+
+<h3>6.4 Integration checklist</h3>
+<ol>
+  <li>Deploy the receiver (see 6.1 / 6.2) and expose it over public HTTPS.</li>
+  <li>Create a subscription under <strong>Settings &rarr; Event Subscriptions</strong> in the console, or via <code>POST /subscriptions</code>.</li>
+  <li>Click <strong>Test</strong> (or trigger a real join event) and confirm the receiver prints <code>event: test</code> with a valid signature.</li>
+  <li>Wire it into your CRM / data platform, and size your throughput carefully before subscribing to <code>message</code>.</li>
+</ol>
+
+<h2 id="errors">7. Error Codes &amp; Rate Limits</h2>
+<table>
+<tr><th>HTTP</th><th>Meaning</th><th>What to do</th></tr>
+<tr><td>401</td><td>Key missing / invalid / expired / disabled</td><td>Check the key and its expiry</td></tr>
+<tr><td>403</td><td>Missing the required scope</td><td>Recreate the key with the right scopes</td></tr>
+<tr><td>404</td><td>Resource not found or not owned by this tenant</td><td>Verify the id and its owner</td></tr>
+<tr><td>429</td><td>Per-minute rate limit exceeded</td><td>Back off and retry per the key's rate_limit</td></tr>
+<tr><td>400</td><td>Bad parameters (e.g. text too long, invalid URL)</td><td>Fix according to the <code>error</code> field in the response</td></tr>
+</table>
+<p>All errors use the shape <code>{"error": "description"}</code>. The message language follows the <code>X-Locale</code> request header (<code>en</code> or <code>zh-CN</code>; defaults to English).</p>
+
+<p style="margin-top:48px;border-top:1px solid var(--border);padding-top:16px;font-size:12px;">TelegramBotHub Open API v1 &middot; Questions? Contact your platform administrator.</p>
+
+</div>
+
+<!-- ==================== 中文 ==================== -->
+<div id="doc-zh" hidden>
 
 <h1>TelegramBotHub 开放 API 文档</h1>
 <p>版本 v1 · 适用于企业系统（CRM / 数据平台 / 内部 IM）与 TelegramBotHub 的双向打通：<strong>出方向</strong>通过事件订阅（Webhook）实时接收群事件，<strong>入方向</strong>通过 REST API 管理规则、发送消息。</p>
@@ -59,7 +291,7 @@
 </ul>
 </div>
 
-<h2 id="auth">1. 鉴权（API Key）</h2>
+<h2 data-anchor="auth">1. 鉴权（API Key）</h2>
 <p>在控制台 <strong>设置 → API 密钥</strong> 中创建 Key（格式 <code>tbh_sk_&lt;64位hex&gt;</code>）。<strong>完整 Key 仅在创建时展示一次</strong>，平台只保存哈希，请妥善保管。</p>
 <p>每次请求通过以下任一方式携带：</p>
 <pre><code># 方式一：X-API-Key 头（推荐）
@@ -69,7 +301,7 @@ curl -H "X-API-Key: tbh_sk_xxxx" https://&lt;your-host&gt;/api/public/bots
 curl -H "Authorization: Bearer tbh_sk_xxxx" https://&lt;your-host&gt;/api/public/bots</code></pre>
 <div class="note">API Key 可设置有效期与每分钟限流（默认 60 次/分钟，上限 600）。Key 被吊销（删除/停用）后立即失效。</div>
 
-<h2 id="scopes">2. 权限范围（Scopes）</h2>
+<h2 data-anchor="scopes">2. 权限范围（Scopes）</h2>
 <p>创建 Key 时勾选所需权限，最小授权原则。未勾选默认仅 <code>read:bots</code> + <code>read:skills</code>。</p>
 <table>
 <tr><th>Scope</th><th>说明</th></tr>
@@ -83,7 +315,7 @@ curl -H "Authorization: Bearer tbh_sk_xxxx" https://&lt;your-host&gt;/api/public
 <tr><td><code>write:subscriptions</code></td><td>创建 / 修改 / 删除事件订阅</td></tr>
 </table>
 
-<h2 id="endpoints">3. REST 端点</h2>
+<h2 data-anchor="endpoints">3. REST 端点</h2>
 <p>Base URL：<code>https://&lt;your-host&gt;/api/public</code>，所有请求与响应均为 JSON（UTF-8）。</p>
 
 <h3>3.1 机器人与群组</h3>
@@ -145,7 +377,7 @@ curl -H "Authorization: Bearer tbh_sk_xxxx" https://&lt;your-host&gt;/api/public
 <div class="endpoint"><span class="method del">DELETE</span><span class="path">/subscriptions/:id</span><span class="scope">write:subscriptions</span>
 <p>删除订阅。</p></div>
 
-<h2 id="events">4. 事件订阅（Webhook 推送）</h2>
+<h2 data-anchor="events">4. 事件订阅（Webhook 推送）</h2>
 <p>订阅生效后，平台将事件以 <code>POST application/json</code> 异步推送到你的 URL（5 秒超时）。<strong>连续失败 20 次订阅将自动停用</strong>，修复后可在控制台或 API 重新启用。</p>
 <table>
 <tr><th>事件</th><th>触发时机</th><th>主要字段</th></tr>
@@ -163,13 +395,13 @@ curl -H "Authorization: Bearer tbh_sk_xxxx" https://&lt;your-host&gt;/api/public
   "user": { "id": 123456, "username": "alice", "first_name": "Alice", "last_name": "" }
 }</code></pre>
 
-<h2 id="signature">5. 签名验证</h2>
+<h2 data-anchor="signature">5. 签名验证</h2>
 <p>若订阅配置了 <code>secret</code>，每个推送带请求头：</p>
 <pre><code>X-Signature: sha256=&lt;hex(HMAC-SHA256(secret, rawBody))&gt;
 User-Agent: TelegramBotHub-Events/1.0</code></pre>
 <p>接收端<strong>必须用原始请求体字节</strong>（勿先 JSON 解析再序列化）计算 HMAC 并常量时间比较。规则引擎的 <code>webhook</code> 动作使用相同的签名方式。</p>
 
-<h2 id="example">6. 企业接入最小示例</h2>
+<h2 data-anchor="example">6. 企业接入最小示例</h2>
 <h3>6.1 Node.js（Express）Webhook 接收端</h3>
 <pre><code>const express = require("express");
 const crypto = require("crypto");
@@ -237,7 +469,7 @@ app.run(port=9000)</code></pre>
   <li>按业务接入 CRM / 数据平台，务必对 <code>message</code> 事件做好吞吐评估。</li>
 </ol>
 
-<h2 id="errors">7. 错误码与限流</h2>
+<h2 data-anchor="errors">7. 错误码与限流</h2>
 <table>
 <tr><th>HTTP</th><th>含义</th><th>处理建议</th></tr>
 <tr><td>401</td><td>Key 缺失 / 无效 / 已过期 / 已停用</td><td>检查 Key 与有效期</td></tr>
@@ -246,9 +478,90 @@ app.run(port=9000)</code></pre>
 <tr><td>429</td><td>超出每分钟限流</td><td>按 Key 的 rate_limit 退避重试</td></tr>
 <tr><td>400</td><td>参数错误（如 text 超长、URL 非法）</td><td>参照响应 error 字段修正</td></tr>
 </table>
-<p>错误响应统一为 <code>{"error": "描述"}</code>。</p>
+<p>错误响应统一为 <code>{"error": "描述"}</code>。错误文案语言跟随请求头 <code>X-Locale</code>（<code>en</code> 或 <code>zh-CN</code>，默认英文）。</p>
 
 <p style="margin-top:48px;border-top:1px solid var(--border);padding-top:16px;font-size:12px;">TelegramBotHub Open API v1 · 如有疑问请联系平台管理员</p>
+
 </div>
+
+</div>
+
+<script>
+(function () {
+  var META = {
+    'en':    { lang: 'en',    title: 'TelegramBotHub Open API Documentation', home: 'Back to TelegramBotHub', href: '/' },
+    'zh-CN': { lang: 'zh-CN', title: 'TelegramBotHub 开放 API 文档',          home: '返回 TelegramBotHub',     href: '/CN' }
+  };
+  var elEn = document.getElementById('doc-en');
+  var elZh = document.getElementById('doc-zh');
+  var btnEn = document.getElementById('btn-en');
+  var btnZh = document.getElementById('btn-zh');
+  var homeLink = document.getElementById('home-link');
+  var homeText = document.getElementById('home-text');
+
+  function readCookie(name) {
+    var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+  function writeCookie(name, value) {
+    document.cookie = name + '=' + encodeURIComponent(value) + '; path=/; max-age=31536000; samesite=lax';
+  }
+  function normalize(v) {
+    if (!v) return '';
+    v = String(v);
+    if (/^zh/i.test(v)) return 'zh-CN';
+    if (/^en/i.test(v)) return 'en';
+    return '';
+  }
+  function apply(locale, persist) {
+    var meta = META[locale] || META.en;
+    var zh = locale === 'zh-CN';
+    elZh.hidden = !zh;
+    elEn.hidden = zh;
+    btnZh.setAttribute('aria-pressed', zh ? 'true' : 'false');
+    btnEn.setAttribute('aria-pressed', zh ? 'false' : 'true');
+    document.documentElement.lang = meta.lang;
+    document.title = meta.title;
+    homeText.textContent = meta.home;
+    homeLink.href = meta.href;
+    if (persist) writeCookie('NEXT_LOCALE', locale);
+    if (location.hash) {
+      var target = findAnchor(location.hash.slice(1));
+      if (target) target.scrollIntoView();
+    }
+  }
+
+  function findAnchor(id) {
+    if (!id) return null;
+    var container = elZh.hidden ? elEn : elZh;
+    var byId = container.querySelector('[id="' + id + '"]');
+    if (byId) return byId;
+    return container.querySelector('[data-anchor="' + id + '"]');
+  }
+
+  // Priority: ?lang= query > NEXT_LOCALE cookie > browser language > English
+  var qs = new URLSearchParams(location.search);
+  var initial = normalize(qs.get('lang')) ||
+                normalize(readCookie('NEXT_LOCALE')) ||
+                normalize(navigator.language) ||
+                'en';
+  apply(initial, false);
+
+  btnEn.addEventListener('click', function () { apply('en', true); });
+  btnZh.addEventListener('click', function () { apply('zh-CN', true); });
+
+  // In-page anchors must resolve inside the currently visible language block
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a) return;
+    var id = a.getAttribute('href').slice(1);
+    var target = findAnchor(id);
+    if (!target) return;
+    e.preventDefault();
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (history.replaceState) history.replaceState(null, '', '#' + id);
+  });
+})();
+</script>
 </body>
 </html>

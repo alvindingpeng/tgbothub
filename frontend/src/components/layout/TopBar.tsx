@@ -1,8 +1,10 @@
 'use client';
 
 import { LogOut, Plus } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useRouter } from '@/i18n/navigation';
 import { logout } from '@/lib/api';
+import LangDropdown from './LangDropdown';
 
 interface TopBarProps {
   title: string;
@@ -12,6 +14,7 @@ interface TopBarProps {
 
 export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
   const router = useRouter();
+  const t = useTranslations('topbar');
 
   const handleLogout = async () => {
     try {
@@ -32,7 +35,7 @@ export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
       <div className="flex items-center gap-3">
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-tertiary">
           <div className="w-2 h-2 rounded-full pulse-dot bg-success" />
-          <span className="text-xs font-medium">全部在线</span>
+          <span className="text-xs font-medium">{t('allOnline')}</span>
         </div>
         {onAddBot && (
           <button
@@ -40,9 +43,10 @@ export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
             className="px-4 py-2 rounded-lg text-sm font-semibold text-white flex items-center gap-2 bg-accent hover:bg-accent-hover transition-colors"
           >
             <Plus className="w-4 h-4" />
-            添加机器人
+            {t('addBot')}
           </button>
         )}
+        <LangDropdown />
         <div
           className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold"
           style={{ background: 'linear-gradient(135deg, #3B82F6, #8B5CF6)', color: 'white' }}
@@ -53,8 +57,8 @@ export default function TopBar({ title, subtitle, onAddBot }: TopBarProps) {
           type="button"
           onClick={handleLogout}
           className="w-9 h-9 rounded-lg flex items-center justify-center text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors"
-          title="退出登录"
-          aria-label="退出登录"
+          title={t('logout')}
+          aria-label={t('logout')}
         >
           <LogOut className="w-4 h-4" />
         </button>

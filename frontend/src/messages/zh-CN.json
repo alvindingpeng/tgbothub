@@ -1,0 +1,2301 @@
+{
+  "meta": {
+    "title": "TelegramBotHub — Telegram 机器人管理与群管平台",
+    "description": "一站式管理多个 Telegram 机器人与群组：内置群管技能（防刷、入群验证、欢迎语）、可视化自动化规则、开放 API 与多节点部署。"
+  },
+  "lang": {
+    "switchLanguage": "语言"
+  },
+  "common": {
+    "loading": "加载中...",
+    "dashboard": "仪表盘",
+    "save": "保存",
+    "saving": "保存中...",
+    "cancel": "取消",
+    "confirm": "确认",
+    "delete": "删除",
+    "edit": "编辑",
+    "create": "创建",
+    "close": "关闭",
+    "back": "返回",
+    "search": "搜索",
+    "refresh": "刷新",
+    "enable": "启用",
+    "disable": "停用",
+    "enabled": "已启用",
+    "disabled": "已停用",
+    "yes": "是",
+    "no": "否",
+    "empty": "暂无数据",
+    "loadFailed": "加载失败",
+    "saveFailed": "保存失败",
+    "saved": "已保存",
+    "unknown": "未知",
+    "actions": "操作",
+    "status": "状态",
+    "name": "名称",
+    "type": "类型",
+    "createdAt": "创建时间",
+    "updatedAt": "更新时间",
+    "optional": "选填",
+    "required": "必填",
+    "all": "全部",
+    "online": "在线",
+    "offline": "离线",
+    "running": "运行中",
+    "stopped": "已停止",
+    "unlimited": "不限",
+    "processing": "处理中..."
+  },
+  "notFound": {
+    "title": "页面不存在",
+    "description": "你访问的页面不存在或已被移动。",
+    "backHome": "返回首页"
+  },
+  "topbar": {
+    "allOnline": "全部在线",
+    "addBot": "添加机器人",
+    "logout": "退出登录"
+  },
+  "nav": {
+    "section": {
+      "overview": "总览",
+      "configuration": "配置",
+      "operations": "运营",
+      "administration": "管理"
+    },
+    "item": {
+      "bots": "Bot 总览",
+      "groups": "群组管理",
+      "skills": "技能商店",
+      "automation": "自动化规则",
+      "analytics": "数据分析",
+      "profile": "用户中心",
+      "settings": "设置",
+      "admin": "管理后台"
+    },
+    "selectBot": "选择机器人",
+    "noBots": "暂无机器人",
+    "manageAllBots": "管理所有机器人",
+    "upgradeTitle": "升级到 Pro",
+    "upgradeDesc": "解锁高级技能、数据分析与更多群组额度",
+    "upgradeCta": "立即升级"
+  },
+  "login": {
+    "brandTagline": "智能 Telegram 群组管理平台",
+    "brandSubline": "积木式技能组合 · 一键配置 · 即插即用",
+    "signIn": "登录",
+    "signUp": "注册",
+    "signInSubtitle": "登录你的 TelegramBotHub 控制台",
+    "signUpSubtitle": "创建新账户开始使用",
+    "nameLabel": "用户名",
+    "emailLabel": "邮箱",
+    "passwordLabel": "密码",
+    "namePlaceholder": "输入你的用户名",
+    "emailPlaceholder": "输入你的邮箱",
+    "passwordPlaceholder": "输入你的密码",
+    "processing": "处理中...",
+    "noAccount": "没有账户？",
+    "haveAccount": "已有账户？",
+    "submitFailed": "操作失败，请重试"
+  },
+  "groups": {
+    "title": "群组管理",
+    "subtitle": "共 {count} 个群组",
+    "emptyTitle": "暂无群组数据",
+    "emptyHint": "请先在机器人管理中添加 Bot 并加入群组",
+    "goToBots": "前往 Bot 管理",
+    "colName": "群组名称",
+    "colType": "类型",
+    "colMembers": "成员数",
+    "colBot": "所属 Bot",
+    "typeSupergroup": "超级群组",
+    "typeGroup": "群组",
+    "configureSkills": "配置技能"
+  },
+  "bots": {
+    "title": "机器人管理",
+    "subtitle": "管理你的 Telegram 机器人",
+    "addBot": "添加机器人",
+    "addFirst": "添加第一个机器人",
+    "loadFailed": "加载机器人列表失败",
+    "timeout": "请求超时，请检查网络连接",
+    "networkError": "网络错误：{detail}",
+    "createFailed": "创建失败，请检查 Token 是否正确",
+    "colGroups": "群组数",
+    "colMessages": "消息量",
+    "paused": "已暂停",
+    "viewDetail": "查看详情",
+    "pause": "暂停",
+    "start": "启动",
+    "tokenPlaceholder": "从 @BotFather 获取的 Token",
+    "nameOptional": "名称（可选）",
+    "namePlaceholder": "机器人的显示名称",
+    "creating": "创建中..."
+  },
+  "skills": {
+    "title": "技能商店",
+    "subtitle": "选择技能，为你的机器人赋能",
+    "loadFailed": "加载技能列表失败",
+    "empty": "暂无可用技能",
+    "commandCount": "{count} 个命令",
+    "category": {
+      "all": "全部",
+      "moderation": "群管理",
+      "member": "成员管理",
+      "content": "内容控制",
+      "engagement": "互动增强",
+      "analytics": "数据分析",
+      "advanced": "高级工具"
+    }
+  },
+  "upgrade": {
+    "title": "升级方案",
+    "subtitle": "选择适合你的会员等级，解锁更多功能",
+    "plan": {
+      "free": "免费版",
+      "pro": "专业版",
+      "enterprise": "企业版",
+      "trial": "试用版",
+      "silver": "白银版",
+      "gold": "黄金版"
+    },
+    "currentPlan": "当前方案",
+    "upgradeTo": "升级到 {plan}",
+    "orderCreated": "订单已创建",
+    "orderCreatedHint": "支付确认后将自动升级到 <strong>{plan}</strong> 等级",
+    "orderCreatedDetail": "订单已创建（{period}），等待 {channel} 支付回调确认。订单号：{orderId}",
+    "gotIt": "知道了",
+    "upgradeFailed": "升级失败",
+    "perMonth": "/月",
+    "perYear": "/年",
+    "monthly": "月付",
+    "yearly": "年付",
+    "botLimit": "Bot 上限：{value} 个",
+    "groupLimit": "群组上限：{value} 个",
+    "aiAssistant": "AI 助手：{value}",
+    "included": "已包含",
+    "allSkills": "全部 {count} 个技能",
+    "confirmUpgrade": "确认升级",
+    "billingPeriod": "付费周期",
+    "targetPlan": "升级方案",
+    "price": "费用",
+    "validity": "有效期",
+    "validityHint": "支付成功后 +{days} 天（同等级续费自动顺延）",
+    "choosePayment": "选择支付方式",
+    "payNow": "确认支付 ¥{amount}"
+  },
+  "payment": {
+    "channel": {
+      "alipay": "支付宝",
+      "wechat": "微信支付",
+      "creditcard": "信用卡 (Stripe)",
+      "paypal": "PayPal"
+    },
+    "desc": {
+      "alipay": "支付宝开放平台（电脑网站 / 手机网站 / APP 支付）。",
+      "wechat": "微信支付商户平台（JSAPI / Native / H5 支付）。",
+      "creditcard": "通过 Stripe 等收单机构接入信用卡 / 借记卡支付。",
+      "paypal": "PayPal 在线支付（国际信用卡 / 账户余额）。"
+    },
+    "callbackHint": {
+      "alipay": "支付宝异步通知 POST 到 /api/payment/callback/alipay，需在开放平台配置通知地址。",
+      "wechat": "微信支付结果通知 POST 到 /api/payment/callback/wechat，需在商户平台配置 APIv2/APIv3 密钥。",
+      "creditcard": "Stripe Webhook 事件 POST 到 /api/payment/callback/creditcard，携带 Stripe-Signature 头。",
+      "paypal": "PayPal Webhook 事件 POST 到 /api/payment/callback/paypal。"
+    },
+    "field": {
+      "alipay": {
+        "app_id": {
+          "label": "应用ID (AppID)",
+          "hint": ""
+        },
+        "app_private_key": {
+          "label": "应用私钥 (RSA2)",
+          "hint": "应用公钥证书对应的应用私钥，需保留换行。"
+        },
+        "alipay_public_key": {
+          "label": "支付宝公钥",
+          "hint": "开放平台「支付宝公钥」，用于异步通知验签。"
+        },
+        "gateway": {
+          "label": "网关地址",
+          "hint": "沙箱环境为 https://openapi.alipaydev.com/gateway.do"
+        },
+        "webhook_secret": {
+          "label": "异步通知签名密钥",
+          "hint": "用于校验 /callback/alipay 通知的 HMAC 密钥（建议配置）。"
+        }
+      },
+      "wechat": {
+        "app_id": {
+          "label": "公众号 / 小程序 AppID",
+          "hint": ""
+        },
+        "mch_id": {
+          "label": "商户号 (MchID)",
+          "hint": ""
+        },
+        "api_key": {
+          "label": "APIv2 密钥",
+          "hint": "商户平台「APIv2 密钥」。"
+        },
+        "api_v3_key": {
+          "label": "APIv3 密钥",
+          "hint": "商户平台「APIv3 密钥」（32 位）。"
+        },
+        "apiclient_key": {
+          "label": "证书私钥 (apiclient_key.pem)",
+          "hint": "商户证书私钥文件内容。"
+        },
+        "webhook_secret": {
+          "label": "支付通知签名密钥",
+          "hint": "用于校验 /callback/wechat 通知。"
+        }
+      },
+      "creditcard": {
+        "api_key": {
+          "label": "Secret Key",
+          "hint": "服务端密钥，切勿暴露到前端。"
+        },
+        "publishable_key": {
+          "label": "Publishable Key",
+          "hint": "前端可安全使用的公开密钥。"
+        },
+        "webhook_secret": {
+          "label": "Webhook Signing Secret",
+          "hint": "Stripe Webhook 签名密钥（whsec_xxx）。"
+        }
+      },
+      "paypal": {
+        "client_id": {
+          "label": "Client ID",
+          "hint": ""
+        },
+        "client_secret": {
+          "label": "Client Secret",
+          "hint": "PayPal 应用密钥。"
+        },
+        "mode": {
+          "label": "运行模式",
+          "hint": "sandbox 为沙箱测试，live 为生产环境。"
+        },
+        "webhook_id": {
+          "label": "Webhook ID",
+          "hint": "PayPal Webhook 的 ID，用于事件校验。"
+        }
+      }
+    }
+  },
+  "profile": {
+    "title": "用户中心",
+    "subtitle": "管理你的账户信息",
+    "roleAdmin": "管理员",
+    "roleUser": "普通用户",
+    "expiresOn": "{date} 到期",
+    "lifetime": "长期有效",
+    "usage": "使用情况",
+    "botCount": "Bot 数量",
+    "chatCount": "群组数量",
+    "totalMessages": "消息总量",
+    "todayApi": "今日 API 调用",
+    "monthApi": "本月 API 调用",
+    "scheduledTasks": "定时消息任务",
+    "todayScheduledSends": "今日定时发送",
+    "aiAssistant": "AI 助手权益",
+    "aiNone": "不含",
+    "freeHint": "试用版有 Bot 和群组数量限制",
+    "upgradeCta": "升级方案",
+    "profileSection": "个人资料",
+    "name": "名称",
+    "email": "邮箱",
+    "timezone": "基准时区",
+    "timezoneHint": "用于定时类技能（定时规则、定时消息）按你的本地时间触发，保障不同地区用户差异。默认自动识别为 {tz}。",
+    "save": "保存修改",
+    "passwordSection": "修改密码",
+    "currentPassword": "当前密码",
+    "newPassword": "新密码",
+    "changing": "修改中...",
+    "fillAll": "请填写完整",
+    "pwdChanged": "密码已修改",
+    "changeFailed": "修改失败",
+    "noChanges": "没有需要修改的项",
+    "profileUpdated": "资料已更新"
+  },
+  "analytics": {
+    "title": "数据分析",
+    "subtitle": "群组活跃度 · 成员增长 · 拦截统计",
+    "source": "数据来源：已接入后端 /api/dashboard 实时统计",
+    "noData": "暂无数据",
+    "loadError": "加载分析数据失败：",
+    "checkNetwork": "请检查网络或后端服务",
+    "kpiActiveBots": "活跃 Bot",
+    "kpiTotalChats": "总群组",
+    "kpiTodayMessages": "今日消息",
+    "kpiTodayBlocked": "今日拦截",
+    "chartTrendTitle": "消息活跃度趋势",
+    "chartTrendDesc": "近 14 天正常消息与拦截消息量",
+    "chartBotStatusTitle": "Bot 在线状态",
+    "chartBotStatusDesc": "在线 / 离线 Bot 分布",
+    "chartBlockRatioTitle": "消息拦截占比",
+    "chartBlockRatioDesc": "近 14 天正常 vs 拦截",
+    "chartChatDistTitle": "各 Bot 群组分布",
+    "chartChatDistDesc": "按 Bot 统计管理的群组数（Top 8）",
+    "seriesNormal": "正常消息",
+    "seriesBlocked": "已拦截",
+    "legendChats": "群组数",
+    "recentActivity": "最近活动",
+    "noActivity": "暂无活动记录",
+    "unknownUser": "未知用户",
+    "skillLabel": "技能"
+  },
+  "home": {
+    "brandTagline": "多 Bot 灵活运营平台",
+    "loginConsole": "登录控制台",
+    "nav": {
+      "value": "价值主张",
+      "store": "技能商店",
+      "features": "功能亮点",
+      "how": "操作流程",
+      "scenarios": "使用场景",
+      "developer": "开放平台",
+      "diff": "差异化",
+      "plans": "会员"
+    },
+    "hero": {
+      "badge": "面向 Telegram 社群的灵活运营系统",
+      "title": "从技能商店挑模块，几分钟搭好你的专属运营机器人",
+      "desc": "TelegramBotHub 把技能商店、可视化自动化、富媒体推送与 AI 助手集成到一个后台。从商店挑模块、自由组合，让每个机器人都刚好长成你需要的样子。",
+      "ctaPrimary": "免费开始使用",
+      "ctaSecondary": "逛逛技能商店"
+    },
+    "highlights": [
+      {
+        "label": "技能商店",
+        "value": "28 模块 / 自由组合"
+      },
+      {
+        "label": "多 Bot 统管",
+        "value": "一套后台"
+      },
+      {
+        "label": "开放 API + Webhook",
+        "value": "打通企业系统"
+      }
+    ],
+    "demo": {
+      "groupName": "我的运营社群",
+      "memberStatus": "成员在线 · Bot 运行中",
+      "running": "运行中",
+      "footer": "技能按需组合 · 自动欢迎 · 广告拦截 · AI 答疑 实时进行中",
+      "messages": [
+        {
+          "type": "system",
+          "text": "Alice 加入了「我的运营社群」"
+        },
+        {
+          "type": "bot",
+          "text": "👋 欢迎 Alice！发送 /checkin 完成今日签到领取积分～"
+        },
+        {
+          "type": "user",
+          "text": "签到"
+        },
+        {
+          "type": "bot",
+          "text": "✅ 签到成功，+10 积分 · 连续 3 天 🔥"
+        },
+        {
+          "type": "bot",
+          "media": true,
+          "text": "📢 今日精选图文已送达群组"
+        },
+        {
+          "type": "bot",
+          "text": "🚫 已自动移除一条广告消息"
+        },
+        {
+          "type": "user",
+          "text": "今天美元汇率多少？"
+        },
+        {
+          "type": "bot",
+          "text": "💡 当前 USD/CNY ≈ 7.23，较昨日 ↑0.4%"
+        }
+      ]
+    },
+    "value": {
+      "eyebrow": "核心价值主张",
+      "heading": "我们解决的不是「怎么建一个 Bot」，而是「怎么把 Bot 当成业务来运营」",
+      "summaryLabel": "一句话总结：",
+      "summary": "TelegramBotHub = BotFather（建机器人）+ 群管后台（管群组）+ 规则引擎（自动化）+ 技能商店（扩展能力）+ 会员系统（变现）+ 开放 API（接入企业系统）——全都装进一个你说了算的控制台。",
+      "items": [
+        {
+          "title": "集中运营，告别散兵游勇",
+          "description": "多个 Bot、多个群组统一在一个控制台；权限、配置、数据、计费全部集中，运营者不再在十几个聊天窗口间来回切换。"
+        },
+        {
+          "title": "可视化配置，零代码上手",
+          "description": "技能开关、命令面板、定时任务、自动化规则全部表单化。会填表就会用，运营团队当天即可投产。"
+        },
+        {
+          "title": "可插拔技能 + 规则引擎",
+          "description": "群管、互动、内容、信息、AI 五大类技能自由组合；用「触发—条件—动作」编排无代码自动化，替代重复人工操作。"
+        },
+        {
+          "title": "内置会员变现",
+          "description": "免费 / 专业 / 企业三档套餐、配额与用量计量开箱即用，支持付费升级与订单管理，直接把流量转化为收入。"
+        },
+        {
+          "title": "数据安全与私有化",
+          "description": "机器人令牌 AES-256 加密存储、多租户隔离、审计日志；支持私有化部署，数据完全自持。"
+        },
+        {
+          "title": "高可用与水平扩展",
+          "description": "每个机器人独立进程、心跳监控、异常自动重启；调度器多实例部署由分布式锁协调，定时任务永远只触发一次。"
+        },
+        {
+          "title": "开放集成，不做数据孤岛",
+          "description": "开放 API + API Key 按 scope 授权，机器人、群组、规则、消息发送都能被你的 CRM、工单、BI 系统直接调用。"
+        }
+      ]
+    },
+    "store": {
+      "eyebrow": "技能商店",
+      "heading": "像搭积木一样，组合你的专属 Bot",
+      "desc": "不用写代码，从技能商店挑选模块，按需开启、自由组合。只为你真正用到的能力做配置，并随时在商店中增删——灵活、可扩展，从小群到社群矩阵都能适配。",
+      "badge": "全部 28 个技能 · 123 命令，随时增删、配置即时生效"
+    },
+    "capabilities": {
+      "eyebrow": "平台核心能力",
+      "heading": "支撑技能灵活组合的底层引擎",
+      "desc": "技能商店之上是统一的多 Bot 后台与自动化、富媒体、AI 能力，再向外开放 API 与事件订阅——让你组合出的每个 Bot 都稳定、好用、能接进现有业务系统。",
+      "items": [
+        {
+          "title": "多 Bot 统一后台",
+          "description": "一个后台同时管理你名下的多个 Telegram 机器人与群组，运行状态、技能分配与成员互动集中掌控。"
+        },
+        {
+          "title": "可视化自动化规则",
+          "description": "用「如果……就……」配置触发器→条件→动作，无需写代码。内置广告删除、新成员欢迎、关键词封禁等模板。"
+        },
+        {
+          "title": "富媒体消息推送",
+          "description": "文本、图片、视频、附件可组合发送，并支持定时推送到群组，让内容分发更生动。"
+        },
+        {
+          "title": "AI 智能助手",
+          "description": "按会员等级开放 GPT-4o 能力，7×24 自动应答群内提问、生成文案与摘要。"
+        },
+        {
+          "title": "开放 API 与事件订阅",
+          "description": "用 API Key 调用机器人、群组、规则与消息发送；群内事件通过带签名的 Webhook 实时推送给你的系统。"
+        },
+        {
+          "title": "稳定调度与水平扩展",
+          "description": "定时任务由分布式锁协调，多实例部署也只触发一次；进程心跳自愈，业务量增长直接加机器。"
+        }
+      ]
+    },
+    "features": {
+      "eyebrow": "主要功能亮点与优势",
+      "heading": "把「运营」真正交还给业务，而不是交给开发",
+      "desc": "从命令级多实例到内置会员变现，每一项能力都为「低门槛、可成长、可商业化」而设计。",
+      "whyTitle": "为什么这些能力重要",
+      "cards": [
+        {
+          "title": "命令与多实例：把功能用「表单」管起来",
+          "points": [
+            "可视化命令面板：每个命令自带参数 Schema，前端自动渲染表单，告别记忆命令语法。",
+            "多实例能力：如「定时消息」可在同一群组配置多条独立规则（早报、整点提醒、喝水提醒……），互不冲突。",
+            "按钮面板：为群组配置快捷按钮菜单，普通成员也能一键触发。",
+            "权限分层：「所有人可用 / 仅管理员」精确控制，命令仅在已启用对应技能的群组执行。"
+          ]
+        },
+        {
+          "title": "会员与变现：套餐即产品",
+          "points": [
+            "三档套餐与配额在后台可视化配置，可随时调整并即时生效。",
+            "配额超限（如每日发送次数）时系统自动跳过并顺延，不会刷屏。",
+            "用量可计量、可审计，便于按量收费或按档订阅。",
+            "支持支付宝、微信、信用卡、PayPal 多种支付与月付 / 年付。"
+          ]
+        },
+        {
+          "title": "开放 API 与事件订阅：双向打通企业系统",
+          "points": [
+            "开放 API：机器人、群组、技能、自动化规则、消息发送全部可编程调用。",
+            "API Key 按 scope 最小授权（read:bots、write:messages 等 8 类），可随时吊销、带频率限制。",
+            "事件订阅：入群、退群、规则命中、群消息实时 Webhook 推送到你的系统。",
+            "推送带 HMAC-SHA256 签名可验真，失败自动重试并在持续异常时自动停用，避免打爆下游。"
+          ]
+        }
+      ],
+      "advantages": [
+        "零代码表单化运营，会填表就会用，当天即可投产。",
+        "命令多实例互不串台，同一群组多条规则独立运行。",
+        "配额超限自动跳过不刷屏，会员体验不被打扰。",
+        "令牌 AES-256 加密 + 多租户隔离，数据安全自持。",
+        "开放 API + API Key，按 scope 授权打通企业系统。",
+        "Webhook 事件订阅带签名校验，群内动态实时同步业务系统。",
+        "多实例部署由分布式锁协调，定时任务不重复、不漏发。",
+        "高可用进程监控与自愈，单 Bot 异常不波及其他。"
+      ]
+    },
+    "how": {
+      "eyebrow": "操作流程",
+      "heading": "四步上手，几分钟跑通你的第一个组合 Bot",
+      "steps": [
+        {
+          "title": "接入你的多个 Bot",
+          "description": "填入机器人 Token，1 分钟上线，多个 Bot 进入同一套后台。"
+        },
+        {
+          "title": "从技能商店选模块",
+          "description": "按需开启签到、欢迎、群管、AI 助手等模块，免开发、自由组合。"
+        },
+        {
+          "title": "配置自动化规则",
+          "description": "拖选触发器与动作，把欢迎、清理广告、定时推送交给系统自动跑。"
+        },
+        {
+          "title": "升级会员解锁更多",
+          "description": "升级专业版 / 企业版，解锁高级技能、更高额度与更强 AI 模型。"
+        }
+      ]
+    },
+    "scenarios": {
+      "eyebrow": "使用场景",
+      "heading": "不同角色，都能按需组合出顺手的玩法",
+      "items": [
+        {
+          "title": "社群运营官",
+          "description": "新成员自动欢迎、违规广告自动清理、敏感词自动封禁，群秩序零值守维护。"
+        },
+        {
+          "title": "粉丝社群主",
+          "description": "每日签到打卡 + 积分奖励 + 抽奖互动，持续激活成员、沉淀活跃氛围。"
+        },
+        {
+          "title": "内容创作者",
+          "description": "定时把图文、视频、附件推送到群组，稳定输出、规律触达粉丝。"
+        },
+        {
+          "title": "客服与社群团队",
+          "description": "AI 助手 7×24 自动答疑，汇率、天气、翻译等查询即时响应。"
+        }
+      ]
+    },
+    "developer": {
+      "eyebrow": "开放平台",
+      "heading": "你的社群数据，能自由流进自己的系统",
+      "desc": "对外「可调用」，对内「可接收」。用 API Key 主动调用平台能力，用 Webhook 事件订阅实时接收群内动态——CRM、工单、BI、企业微信都能几十行代码打通。",
+      "apiTitle": "主动调用：开放 API",
+      "apiSubtitle": "用一个 API Key 把消息推进群里",
+      "apiPoints": [
+        "机器人 / 群组 / 技能 / 自动化规则 / 消息发送均可编程调用",
+        "API Key 按 scope 最小授权，可随时吊销并带频率限制"
+      ],
+      "webhookTitle": "被动接收：事件订阅",
+      "webhookSubtitle": "群内发生了什么，你的系统第一时间知道",
+      "webhookPoints": [
+        "支持入群、退群、规则命中、群消息四类事件，按需订阅",
+        "HMAC-SHA256 签名可验真，持续失败自动停用保护下游"
+      ],
+      "ctaNoteBold": "在控制台「设置」中一键生成 API Key 与事件订阅",
+      "ctaNoteRest": "，无需申请、无需工单，创建即用。",
+      "docsBtn": "查看开放 API 文档"
+    },
+    "plans": {
+      "eyebrow": "会员方案",
+      "heading": "按需求成长，只为用到的能力付费",
+      "desc": "支持支付宝、微信支付、信用卡与 PayPal 多种支付方式，月付 / 年付灵活选择。",
+      "loginBtn": "登录查看权益",
+      "recommended": "推荐",
+      "choose": "选择{name}",
+      "items": [
+        {
+          "name": "免费版",
+          "price": "0 元起",
+          "description": "适合个人验证单个机器人与基础群管理。",
+          "items": [
+            "核心技能免费试用",
+            "基础自动化规则",
+            "基础 Bot 接入"
+          ],
+          "highlight": false
+        },
+        {
+          "name": "专业版",
+          "price": "团队升级",
+          "description": "适合小团队同时运营多个群组与机器人。",
+          "items": [
+            "全部高级技能开放",
+            "多 Bot 与群组管理",
+            "AI 助手（GPT-4o-mini）",
+            "更高发送与配额"
+          ],
+          "highlight": true
+        },
+        {
+          "name": "企业版",
+          "price": "规模化商业",
+          "description": "适合代理、社群矩阵与付费机器人服务。",
+          "items": [
+            "企业级技能与配额",
+            "AI 助手（GPT-4o）",
+            "开放 API + Webhook 事件订阅",
+            "优先支持与定制能力"
+          ],
+          "highlight": false
+        }
+      ]
+    },
+    "diff": {
+      "eyebrow": "差异化对比",
+      "heading": "为什么是 TelegramBotHub，而不是其他方案",
+      "desc": "我们不与单一功能的群管机器人竞争，而是提供「平台 + 生态 + 商业化」的完整能力。",
+      "colDim": "能力维度",
+      "colA": "BotFather（官方）",
+      "colB": "第三方群管机器人",
+      "colC": "完全自研",
+      "summaryLabel": "差异点一句话：",
+      "summaryA": "第三方群管机器人「功能固定、数据在别人那、没法变现」；自研「灵活但要养团队」；BotFather「只能生 Bot 不能运营」。",
+      "summaryB": "TelegramBotHub 让你用「表单化低门槛」获得「平台级能力 + 数据自持 + 商业化闭环」。",
+      "rows": [
+        {
+          "dim": "统一多机器人 / 多群组管理",
+          "tbh": "一个控制台",
+          "a": "仅建单 Bot",
+          "b": "单 Bot 视角",
+          "c": "需自建"
+        },
+        {
+          "dim": "可视化 Web 控制台",
+          "tbh": "有",
+          "a": "仅对话式",
+          "b": "有限",
+          "c": "高成本自研"
+        },
+        {
+          "dim": "技能 / 插件生态",
+          "tbh": "28 款可插拔",
+          "a": "无",
+          "b": "固定功能",
+          "c": "全部自写"
+        },
+        {
+          "dim": "无代码自动化规则",
+          "tbh": "触发-条件-动作",
+          "a": "无",
+          "b": "简单关键字",
+          "c": "耗时长"
+        },
+        {
+          "dim": "定时消息多规则",
+          "tbh": "多实例",
+          "a": "无",
+          "b": "单一",
+          "c": "需开发"
+        },
+        {
+          "dim": "会员套餐与变现",
+          "tbh": "内置",
+          "a": "无",
+          "b": "无",
+          "c": "另搭支付"
+        },
+        {
+          "dim": "私有化 / 数据自持",
+          "tbh": "支持",
+          "a": "官方云",
+          "b": "他人云",
+          "c": "支持"
+        },
+        {
+          "dim": "开放 API 集成",
+          "tbh": "API Key（8 scope）",
+          "a": "原始 API",
+          "b": "无",
+          "c": "需自建"
+        },
+        {
+          "dim": "事件 Webhook 推送",
+          "tbh": "订阅制 + 签名",
+          "a": "需自建服务",
+          "b": "无",
+          "c": "需自建"
+        },
+        {
+          "dim": "多实例水平扩展",
+          "tbh": "分布式锁去重",
+          "a": "不适用",
+          "b": "厂商黑盒",
+          "c": "需自建"
+        },
+        {
+          "dim": "上线与运维成本",
+          "tbh": "低（表单化）",
+          "a": "低",
+          "b": "低",
+          "c": "高"
+        }
+      ]
+    },
+    "cta": {
+      "heading": "现在就搭好你的第一个组合 Bot",
+      "desc": "免费开始，按需启用技能，几分钟跑通自动化运营。",
+      "primary": "立即免费开始",
+      "secondary": "查看会员方案"
+    },
+    "security": {
+      "eyebrow": "安全与稳定",
+      "heading": "放心运营，基础保障已就位",
+      "desc": "机器人凭证加密存储、登录与访问防护、运行健康可监控。你可以专注于社群与内容，把底层安全交给系统。",
+      "cta": "立即免费开始",
+      "items": [
+        "Bot Token 加密存储，运行环境受控读取",
+        "登录与访问防护，降低滥用风险",
+        "API Key 最小权限授权，可随时吊销与限流",
+        "Webhook 推送带签名校验，拦截内网回调风险",
+        "服务、数据库与机器人运行状态可监控",
+        "支付宝 / 微信 / 信用卡 / PayPal 多种支付"
+      ]
+    },
+    "footer": {
+      "brand": "TelegramBotHub · 多 Bot 灵活运营平台"
+    }
+  },
+  "skillStore": {
+    "searchPlaceholder": "搜索技能名称，如：签到 / 翻译 / 富媒体",
+    "clear": "清除",
+    "noMatch": "没有匹配「{keyword}」的技能，换个关键词试试。",
+    "expandHint": "点击展开 {count} 个技能",
+    "freeToggle": "可自由开关 · 任意组合",
+    "combosTitle": "推荐组合 · 一键套用",
+    "combosDesc": "不知道从哪开始？挑一套预设组合，登录后即可批量启用对应技能。",
+    "comboCta": "登录后一键启用",
+    "categories": [
+      {
+        "category": "群管理",
+        "desc": "让群秩序自动运转，无需人工值守。",
+        "scenario": "广告刷屏、机器人入群、敏感词、水群——交给规则自动处理，管理员只需看报表。",
+        "skills": [
+          "广告过滤",
+          "入群审核",
+          "敏感词拦截",
+          "自动禁言"
+        ],
+        "detail": [
+          {
+            "name": "广告过滤",
+            "example": "自动化规则：消息含 http → 自动删除"
+          },
+          {
+            "name": "入群审核",
+            "example": "/captcha on（新成员答题通过入群）"
+          },
+          {
+            "name": "敏感词拦截",
+            "example": "规则：含敏感词 → 删除并警告"
+          },
+          {
+            "name": "自动禁言",
+            "example": "/mute @user 600（禁言 10 分钟）"
+          }
+        ]
+      },
+      {
+        "category": "互动运营",
+        "desc": "提升活跃与粘性，沉淀社群氛围。",
+        "scenario": "用签到、抽奖、投票与积分把“潜水党”变成活跃成员，形成正向循环。",
+        "skills": [
+          "签到打卡",
+          "抽奖",
+          "投票",
+          "积分排行"
+        ],
+        "detail": [
+          {
+            "name": "签到打卡",
+            "example": "/checkin（连续签到领积分）"
+          },
+          {
+            "name": "抽奖",
+            "example": "/lottery（随机抽取幸运成员）"
+          },
+          {
+            "name": "投票",
+            "example": "/poll 本周主题？A/B/C"
+          },
+          {
+            "name": "积分排行",
+            "example": "/rank（查看积分榜单）"
+          }
+        ]
+      },
+      {
+        "category": "内容分发",
+        "desc": "图文、视频、附件规律触达成员。",
+        "scenario": "定时把精选内容推送到群组，支持富媒体与 RSS 自动同步，内容运营更轻松。",
+        "skills": [
+          "定时推送",
+          "富媒体",
+          "RSS 订阅",
+          "媒体转存"
+        ],
+        "detail": [
+          {
+            "name": "定时推送",
+            "example": "/sched_send 09:00 今日早报"
+          },
+          {
+            "name": "富媒体",
+            "example": "开启富文本编辑器：文本+图片+视频+附件"
+          },
+          {
+            "name": "RSS 订阅",
+            "example": "/rss add https://blog/feed"
+          },
+          {
+            "name": "媒体转存",
+            "example": "/save（收藏群内媒体到仓库）"
+          }
+        ]
+      },
+      {
+        "category": "效率工具",
+        "desc": "常用查询与提醒，随手可用。",
+        "scenario": "翻译、汇率、天气、提醒一字命令搞定，海外社群与跨时区协作尤其好用。",
+        "skills": [
+          "多语言翻译",
+          "实时汇率",
+          "天气",
+          "定时提醒"
+        ],
+        "detail": [
+          {
+            "name": "多语言翻译",
+            "example": "/tr 你好 en:zh"
+          },
+          {
+            "name": "实时汇率",
+            "example": "/rate USD CNY"
+          },
+          {
+            "name": "天气",
+            "example": "/weather 北京"
+          },
+          {
+            "name": "定时提醒",
+            "example": "/remind 30m 周会开始"
+          }
+        ]
+      },
+      {
+        "category": "AI 能力",
+        "desc": "按会员套餐开放，自动应答与生成。",
+        "scenario": "AI 助手 7×24 自动答疑、生成文案与摘要，把人力从重复问答中解放出来。",
+        "skills": [
+          "智能助手",
+          "内容摘要",
+          "自动答疑"
+        ],
+        "detail": [
+          {
+            "name": "智能助手",
+            "example": "/ai 帮我写一段群公告"
+          },
+          {
+            "name": "内容摘要",
+            "example": "/summary（长文提炼要点）"
+          },
+          {
+            "name": "自动答疑",
+            "example": "规则：消息 → AI 自动回复"
+          }
+        ]
+      }
+    ],
+    "combos": [
+      {
+        "name": "社群运营包",
+        "desc": "新手友好，开箱即用的秩序与活跃组合。",
+        "skills": [
+          "入群审核",
+          "广告过滤",
+          "自动欢迎",
+          "签到打卡",
+          "定时推送"
+        ]
+      },
+      {
+        "name": "内容分发包",
+        "desc": "内容创作者规律触达粉丝的最佳搭配。",
+        "skills": [
+          "定时推送",
+          "富媒体",
+          "RSS 订阅",
+          "媒体转存"
+        ]
+      },
+      {
+        "name": "客服助手包",
+        "desc": "让 AI 接管高频重复问答，提升响应速度。",
+        "skills": [
+          "智能助手",
+          "自动答疑",
+          "多语言翻译",
+          "实时汇率"
+        ]
+      }
+    ]
+  },
+  "editor": {
+    "fonts": {
+      "default": "默认字体",
+      "songti": "宋体",
+      "heiti": "黑体",
+      "yahei": "微软雅黑",
+      "kaiti": "楷体"
+    },
+    "imageUrlPrompt": "输入图片 URL（支持 http(s):// 或 data: 开头的地址）",
+    "textColor": "文字颜色",
+    "bgColor": "背景颜色",
+    "imageFromUrl": "从网址插入图片",
+    "imageFromFile": "从本地文件插入图片",
+    "clearFormat": "清除",
+    "mediaImage": "图片",
+    "mediaVideo": "视频",
+    "mediaFile": "附件",
+    "textContent": "文本内容",
+    "textPlaceholder": "输入要发送的文本（可选）",
+    "mediaSection": "媒体链接（图片 / 视频 / 附件）",
+    "noMedia": "暂无媒体，点击下方按钮添加",
+    "urlPlaceholder": "粘贴媒体链接（https://...）",
+    "captionPlaceholder": "该条媒体说明（可选）",
+    "addImage": "添加图片",
+    "addVideo": "添加视频",
+    "addFile": "添加附件",
+    "sendHint": "发送时文本作为首条媒体说明，图片/视频/附件以真实媒体形式送达群组"
+  },
+  "admin": {
+    "title": "管理后台",
+    "subtitle": "平台运营、会员、节点与系统设置",
+    "tabs": {
+      "overview": "总览",
+      "health": "健康度",
+      "users": "用户",
+      "bots": "机器人",
+      "plans": "会员方案",
+      "orders": "订单",
+      "payment": "支付配置",
+      "settings": "系统设置",
+      "webhook": "Webhook",
+      "skills": "技能管理",
+      "nodes": "节点管理",
+      "monitor": "监控告警",
+      "audit": "审计日志"
+    },
+    "stats": {
+      "totalUsers": "用户总数",
+      "totalBots": "机器人总数",
+      "totalChats": "群组总数",
+      "totalMessages": "消息总数",
+      "activeBots": "运行中机器人",
+      "activeUsers": "活跃用户",
+      "freeUsers": "免费用户",
+      "paidUsers": "付费用户"
+    },
+    "health": {
+      "database": "数据库",
+      "connections": "{n} 个活跃连接",
+      "cacheAndLimit": "缓存与限流",
+      "onlineActive": "在线 / 活跃",
+      "registration": "开放注册",
+      "open": "已开放",
+      "closed": "已关闭",
+      "on": "开启",
+      "errorBots": "异常机器人",
+      "paused": "{n} 个已暂停",
+      "runtimeTitle": "运行状态分布",
+      "botTotal": "总数",
+      "botActive": "运行中",
+      "botPaused": "已暂停",
+      "botError": "异常",
+      "updatedAt": "更新于 "
+    },
+    "users": {
+      "searchPlaceholder": "搜索邮箱或用户名",
+      "colUser": "用户",
+      "colRole": "角色",
+      "colPlan": "会员等级",
+      "roleUser": "普通用户",
+      "roleAdmin": "管理员",
+      "frozen": "已冻结",
+      "trialEndsOn": "试用至 {date}",
+      "lifetime": "长期有效",
+      "expiresOn": "{date} 到期"
+    },
+    "plan": {
+      "free": "免费版",
+      "pro": "专业版",
+      "enterprise": "企业版"
+    },
+    "botsTab": {
+      "colChats": "群组数",
+      "colMessages": "消息数",
+      "colProcess": "进程",
+      "colPid": "PID",
+      "colOwner": "所属用户"
+    },
+    "nodes": {
+      "controlPlaneLocal": "控制面（本机）",
+      "migrateAway": "迁出",
+      "migrateHere": "迁入本节点",
+      "intro": "节点即运行 Bot Worker 的服务器。主服务器默认注册为「控制面」节点；可挂载更多工作节点分担压力，在目标服务器执行一条安装命令即可一键接入远程 Agent。",
+      "addNode": "添加节点",
+      "colName": "节点",
+      "colStatus": "状态",
+      "colOrder": "部署顺序",
+      "colCapacity": "运行/容量",
+      "colCpu": "CPU",
+      "colMem": "内存",
+      "colLoad": "负载",
+      "colVersion": "Agent 版本",
+      "colHeartbeat": "最后心跳",
+      "colActions": "操作",
+      "badgeDefault": "默认",
+      "statusOnline": "在线",
+      "statusDraining": "排空中",
+      "statusOffline": "离线",
+      "fallbackLast": "兜底（最后）",
+      "setDefault": "设为默认",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "available": "可用 {n}",
+      "lost": "（失联）",
+      "migrateBot": "迁移 Bot",
+      "edit": "编辑",
+      "collapse": "收起",
+      "detail": "详情",
+      "resume": "恢复",
+      "drain": "排空",
+      "revoke": "吊销",
+      "controlPlane": "控制面",
+      "dNodeId": "节点 ID",
+      "dAddress": "内网地址",
+      "dVersion": "Agent 版本",
+      "dRegisteredAt": "注册时间",
+      "dHeartbeat": "心跳时效",
+      "dCapacity": "容量",
+      "capacityDetail": "{running}/{cap}（可用 {avail}）",
+      "runningBots": "该节点运行的 Bot（{n}）",
+      "processLabel": "· 进程",
+      "noRunningBots": "该节点暂无运行中的 Bot",
+      "editTitle": "编辑节点配置",
+      "editName": "节点名称",
+      "editCapacity": "最大 Bot 容量",
+      "editAddress": "内网地址（WireGuard IP，可选）",
+      "editAddressPh": "如 10.66.0.2"
+    },
+    "cmd": {
+      "saved": "已保存",
+      "saveFailed": "保存失败",
+      "badgeAdmin": "仅管理员",
+      "badgeMulti": "多实例",
+      "badgeText": "富文本",
+      "saving": "保存中...",
+      "save": "保存",
+      "descLabel": "命令说明",
+      "usageLabel": "使用方式",
+      "examplesLabel": "示例",
+      "richLabel": "回复内容",
+      "leaveEmpty": "留空则使用内置默认值",
+      "richToggle": "富文本 / 富媒体",
+      "richHint": "开启后回复支持排版、图片、视频与文件",
+      "descEnLabel": "描述（英文，选填）",
+      "descEnPlaceholder": "留空则使用内置英文默认"
+    },
+    "pay": {
+      "enabled": "已启用",
+      "disabled": "未启用",
+      "enable": "启用该渠道",
+      "missingRequired": "缺少必填项：{fields}",
+      "sep": "、",
+      "colon": "：",
+      "hide": "隐藏",
+      "show": "显示",
+      "collapseHelp": "收起说明",
+      "expandHelp": "如何获取这些参数",
+      "saveConfig": "保存配置",
+      "fieldHelp": "参数说明",
+      "callback": "回调",
+      "callbackUrl": "回调地址",
+      "requiredMark": " *"
+    },
+    "msg": {
+      "wgNeedNodeKey": "请选择节点并填写公钥",
+      "wgPeerAdded": "对等已添加，节点侧需以该配置启动 wg0 完成握手",
+      "wgAddFailed": "添加失败",
+      "wgPeerRemoved": "已移除 WireGuard 对等",
+      "wgRemoveFailed": "移除失败",
+      "loadFailedAdmin": "加载失败，请确认管理员权限",
+      "defaultNodeName": "工作节点",
+      "migrateDispatched": "迁移指令已下发，目标节点将在数秒内拉起",
+      "migrateFailed": "迁移失败",
+      "opFailed": "操作失败",
+      "revokeConfirm": "吊销节点「{name}」？其上 Bot 将回退为自动调度，节点立即下线。",
+      "revokeFailed": "吊销失败",
+      "setDefaultOk": "已将「{name}」设为默认部署节点",
+      "setDefaultFailed": "设置默认节点失败",
+      "orderUpdated": "部署顺序已更新",
+      "orderFailed": "调整顺序失败",
+      "saveFailed": "保存失败",
+      "noPermission": "无权访问管理后台",
+      "pleaseLogin": "请先登录",
+      "expiryPrompt": "请输入会员到期日期（YYYY-MM-DD，留空表示长期有效）：",
+      "invalidDate": "日期格式无效，应为 YYYY-MM-DD",
+      "monitorSaved": "监控配置已保存",
+      "testSent": "测试告警已发送：{msg}",
+      "testFailed": "测试失败：{msg}",
+      "unknownError": "未知错误",
+      "plansSaved": "会员方案已保存",
+      "updateFailed": "更新失败",
+      "deleteUserConfirm": "确定删除用户 {name} 吗？该操作不可恢复。",
+      "deleteFailed": "删除失败",
+      "settingsSaved": "设置已保存"
+    },
+    "time": {
+      "justNow": "刚刚",
+      "secAgo": "{n}s 前",
+      "minAgo": "{n}m 前",
+      "hourAgo": "{n}h 前"
+    },
+    "feature": {
+      "label": {
+        "price_monthly": "月付价格 (¥)",
+        "price_yearly": "年付价格 (¥)",
+        "max_bots": "机器人数量上限",
+        "max_chats": "群组数量上限",
+        "max_scheduled_messages": "定时消息条数上限（每群）",
+        "max_daily_scheduled_sends": "每日定时发送次数上限（每机器人）",
+        "ai_assistant": "AI 助手模型"
+      },
+      "group": {
+        "pricing": "定价",
+        "baseQuota": "基础配额",
+        "scheduledQuota": "定时消息配额",
+        "ai": "AI 功能",
+        "other": "其他"
+      },
+      "hint": {
+        "max_scheduled_messages": "0=禁用该功能",
+        "max_daily_scheduled_sends": "超额自动顺延"
+      }
+    },
+    "wg": {
+      "title": "WireGuard 内网组网（控制面）",
+      "refresh": "刷新",
+      "loading": "加载中...",
+      "disabled": "控制面 WireGuard 未启用（WIREGUARD_ENABLED=false 或缺少 wg/wg-quick 工具），节点将走公网接入。",
+      "running": "运行中",
+      "ifaceNotReady": "接口未就绪",
+      "iface": "接口",
+      "internal": "内网",
+      "publicEndpoint": "公网端点",
+      "controlPublicKey": "控制面公钥：",
+      "peersTitle": "已接入对等节点（{n}）",
+      "noPeers": "暂无 WireGuard 对等。在「添加节点」向导中勾选「启用 WireGuard」并执行带 --wireguard 的安装命令即可自动组网；或在下方手动添加对等。",
+      "colNode": "节点",
+      "colInternalIp": "内网 IP",
+      "colEndpoint": "端点",
+      "colHandshake": "握手",
+      "colTraffic": "流量(↓/↑)",
+      "colActions": "操作",
+      "configure": "配置",
+      "remove": "移除",
+      "manualTitle": "手动添加对等（适用于节点无法自动注册的场景）",
+      "selectNode": "选择节点...",
+      "joined": "（已接入）",
+      "phPublicKey": "节点公钥 (base64)",
+      "phEndpoint": "端点 host:port（可选，如 1.2.3.4:51820）",
+      "phInternalIp": "内网 IP（可选，留空自动分配）",
+      "addPeer": "添加对等",
+      "nodeCfgTitle": "节点 WireGuard 配置「{name}」",
+      "close": "关闭",
+      "dInternalIp": "内网 IP",
+      "dHandshake": "实时握手",
+      "dEndpoint": "端点",
+      "dTraffic": "流量(↓/↑)",
+      "notHandshaked": "尚未握手",
+      "clientConfLabel": "客户端配置文件（节点侧 /etc/wireguard/wg0.conf）",
+      "copy": "复制",
+      "removePeer": "移除对等",
+      "notConfigured": "节点尚未配置 WireGuard 对等。请填写节点公钥与端点手动接入；或在安装时使用带 --wireguard 的脚本自动注册。",
+      "lblPublicKey": "节点公钥 (base64)",
+      "lblEndpoint": "端点 host:port（节点公网地址）",
+      "phEndpoint2": "端点 host:port（如 1.2.3.4:51820）",
+      "cancel": "取消"
+    },
+    "wizard": {
+      "title": "添加工作节点（引导式）",
+      "step": "步骤 {cur}/2",
+      "intro": "节点是运行 Bot Worker 的独立服务器。填写名称与容量后，系统会生成一次性注册 Token；随后在目标服务器执行一条安装命令即可自动接入（下载 Agent、注册为系统服务、上报心跳）。",
+      "nameLabel": "节点名称",
+      "capacityLabel": "最大 Bot 容量（0 表示不限制远程节点容量）",
+      "wgTitle": "启用 WireGuard 内网组网",
+      "wgDesc": "节点经加密隧道接入，Bot 数据流量与数据库/Redis 连接走内网，无需对公网暴露端口。安装命令将自动附加 --wireguard。",
+      "createFailed": "创建失败，请重试",
+      "cancel": "取消",
+      "creating": "生成中...",
+      "genToken": "生成 Token 并继续",
+      "onlineOk": "节点已上线，可关闭向导",
+      "waiting": "等待节点上线（在目标服务器执行命令后，约 10~20 秒自动检测到心跳）",
+      "cmdLabel": "在目标服务器以 root 执行（Token 仅显示一次）",
+      "copy": "复制",
+      "prereq": "前置条件：目标服务器为 Linux（systemd）、可访问公网、已安装 curl。脚本会自动下载 node-agent 与 bot-worker 并注册为系统服务，其后由控制面统一调度 Bot。",
+      "manualRefresh": "手动刷新状态",
+      "close": "关闭",
+      "finish": "完成"
+    },
+    "migrate": {
+      "title": "迁移 Bot 到「{name}」",
+      "close": "关闭",
+      "loading": "加载中...",
+      "onNodeTitle": "本节点运行中的 Bot（{n}）",
+      "noRunningBots": "该节点暂无运行中的 Bot",
+      "canMigrateTitle": "可迁移到本节点的 Bot",
+      "noCandidates": "暂无其它可迁移的 Bot"
+    },
+    "settings": {
+      "title": "系统设置",
+      "k": {
+        "system_name": "系统名称",
+        "system_description": "系统描述",
+        "default_timezone": "默认时区（IANA，如 Asia/Shanghai）",
+        "registration_enabled": "开放注册",
+        "registration_invite_code": "注册邀请码",
+        "trial_days": "新用户试用天数（天，默认 30）",
+        "login_rate_limit_ip_per_minute": "单 IP 每分钟登录次数",
+        "login_rate_limit_email_per_15m": "单邮箱 15 分钟登录次数",
+        "maintenance_mode": "维护模式"
+      },
+      "on": "开",
+      "off": "关",
+      "saveBtn": "保存设置"
+    },
+    "webhook": {
+      "title": "Telegram Webhook 配置",
+      "enableLabel": "启用 Webhook",
+      "yes": "是",
+      "no": "否",
+      "domainLabel": "Webhook 域名",
+      "note": "保存后需要重启相关 Bot，Telegram 才会重新注册或撤销 Webhook。",
+      "saveBtn": "保存 Webhook 配置"
+    },
+    "plans": {
+      "title": "等级功能配置",
+      "desc1": "配额类填 ",
+      "desc2": " 表示不限，",
+      "desc3": " 表示禁用；修改后点击底部「保存会员方案」生效。",
+      "noData": "未获取到方案配置数据，请检查后端 /api/plans 接口与 plan_features 表。",
+      "colItem": "配置项",
+      "aiOff": "关闭",
+      "phUnlimited": "不限",
+      "unlimited": "不限",
+      "saveBtn": "保存会员方案"
+    },
+    "orders": {
+      "colId": "ID",
+      "colUser": "用户",
+      "colPlan": "方案",
+      "colAmount": "金额",
+      "colChannel": "渠道",
+      "colStatus": "状态",
+      "colTime": "时间",
+      "empty": "暂无订单"
+    },
+    "payTab": {
+      "title": "支付渠道配置",
+      "d1": "在此填写各支付服务商的 API 凭证。保存后，系统将在后续接入阶段使用这些凭证调用对应支付接口完成收款与回调验签。",
+      "d2a": "回调地址统一为 ",
+      "d2b": "，需由服务商后台指向该地址；",
+      "d3a": "配置 ",
+      "d3b": " 的渠道将使用 HMAC-SHA256（请求体 → ",
+      "d3c": "）校验回调。"
+    },
+    "skillsTab": {
+      "back": "返回技能列表",
+      "opened": "已开放",
+      "closedState": "已关闭",
+      "minPlanLabel": "最低会员等级",
+      "planFreeUp": "免费版及以上",
+      "planProUp": "专业版及以上",
+      "planEnterprise": "企业版",
+      "openLabel": "开放使用",
+      "yes": "是",
+      "no": "否",
+      "cmdTitle": "命令配置（{n}）",
+      "cmdDesc1": "修改说明/格式/示例后全站生效（前端展示与 Telegram 命令菜单，菜单需在群组命令页重新同步）；留空表示使用系统默认文案。",
+      "cmdDesc2": "标记为「文本类」的命令可开启富文本模式。",
+      "noCommands": "该技能无命令（事件驱动型技能）",
+      "badgeOpen": "开放",
+      "badgeClosed": "关闭",
+      "cmdCount": "{n} 个命令",
+      "richCount": "{n} 富文本",
+      "i18nBtn": "编辑多语言",
+      "i18nTitle": "多语言设置",
+      "i18nNameZh": "名称（中文）",
+      "i18nNameEn": "名称（英文，选填）",
+      "i18nDescZh": "描述（中文）",
+      "i18nDescEn": "描述（英文，选填）",
+      "i18nCatZh": "分类（中文）",
+      "i18nCatEn": "分类（英文，选填）",
+      "i18nRequired": "中文名称为必填项",
+      "i18nSave": "保存多语言",
+      "i18nSaving": "保存中…",
+      "i18nSaved": "已保存",
+      "i18nClose": "关闭"
+    },
+    "monitor": {
+      "cfgTitle": "监控与告警配置",
+      "refreshStatus": "刷新状态",
+      "enable": "启用监控（节点自动故障转移 + 离线/失联告警）",
+      "webhookLabel": "告警 Webhook URL（留空则仅记录日志）",
+      "cooldownLabel": "告警冷却时间（分钟）",
+      "deadAfterLabel": "节点失联判定（秒，心跳超时）",
+      "autoFailover": "节点失联时自动故障转移其上的 Bot",
+      "alertNodeOffline": "节点离线告警",
+      "alertBotDown": "Bot 失联告警",
+      "saveBtn": "保存配置",
+      "testBtn": "发送测试告警",
+      "offlineNodesTitle": "当前离线/失联节点",
+      "noOfflineNodes": "无离线节点",
+      "downBotsTitle": "失联 Bot",
+      "noDownBots": "无失联 Bot",
+      "nodeWord": "节点",
+      "recentTitle": "近期告警（已推送记录）",
+      "recentEmpty": "暂无已推送告警。配置 Webhook 后，告警触发会在此处累计次数与最近触发时间。",
+      "colKey": "告警键",
+      "colLast": "最近触发",
+      "colCount": "累计次数"
+    },
+    "audit": {
+      "title": "审计日志",
+      "subtitle": "最近 {n} 条关键操作",
+      "refresh": "刷新",
+      "colTime": "时间",
+      "colActor": "操作者",
+      "colAction": "动作",
+      "colTarget": "目标",
+      "colIp": "IP",
+      "colDetail": "详情",
+      "empty": "暂无审计记录"
+    }
+  },
+  "skillsConfig": {
+    "title": "技能配置",
+    "loading": "加载中...",
+    "tagline": "积木式组合，按需开关",
+    "badgeModular": "积木式组合",
+    "groupFallback": "群组",
+    "subtitleDesc": "从技能商店选择技能，按需开关",
+    "hiddenNotice": "已根据你的会员等级（{plan}）隐藏 {count} 个当前不可用的技能",
+    "noSkills": "暂无可用技能",
+    "noConfigurable": "该技能暂无可配置项。启用后将以默认配置运行。",
+    "saving": "保存中...",
+    "saveConfig": "保存配置",
+    "availableCommands": "可用命令",
+    "arrayPlaceholder": "输入后按回车添加",
+    "loadFailed": "加载技能配置失败，请稍后重试",
+    "plan": {
+      "free": "免费版",
+      "pro": "专业版",
+      "enterprise": "企业版"
+    }
+  },
+  "botDetail": {
+    "title": "机器人详情",
+    "loading": "加载中...",
+    "notFound": "机器人不存在或无权访问",
+    "loadFailed": "加载失败，请稍后重试",
+    "backToList": "返回机器人列表",
+    "statusRunning": "运行中",
+    "statusPaused": "已暂停",
+    "proc": {
+      "title": "进程状态",
+      "restarting": "重启中...",
+      "restart": "重启进程",
+      "state": "状态",
+      "uptime": "运行时长",
+      "restartCount": "重启次数",
+      "running": "运行中",
+      "crashed": "已崩溃",
+      "stopped": "已停止",
+      "starting": "启动中",
+      "restartingState": "重启中",
+      "uptimeValue": "{m}分{s}秒"
+    },
+    "chats": {
+      "title": "管理群组 ({count})",
+      "add": "添加群组",
+      "emptyTitle": "尚未发现群组",
+      "emptyDesc": "将机器人添加到 Telegram 群组后，群组将自动出现在此列表中。也可以手动输入群组 Chat ID 来添加。",
+      "addManually": "手动添加群组",
+      "supergroup": "超级群组",
+      "group": "群组",
+      "members": "{count} 成员",
+      "configSkills": "配置技能",
+      "manageCommands": "命令 · 菜单工作台",
+      "manageCommandsHint": "可视化编辑命令、菜单与按钮面板，旧版命令管理已并入此处",
+      "menusBadge": "菜单"
+    },
+    "modal": {
+      "title": "手动添加群组",
+      "chatIdLabel": "群组 Chat ID",
+      "chatIdPlaceholder": "例如: -1001234567890",
+      "hint1": "在 Telegram 群组中发送消息后，Bot 会自动发现群组。也可以手动输入 Chat ID。",
+      "hint2": "超级群组 ID 以 <code>-100</code> 开头。",
+      "invalidChatId": "请输入有效的 Chat ID",
+      "addFailed": "添加失败",
+      "adding": "添加中...",
+      "add": "添加",
+      "cancel": "取消"
+    }
+  },
+  "commands": {
+    "meta": {
+      "title": "Telegram 机器人命令管理 — TelegramBotHub",
+      "description": "集中管理 Telegram 机器人命令：菜单命令、斜杠命令、按群权限、富媒体回复与快捷按钮面板。几分钟上手，无需写代码。"
+    },
+    "brandTagline": "机器人管理平台",
+    "loginConsole": "进入控制台",
+    "nav": {
+      "features": "功能",
+      "how": "使用步骤",
+      "scenarios": "应用场景"
+    },
+    "hero": {
+      "eyebrow": "命令管理",
+      "title": "在一个面板里管理所有 Telegram 机器人命令",
+      "subtitle": "创建菜单命令、斜杠命令与群组快捷按钮面板，支持富媒体回复与精细权限，无需编写代码。",
+      "primaryCta": "免费开始",
+      "secondaryCta": "查看套餐"
+    },
+    "highlights": [
+      {
+        "label": "菜单与斜杠命令",
+        "value": "一键发布 /menu 与 /command，Telegram 原生展示给用户。"
+      },
+      {
+        "label": "按群权限",
+        "value": "针对每个群组控制命令可见性——仅管理员或所有人。"
+      },
+      {
+        "label": "富媒体回复",
+        "value": "为任意命令响应附加图片、按钮与格式化文本。"
+      }
+    ],
+    "features": {
+      "title": "管理机器人命令所需的一切",
+      "intro": "从简单斜杠命令到多实例配置，全部在一处完成。",
+      "cards": [
+        {
+          "title": "命令库",
+          "points": [
+            "跨机器人集中管理所有命令",
+            "同一命令可复用于多个群组",
+            "更新即时同步到 Telegram"
+          ]
+        },
+        {
+          "title": "权限控制",
+          "points": [
+            "按命令设置仅管理员或所有人可见",
+            "在 Telegram 菜单中显示或隐藏命令",
+            "一键将权限同步至 Telegram"
+          ]
+        },
+        {
+          "title": "富媒体响应",
+          "points": [
+            "图片、视频与文件附件",
+            "内联键盘与快捷按钮面板",
+            "支持 HTML 与 Markdown 格式"
+          ]
+        }
+      ]
+    },
+    "how": {
+      "title": "三步即可上手",
+      "steps": [
+        {
+          "title": "接入机器人",
+          "description": "只需添加一次 Telegram Bot Token，API 由平台托管。"
+        },
+        {
+          "title": "定义命令",
+          "description": "创建菜单与斜杠命令，设置权限并绑定富媒体回复。"
+        },
+        {
+          "title": "同步到 Telegram",
+          "description": "一键推送到 Telegram，后续在面板中随时更新。"
+        }
+      ]
+    },
+    "scenarios": {
+      "title": "为真实群组运营而生",
+      "items": [
+        {
+          "title": "社群群组",
+          "description": "为成员提供自助命令，查询规则、链接与常见问题。"
+        },
+        {
+          "title": "客服机器人",
+          "description": "通过命令引导用户建单或查询订单状态。"
+        },
+        {
+          "title": "触达与互动",
+          "description": "用快捷按钮面板发起投票、报名与活动。"
+        }
+      ]
+    },
+    "cta": {
+      "heading": "掌控你的机器人命令",
+      "desc": "免费开始，几分钟发布你的第一条命令。",
+      "primary": "免费开始",
+      "secondary": "查看套餐"
+    },
+    "security": {
+      "eyebrow": "可信与稳定",
+      "heading": "你的命令，安全且随时可用",
+      "desc": "企业级基础设施保障机器人命令的高可用与安全。",
+      "cta": "进入控制台",
+      "items": [
+        "99.9% 可用性 SLA",
+        "令牌加密存储",
+        "多节点冗余",
+        "基于角色的访问控制",
+        "完整审计日志",
+        "符合 GDPR"
+      ]
+    },
+    "footer": {
+      "brand": "© 2026 TelegramBotHub. 保留所有权利。"
+    }
+  },
+  "commandsPage": {
+    "title": "命令管理",
+    "loading": "加载中...",
+    "loadFailed": "加载数据失败",
+    "saveFailed": "保存失败",
+    "savePanelFailed": "保存按钮面板失败",
+    "syncOk": "同步成功！普通命令 {user} 个，管理员命令 {admin} 个",
+    "syncFailed": "同步失败",
+    "perm": {
+      "title": "命令权限配置 ({count})",
+      "saving": "保存中...",
+      "save": "保存设置",
+      "syncing": "同步中...",
+      "sync": "同步到 Telegram",
+      "skillDisabled": "技能未启用 · 不推送不执行",
+      "adminOnly": "管理员",
+      "everyone": "所有人",
+      "inMenu": "菜单可见"
+    },
+    "inst": {
+      "badgeMulti": "多实例",
+      "add": "添加配置",
+      "createFailed": "创建失败",
+      "deleteConfirm": "确定删除该配置？",
+      "example": "示例: {list}",
+      "saving": "保存中...",
+      "save": "保存",
+      "cancel": "取消",
+      "empty": "暂无配置。点击「添加配置」创建第一条。",
+      "nextRun": "下次执行: {time}",
+      "enabled": "已启用",
+      "disabled": "已停用",
+      "selectPlaceholder": "请选择...",
+      "richMedia": " ［富媒体 {n} 项］",
+      "once": "一次性",
+      "daily": "每日",
+      "weekly": "每周",
+      "hourly": "每小时",
+      "minutely": "每N分钟",
+      "atMinute": "第{v}分",
+      "everyMinutes": "每{v}分钟"
+    },
+    "panel": {
+      "title": "群组快捷按钮面板",
+      "trigger": "/menu 触发",
+      "enable": "启用",
+      "saving": "保存中...",
+      "save": "保存面板",
+      "empty": "还没有添加按钮。点击下方按钮添加。",
+      "selectCommand": "选择命令...",
+      "labelPlaceholder": "按钮文字",
+      "rowTitle": "行号（同一行的按钮排在一起）",
+      "addButton": "添加按钮"
+    }
+  },
+  "settingsPage": {
+    "title": "设置",
+    "subtitle": "API 密钥 · 订阅管理 · 通知偏好",
+    "cancel": "取消",
+    "keys": {
+      "manageTitle": "API 密钥管理",
+      "createBtnShort": "创建密钥",
+      "loading": "加载中...",
+      "empty": "还没有 API 密钥，点击“创建密钥”生成一个",
+      "copyPrefixTitle": "复制密钥前缀",
+      "delKeyTitle": "删除密钥",
+      "createdAt": "创建于 {date}",
+      "lastUsed": " · 最后使用 {date}",
+      "createTitle": "创建 API 密钥",
+      "nameLabel": "密钥名称",
+      "namePlaceholder": "例如：Production API Key",
+      "scopeLabel": "权限范围（scope）",
+      "createBtn": "创建",
+      "createdTitle": "密钥已创建",
+      "createdHint": "请妥善保存以下密钥，关闭后将无法再次查看完整内容",
+      "copied": "已复制",
+      "copyBtn": "复制密钥",
+      "closeBtn": "关闭",
+      "loadFailed": "⚠️ 加载 API 密钥失败：",
+      "loadFailedHint": "请检查网络或后端服务",
+      "nameRequired": "请输入密钥名称",
+      "permRequired": "请至少选择一项权限",
+      "createFailed": "⚠️ 创建密钥失败：",
+      "createFailedHint": "请稍后重试"
+    },
+    "sub": {
+      "title": "事件订阅（Webhook 推送）",
+      "newBtn": "新建订阅",
+      "desc1": "将群事件（成员加入/离开、规则命中、消息）实时推送到你的服务器，用于接入企业 IM、CRM 或数据平台。",
+      "docLink": "开放 API 文档",
+      "desc2": "携带 HMAC-SHA256 签名头 X-Signature，可验证来源。",
+      "empty": "还没有事件订阅，点击“新建订阅”接入你的系统",
+      "enabled": "启用中",
+      "disabled": "已停用",
+      "signed": "已签名",
+      "lastFail": "最近失败 ×{count}：{error}",
+      "testTitle": "发送测试事件",
+      "enableTitle": "启用",
+      "disableTitle": "停用",
+      "delTitle": "删除订阅",
+      "createTitle": "新建事件订阅",
+      "nameLabel": "订阅名称",
+      "namePlaceholder": "例如：接入企业微信告警",
+      "urlLabel": "接收 URL（https）",
+      "secretLabel": "签名密钥（可选）",
+      "secretPlaceholder": "用于 HMAC-SHA256 签名校验（X-Signature）",
+      "eventsLabel": "订阅事件",
+      "createBtn": "创建订阅",
+      "defaultName": "未命名订阅",
+      "urlRequired": "请填写 URL 并选择至少一种事件",
+      "createFailed": "创建失败，请检查 URL",
+      "testOk": "测试事件推送成功",
+      "testFailed": "测试推送失败"
+    },
+    "planInfo": "订阅信息",
+    "plan": {
+      "current": "当前套餐",
+      "priceMonthly": "¥{price}/月",
+      "yearly": "年付价格 ¥{price}",
+      "upgrade": "升级到 Business",
+      "free": "免费版",
+      "pro": "专业版",
+      "enterprise": "企业版",
+      "unlimited": "无限制"
+    },
+    "usage": {
+      "bots": "机器人数",
+      "groups": "群组数",
+      "messages": "消息总量",
+      "apiCalls": "本月 API 调用"
+    },
+    "notif": {
+      "title": "通知偏好",
+      "blockAlert": "拦截告警",
+      "blockAlertDesc": "当消息被拦截时发送通知",
+      "memberChange": "成员变动",
+      "memberChangeDesc": "新成员加入或成员离开时通知",
+      "botStatus": "机器人状态",
+      "botStatusDesc": "机器人离线或异常时通知",
+      "usageAlert": "用量预警",
+      "usageAlertDesc": "API 调用量接近上限时通知",
+      "weeklyReport": "周报推送",
+      "weeklyReportDesc": "每周一发送群组数据摘要"
+    },
+    "perm": {
+      "readBots": "读取 Bot 列表",
+      "readGroups": "读取群组列表",
+      "readSkills": "读取技能清单",
+      "readRules": "读取自动化规则",
+      "writeRules": "创建/管理规则",
+      "writeMessages": "发送群消息",
+      "readSubs": "读取事件订阅",
+      "writeSubs": "管理事件订阅"
+    },
+    "event": {
+      "memberJoin": "成员加入",
+      "memberLeave": "成员离开",
+      "ruleMatched": "规则命中",
+      "message": "群消息（高频）"
+    }
+  },
+  "automation": {
+    "title": "自动化规则",
+    "subtitle": "触发器(Trigger) → 条件(Condition) → 动作(Action) 可视化编排",
+    "helpBtn": "配置说明",
+    "createBtn": "创建规则",
+    "loading": "加载中...",
+    "emptyTitle": "还没有自动化规则",
+    "emptyDesc": "创建自动化规则，让机器人根据触发条件自动执行操作（如自动删广告、欢迎新成员）。",
+    "emptyCreate": "创建第一条规则",
+    "listCount": "共 {n} 条规则",
+    "listEnabled": "{n} 条启用中",
+    "cardPriority": "优先级 {n}",
+    "cardSpecificBot": "指定机器人",
+    "cardConditionsAll": "条件 (全部满足)",
+    "cardNoCondition": "无条件（触发即执行）",
+    "cardActionsSeq": "动作 (依次执行)",
+    "titleLogs": "执行日志",
+    "titleEdit": "编辑",
+    "titleDelete": "删除",
+    "togglePause": "暂停",
+    "toggleEnable": "启用",
+    "modalCreate": "创建自动化规则",
+    "modalEdit": "编辑自动化规则",
+    "modalSub": "触发器 → 条件（可多条，全部满足）→ 动作（依次执行）",
+    "formName": "规则名称 *",
+    "formNamePlaceholder": "例如：广告链接自动删除",
+    "formPriority": "优先级",
+    "formPriorityHint": "数值越大越优先执行。",
+    "formDesc": "规则说明（可选）",
+    "formDescPlaceholder": "简要描述这条规则的作用",
+    "formScope": "适用范围",
+    "formScopeAll": "全部机器人（名下所有机器人/群生效）",
+    "formScopeHint": "不选择时，规则对您名下所有机器人/群生效；选择后仅对该机器人生效。",
+    "formTriggerTitle": "① 触发器 (Trigger)",
+    "formTriggerType": "触发类型",
+    "formTargetChat": "目标群组 *",
+    "formTargetChatPlaceholder": "选择目标群组",
+    "formSelectBotFirst": "请先在上方「适用范围」选择机器人，才能选择目标群组。",
+    "formFreq": "触发频率",
+    "formFreqInterval": "按间隔（如每 30 分钟）",
+    "formFreqDaily": "每天固定时间",
+    "formInterval": "间隔（如 30m / 1h / 1d）",
+    "formTime": "时间（HH:MM）",
+    "formTimezone": "时区",
+    "formInheritTz": "继承我的基准时区（当前：{tz}）",
+    "formTzHint": "留空则按你的基准时区（个人资料中设置）触发；也可单独为这条规则指定时区。",
+    "formScheduledHint": "定时触发无需配置「条件」，到点即按动作执行（建议动作：发送消息到群 / 调用 Webhook）。",
+    "formConditionTitle": "② 条件 (Condition)",
+    "formConditionScheduled": "定时触发按固定时间执行，无需消息条件，本栏留空即可。",
+    "formConditionTitleAll": "② 条件 (Condition) · 全部满足",
+    "formAddCondition": "添加条件",
+    "formNoCondition": "不添加条件：触发器发生即执行动作。",
+    "formCompareValue": "比较值",
+    "formNoValue": "无需取值",
+    "formNegate": "取反",
+    "titleDeleteCond": "删除条件",
+    "formActionTitleSeq": "③ 动作 (Action) · 依次执行",
+    "formAddAction": "添加动作",
+    "titleDeleteAction": "删除动作",
+    "saveLoading": "保存中...",
+    "saveEdit": "保存修改",
+    "saveCreate": "创建规则",
+    "cancel": "取消",
+    "helpTitle": "自动化规则配置说明",
+    "helpIntro": "一条自动化规则由 <b>触发器 → 条件 → 动作</b> 三部分组成：当触发器发生时，若<b>所有</b>条件都满足，则<b>依次</b>执行配置的动作。",
+    "helpTriggerTitle": "① 触发器 (Trigger)",
+    "helpTrig1": "<b>消息触发</b>：群内有消息时触发，配合条件过滤内容（如含链接、含关键词）。",
+    "helpTrig2": "<b>成员加入</b>：新成员入群时触发，常用于自动欢迎或黑名单用户名拦截。",
+    "helpTrig3": "<b>成员离开</b>：成员退群时触发。",
+    "helpTrig4": "<b>定时触发</b>：按固定间隔或每天指定时间触发，需选择目标群组；常用于定时播报、早报、提醒。定时触发无需配置条件。",
+    "helpConditionTitle": "② 条件 (Condition)",
+    "helpConditionDesc": "检查消息的某个字段，使用运算符判断。可添加多条，需<b>全部满足</b>（AND）。",
+    "helpConditionFields": "字段：消息文本 / 媒体说明 / 用户名 / 用户ID / 名字 / 姓氏 / 消息类型。",
+    "helpConditionOps": "运算符：包含、等于、正则匹配、开头为、结尾为、为空、不为空。「取反」表示反向匹配。",
+    "helpActionTitle": "③ 动作 (Action)",
+    "helpAct1": "<b>删除消息</b>：删除触发消息。",
+    "helpAct2": "<b>回复消息</b>：向触发者回复文字（需填回复内容）。",
+    "helpAct3": "<b>发送消息到群</b>：在当前群发一条消息（如欢迎语）。",
+    "helpAct4": "<b>禁言</b>：对触发者禁言一段时间（秒，默认 3600）。",
+    "helpAct5": "<b>警告</b>：记录一次警告（可填原因）。",
+    "helpAct6": "<b>踢出</b>：将触发者移出群组（可重新加入）。",
+    "helpAct7": "<b>封禁</b>：永久封禁触发者。",
+    "helpActionNote": "注：「转发」「Webhook」为规划中能力，当前版本未启用。",
+    "helpOtherTitle": "其它说明",
+    "helpOther1": "<b>优先级</b>：数值越大越优先执行；同触发类型下先评估高优先级规则。",
+    "helpOther2": "<b>适用范围</b>：留空则对您名下所有机器人/群生效；指定机器人后仅对该机器人生效。",
+    "helpOther3": "所有动作按列表顺序依次执行；可在规则卡片点「执行日志」查看命中与执行情况。",
+    "helpTemplates": "快速模板",
+    "helpUse": "使用",
+    "logsTitle": "执行日志 · {name}",
+    "logsEmpty": "暂无执行记录",
+    "logsHit": "✅ 命中",
+    "logsMiss": "⚪ 未命中",
+    "logsTrigger": "触发：{type} · 用户：{user}",
+    "logsAction": "动作：{action}",
+    "loadFailed": "⚠️ 加载规则失败：",
+    "loadFailedHint": "请检查网络或后端服务",
+    "nameRequired": "请输入规则名称",
+    "saveFailed": "⚠️ 保存失败：",
+    "retry": "请稍后重试",
+    "confirmDelete": "确定删除这条规则吗？此操作不可恢复。",
+    "trig": {
+      "message": "收到消息",
+      "messageDesc": "群内有新消息时评估规则",
+      "memberJoin": "成员加入",
+      "memberJoinDesc": "有新成员进群时评估规则",
+      "memberLeave": "成员退出",
+      "memberLeaveDesc": "有成员离开群组时评估规则",
+      "scheduled": "定时触发",
+      "scheduledDesc": "按间隔或每日固定时间执行",
+      "callbackQuery": "点击回调查询",
+      "callbackQueryDesc": "用户点击内联按钮触发回调时评估规则",
+      "editedMessage": "消息被编辑",
+      "editedMessageDesc": "群内消息被编辑时评估规则",
+      "poll": "投票/问卷",
+      "pollDesc": "群内发布投票时评估规则（需底层消息钩子捕获带投票的消息）"
+    },
+    "field": {
+      "text": "消息文本",
+      "caption": "媒体说明",
+      "username": "用户名",
+      "userId": "用户 ID",
+      "firstName": "名字",
+      "lastName": "姓氏",
+      "messageType": "消息类型",
+      "chatTitle": "群标题"
+    },
+    "op": {
+      "contains": "包含",
+      "equals": "等于",
+      "regex": "正则匹配",
+      "startsWith": "开头是",
+      "endsWith": "结尾是",
+      "isEmpty": "为空",
+      "isNotEmpty": "不为空",
+      "notContains": "不包含",
+      "notEquals": "不等于",
+      "greaterThan": "大于(数值)",
+      "lessThan": "小于(数值)"
+    },
+    "act": {
+      "delete": "删除消息",
+      "deleteDesc": "删除触发规则的消息",
+      "reply": "回复",
+      "replyDesc": "用固定文本回复该消息",
+      "sendToChat": "发送到群",
+      "sendToChatDesc": "向指定群组发送消息",
+      "mute": "禁言用户",
+      "muteDesc": "限制触发用户在群内发言指定时长",
+      "warn": "警告用户",
+      "warnDesc": "记入警告系统并在达到阈值时自动处罚",
+      "kick": "踢出用户",
+      "kickDesc": "把触发用户移出群组（可重新加入）",
+      "ban": "封禁用户",
+      "banDesc": "永久封禁触发用户，无法重新加入",
+      "forward": "转发",
+      "forwardDesc": "将消息转发到另一个群组",
+      "webhook": "Webhook",
+      "webhookDesc": "向自定义 URL 发送 HTTP 请求",
+      "pin": "置顶消息",
+      "pinDesc": "将触发规则的消息置顶到群内",
+      "unpinAll": "取消全部置顶",
+      "unpinAllDesc": "移除本群所有置顶消息",
+      "react": "添加表情回应",
+      "reactDesc": "对触发消息添加表情回应（例如点赞）",
+      "unban": "解封用户",
+      "unbanDesc": "解除对触发用户的封禁",
+      "callApi": "调用外部 API",
+      "callApiDesc": "向外部接口发起 HTTP 请求，可把响应字段提取为变量供后续动作（如回复）引用"
+    },
+    "cfg": {
+      "replyText": "回复文本",
+      "replyPlaceholder": "要回复的内容",
+      "sendText": "消息文本",
+      "sendPlaceholder": "要发送的内容",
+      "muteDuration": "禁言时长（秒）",
+      "warnReason": "警告原因",
+      "warnReasonDefault": "违反群规",
+      "forwardTarget": "目标群组",
+      "forwardPlaceholder": "群组 ID 或 @username",
+      "webhookUrl": "Webhook 地址",
+      "webhookUrlPlaceholder": "https://example.com/hook",
+      "webhookMethod": "请求方法",
+      "webhookMethodDefault": "POST",
+      "webhookSecret": "签名密钥",
+      "webhookSecretPlaceholder": "HMAC 密钥（可选）",
+      "webhookBody": "请求体模板",
+      "webhookBodyPlaceholder": "JSON 模板，支持 '{{message.text}}'",
+      "reactEmoji": "表情符号",
+      "reactEmojiPlaceholder": "如 👍 或 🔥",
+      "unbanNote": "备注",
+      "unbanNotePlaceholder": "可选的解封备注",
+      "apiUrl": "请求地址",
+      "apiUrlPlaceholder": "https://api.example.com/lookup",
+      "apiMethod": "请求方法",
+      "apiHeaders": "请求头 (JSON)",
+      "apiHeadersPlaceholder": "{\"Authorization\":\"Bearer xxx\"}",
+      "apiBody": "请求体",
+      "apiBodyPlaceholder": "支持 '{{vars.x}}' 模板",
+      "apiExtract": "提取字段 (JSON)",
+      "apiExtractPlaceholder": "{\"uid\":\"data.id\",\"name\":\"data.name\"}",
+      "apiTimeout": "超时 (秒)",
+      "apiFollow": "跟随重定向",
+      "apiFail": "失败即报错"
+    },
+    "cond": {
+      "formatWithValue": "{field} {op} “{value}”",
+      "formatNoValue": "{field} {op}",
+      "negatePrefix": "（取反）"
+    },
+    "actDetail": {
+      "detailText": "：{text}",
+      "detailReason": "（{reason}）",
+      "detailDuration": "（{duration}秒）",
+      "detailTarget": " → {target}",
+      "detailUrl": " → {url}"
+    },
+    "tmpl": {
+      "advLinkName": "广告链接自动删除",
+      "advLinkDesc": "消息中包含链接(http)时，自动删除该消息。",
+      "advLinkRuleName": "广告链接自动删除",
+      "advLinkRuleDesc": "消息包含链接时自动删除",
+      "welcomeName": "新成员自动欢迎",
+      "welcomeDesc": "有人加入群组时，自动发送欢迎语。",
+      "welcomeRuleName": "新成员自动欢迎",
+      "welcomeRuleDesc": "新成员加入时自动发送欢迎语",
+      "welcomeText": "欢迎新成员加入本群 🎉 请先阅读群规 /rules",
+      "banWordName": "关键词违规封禁",
+      "banWordDesc": "消息包含违规词时，封禁并自动记录警告。",
+      "banWordRuleName": "关键词违规封禁",
+      "banWordRuleDesc": "消息包含违规词时封禁并警告",
+      "banWordKeyword": "违规词",
+      "banWordReason": "发布违规内容",
+      "linkRemindName": "含链接消息提醒",
+      "linkRemindDesc": "消息包含链接时，回复一条提醒（不删除）。",
+      "linkRemindRuleName": "含链接消息提醒",
+      "linkRemindRuleDesc": "消息含链接时回复提醒",
+      "linkRemindText": "请勿在群内随意发送外部链接，谢谢配合。"
+    },
+    "credTitle": "凭据库",
+    "credSub": "加密存储 API Key / Token，在 call_api 中通过 '{{credential.名称}}' 引用",
+    "credManage": "管理",
+    "credList": "我的凭据",
+    "credEmpty": "暂无凭据，在下方创建后可在 call_api 中使用",
+    "credCreate": "新增凭据",
+    "credNamePlaceholder": "例如 openai_key",
+    "credKind": "类型",
+    "credKindSecret": "密钥",
+    "credKindToken": "令牌",
+    "credKindPassword": "密码",
+    "credKindApikey": "API Key",
+    "credValuePlaceholder": "粘贴密钥原文",
+    "credValueHint": "以 AES-256-GCM 加密存储，明文永不离服务端",
+    "credDelete": "删除",
+    "credDeleteConfirm": "确认删除该凭据？引用它的规则将执行失败",
+    "credRefHint": "插入凭据引用：",
+    "credNameValueRequired": "名称和值均必填",
+    "credCreateFailed": "创建失败：",
+    "vf.mode": "编辑模式",
+    "vf.form": "表单",
+    "vf.canvas": "可视化",
+    "vf.trigger": "触发器",
+    "vf.conditions": "条件",
+    "vf.actions": "动作",
+    "vf.items": "项",
+    "vf.none": "无",
+    "vf.addCondition": "添加条件",
+    "vf.addAction": "添加动作",
+    "vf.delete": "删除",
+    "vf.moveUp": "上移",
+    "vf.moveDown": "下移",
+    "vf.selectTrigger": "触发器类型",
+    "vf.selectAction": "动作类型",
+    "vf.params": "参数",
+    "vf.noParams": "该动作无参数。",
+    "vf.emptyHint": "在左侧画布中点选节点以编辑其设置。",
+    "vf.triggerHint": "触发器类型也可在上方表单中设置。",
+    "vf.triggerNodeHint": "规则的入口",
+    "vf.dragHint": "上下拖动动作节点可调整执行顺序。",
+    "vf.compareValue": "比较值",
+    "vf.negate": "取反",
+    "m3.onError": "出错时",
+    "m3.onErrorContinue": "继续执行后续动作（默认）",
+    "m3.onErrorStop": "中断整条规则",
+    "m3.onErrorHint": "前置性动作建议选「中断」（例如后续动作依赖该接口调用的结果）。",
+    "m3.onErrorStopBadge": "[失败即中断]",
+    "m3.filtersHint": "模板支持过滤器：'{{user.name | upper}}'、'{{text | trim | default \"无\"}}'，可用 upper / lower / trim / title / len / replace / default。凭据明文在执行日志中始终自动脱敏。",
+    "m4.ifLabel": "判断条件",
+    "m4.source": "取值来源",
+    "m4.sourceMessage": "消息字段",
+    "m4.sourceVar": "流程变量",
+    "m4.messageField": "字段",
+    "m4.varKey": "变量名",
+    "m4.varKeyPlaceholder": "例如 api_status",
+    "m4.operator": "比较方式",
+    "m4.compareValue": "比较值",
+    "m4.compareValuePlaceholder": "填写比较值",
+    "m4.negate": "取反（不满足时成立）",
+    "m4.thenLabel": "成立时",
+    "m4.elseLabel": "不成立时",
+    "m4.addAction": "添加",
+    "m4.addBranch": "添加分支",
+    "m4.emptyBranch": "暂无动作，该分支将被跳过。",
+    "m4.noActionYet": "还没有动作，至少添加一个规则才会生效。",
+    "m4.maxDepth": "已达最大嵌套层级，此处不能再添加分支。",
+    "m4.totalActions": "共 {n} 个动作",
+    "m4.totalLabel": "动作总数"
+  },
+  "interaction": {
+    "title": "命令与菜单工作台",
+    "subtitle": "编辑内置命令、创建自定义命令、设计按钮菜单",
+    "loading": "加载中…",
+    "validate": "校验",
+    "save": "保存",
+    "publish": "发布",
+    "commands": "命令",
+    "disabled": "已关闭",
+    "noCommands": "还没有命令。点击 + 新增。",
+    "inspectorPlaceholder": "选择一个命令以编辑其详情与动作链。",
+    "issues": "校验结果",
+    "issuePlaceholder": "点击「校验」检查配置。",
+    "versions": "版本",
+    "versionPlaceholder": "发布后将生成版本。",
+    "addCommand": "新增命令",
+    "addCommandName": "如 welcome",
+    "add": "添加",
+    "nameRequired": "命令名必填",
+    "nameInvalid": "只能包含字母、数字和下划线",
+    "nameDuplicate": "已存在同名命令",
+    "delete": "删除命令",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "toggleEnabled": "切换启用",
+    "confirm": "确认",
+    "cancel": "取消",
+    "unnamed": "未命名",
+    "deleteConfirmBody": "将从草稿中移除 /{name}？",
+    "enabled": "已启用",
+    "params": "参数",
+    "actions": "动作",
+    "visibility": "可见范围",
+    "inMenu": "加入 Telegram 命令菜单",
+    "inMenuTip": "勾选后，该命令会出现在用户输入「/」时弹出的命令候选列表里（Telegram setMyCommands）。它与「菜单」页里的按钮面板菜单不是一回事。",
+    "inMenuBadge": "已入命令菜单",
+    "inMenuHint": "该命令已加入 Telegram 斜杠命令菜单。",
+    "disabledBadge": "未启用",
+    "cmdMenuTitle": "Telegram 命令菜单",
+    "cmdMenuHint": "用户在聊天框输入「/」时看到的命令列表。在「命令」页勾选「加入 Telegram 命令菜单」即可加入。",
+    "cmdMenuEmpty": "还没有命令加入命令菜单。切到「命令」页，选中命令并勾选「加入 Telegram 命令菜单」。",
+    "cmdMenuEditHint": "点击跳转到命令页编辑",
+    "menuConceptHint": "本页有两类「菜单」：上方是 Telegram 命令菜单（输入 / 弹出的命令列表，在命令页勾选加入）；下方是按钮面板菜单（发送给用户的内联按钮面板，可在此新增和编辑）。",
+    "yes": "是",
+    "no": "否",
+    "selectToEdit": "在左侧选择一个命令进行编辑。",
+    "inspectorComing": "完整编辑器（参数、动作链）将在下一步上线。",
+    "publishProOnly": "发布需要 Pro 套餐，请升级后发布。",
+    "rollbackProOnly": "回滚需要 Pro 套餐，请升级后回滚。",
+    "basic": "基本信息",
+    "name": "命令名",
+    "enabledLabel": "启用命令",
+    "description": "描述（中文）",
+    "descriptionEn": "描述（英文）",
+    "visAll": "所有人",
+    "visAdmin": "仅管理员",
+    "visMember": "仅成员",
+    "visWhitelist": "白名单",
+    "paramMode": "参数模式",
+    "pmPositional": "位置参数",
+    "pmPrompt": "引导式",
+    "pmNone": "无",
+    "visible": "可见",
+    "whitelistUsers": "白名单用户 ID（逗号分隔）",
+    "rateLimit": "频率限制",
+    "rlPerUser": "每用户（秒）",
+    "rlPerChat": "每群组（秒）",
+    "rlExceeded": "超限提示",
+    "paramsTitle": "参数",
+    "addParam": "新增参数",
+    "noParams": "还没有参数。",
+    "paramKey": "键",
+    "paramLabel": "标签（中文）",
+    "paramLabelEn": "标签（英文）",
+    "paramType": "类型",
+    "paramRequired": "必填",
+    "paramPattern": "正则约束",
+    "paramEnum": "枚举（逗号分隔）",
+    "paramPrompt": "引导文案",
+    "actionsTitle": "动作链",
+    "validating": "校验中…",
+    "noIssues": "未发现问题。",
+    "issueError": "错误",
+    "issueWarning": "警告",
+    "versionStatusPublished": "已发布",
+    "versionStatusDraft": "草稿",
+    "versionStatusArchived": "已归档",
+    "currentVersion": "当前",
+    "versionBy": "由 {user}",
+    "rollback": "回滚",
+    "rollbackConfirm": "回滚到版本 {v}？当前草稿将被替换。",
+    "publishing": "发布中…",
+    "publishHint": "将草稿发布到该群组的 Telegram 菜单。",
+    "saved": "已保存",
+    "draftLabel": "草稿",
+    "addCommandHint": "不含斜杠，仅字母、数字和下划线。",
+    "menuHint": "勾选「加入菜单」的命令会出现在 Telegram 命令列表中。",
+    "scopeHint": "控制谁可以触发此命令。",
+    "tabCommands": "命令",
+    "tabMenus": "菜单与按钮",
+    "menus": "按钮面板菜单",
+    "addMenu": "新增菜单",
+    "addSubMenu": "新增子菜单",
+    "deleteMenu": "删除菜单",
+    "menuTreeEmpty": "暂无按钮面板菜单，点击「新增菜单」创建根菜单。",
+    "menuTitle": "标题（中文）",
+    "menuTitleEn": "标题（英文）",
+    "menuEnabled": "启用",
+    "layout": "布局",
+    "columns": "每行按钮数（1-8）",
+    "pageSize": "每页数量",
+    "pagination": "分页",
+    "showBack": "显示返回按钮",
+    "showClose": "显示关闭按钮",
+    "header": "头部消息",
+    "headerMode": "模式",
+    "headerText": "文本",
+    "headerModeText": "纯文本",
+    "headerModeRichtext": "富文本",
+    "headerModeMedia": "图片 / 媒体",
+    "headerModeNone": "不显示",
+    "parseMode": "解析模式",
+    "parseModeNone": "不解析",
+    "parseModeHtml": "HTML",
+    "parseModeMarkdown": "Markdown",
+    "parseModeMarkdownV2": "MarkdownV2",
+    "mediaUrl": "媒体 URL",
+    "mediaCaption": "图片说明文字",
+    "rtToolbar": "富文本工具栏",
+    "rtBold": "加粗",
+    "rtItalic": "斜体",
+    "rtUnderline": "下划线",
+    "rtStrike": "删除线",
+    "rtCode": "行内代码",
+    "rtPre": "代码块",
+    "rtSpoiler": "剧透遮罩",
+    "rtQuote": "引用",
+    "rtLink": "插入链接",
+    "rtLinkPrompt": "请输入链接地址（http/https）",
+    "rtPreview": "效果预览",
+    "rtPreviewEmpty": "输入内容后在此预览。",
+    "rtShowPreview": "显示预览",
+    "rtHidePreview": "隐藏预览",
+    "rtHint": "使用 Telegram HTML 标签：b / i / u / s / code / pre / a / tg-spoiler / blockquote。解析模式需为 HTML。",
+    "access": "访问控制",
+    "deniedText": "拒绝提示文案",
+    "onEnter": "进入动作",
+    "buttons": "按钮",
+    "addButton": "新增按钮",
+    "noButtons": "暂无按钮。",
+    "buttonText": "按钮文字（中文）",
+    "buttonTextEn": "按钮文字（英文）",
+    "buttonRow": "行",
+    "buttonCol": "列",
+    "behavior": "行为",
+    "behaviorNavigate": "跳转到菜单",
+    "behaviorRunActions": "执行动作",
+    "behaviorUrl": "打开链接",
+    "behaviorWebApp": "打开 Web App",
+    "behaviorShare": "分享（内联查询）",
+    "behaviorCommand": "调用命令",
+    "commandPick": "选择命令",
+    "commandArgs": "命令参数",
+    "commandArgsHint": "等价于 /命令 后的内容，如：alice 18",
+    "cmdReplyMarkup": "回复键盘",
+    "cmdReplyMarkupHint": "命令被触发后，可附带一个 inline 键盘。引用面板菜单即可让命令拉起该菜单。",
+    "cmdReplyMarkupType": "键盘来源",
+    "cmdReplyMarkupNone": "无",
+    "cmdReplyMarkupMenu": "引用菜单",
+    "cmdReplyMarkupMenuRef": "引用菜单",
+    "refByButtonsTitle": "被以下按钮调用",
+    "refByButtonsNone": "暂无菜单按钮调用此命令。",
+    "gotoButton": "跳转",
+    "targetMenu": "目标菜单",
+    "answerCallbackText": "点击弹窗文案",
+    "showAlert": "以弹窗形式展示",
+    "afterAction": "动作结束后",
+    "afterStay": "停留",
+    "afterNavigate": "跳转",
+    "afterClose": "关闭",
+    "mode": "模式",
+    "modeEdit": "编辑（替换当前菜单）",
+    "modeSend": "发送（新消息）",
+    "shareQuery": "分享查询词",
+    "condition": "条件（仅当满足时显示）",
+    "conditionSource": "来源",
+    "conditionKey": "键",
+    "conditionOperator": "运算符",
+    "conditionValue": "值",
+    "conditionNegate": "取反",
+    "preview": "键盘预览",
+    "previewPaginationNote": "已分页：每页 {n} 个",
+    "backBtn": "返回",
+    "closeBtn": "关闭",
+    "moveHint": "拖拽可排序；向右拖嵌套为子菜单，向左拖提升层级",
+    "movedTo": "已移动",
+    "reparented": "已更换父级",
+    "promoted": "已提升层级",
+    "selectMenuToEdit": "在左侧选择一个菜单节点进行编辑。",
+    "commandsTab": "命令",
+    "menusTab": "菜单",
+    "importCommands": "导入内置命令",
+    "importCommandsHint": "把本群已启用技能的命令以「仅菜单覆盖」方式补进列表，已有条目不会被覆盖。",
+    "autoFilledNote": "已自动导入 {count} 条内置技能命令，你可以在这里直接改文案和可见性，命令行为保持不变。保存并发布后才会生效。",
+    "importedCount": "已导入 {count} 条命令。",
+    "importedNone": "没有需要导入的命令，内置命令都已在列表中。",
+    "dismiss": "关闭提示",
+    "searchCommands": "搜索命令",
+    "filterLabel": "筛选命令",
+    "filterAll": "全部",
+    "filterCustom": "自定义",
+    "filterBuiltin": "内置",
+    "noMatch": "没有符合当前筛选的命令。",
+    "menuOnlyBadge": "菜单覆盖",
+    "menuOnlyHint": "仅覆盖命令在菜单里的文案与可见性，命令行为仍由原技能提供。与「是否加入命令菜单」无关。",
+    "menuOnly": "仅菜单覆盖",
+    "menuOnlyOn": "只覆盖 Telegram 命令菜单里的文案、可见性和排序，命令执行仍走原技能逻辑。",
+    "menuOnlyOff": "这是完全自定义命令：下方动作链会接管执行，并覆盖同名内置命令的原有行为。",
+    "nameLockedHint": "该命令名与内置命令绑定，已锁定。关闭「仅菜单覆盖」后可改名。",
+    "menuOnlyBehaviorTitle": "命令行为由原技能提供",
+    "menuOnlyBehaviorDesc": "在「仅菜单覆盖」模式下，你只控制命令在 Telegram 菜单里的呈现方式。若要配置参数与动作链，请接管行为——接管后原技能逻辑会被替换。",
+    "menuOnlyTakeOver": "接管命令行为",
+    "panelsTab": "定时 & 面板",
+    "panelsTabHint": "这里是旧版命令管理迁移过来的能力：多实例定时任务配置与 /menu 按钮面板。新的可视化菜单请在「菜单」标签页编辑。",
+    "customGroup": "自定义命令",
+    "skillOffBadge": "技能未启用",
+    "skillOffHint": "该技能未在本群启用，命令不会推送或执行",
+    "skillOffNoticeTitle": "该技能未在本群启用",
+    "skillOffNotice": "这条命令属于一个尚未在本群启用的技能。即使上方勾选了「启用命令」，它也不会推送到 Telegram 命令菜单、也不会被执行。请先到机器人的技能设置里启用对应技能。",
+    "menuButtonTab": "菜单按钮",
+    "menuButtonTitle": "Telegram 菜单按钮",
+    "menuButtonHint": "这是用户与你的机器人私聊时，输入框旁的那个按钮。在这里选择它点击后打开什么。",
+    "menuButtonType": "按钮类型",
+    "menuButtonTypeCommands": "命令列表",
+    "menuButtonTypeWebApp": "Web 应用",
+    "menuButtonTypeDefault": "使用 BotFather 默认",
+    "menuButtonText": "按钮文字",
+    "menuButtonTextPlaceholder": "例如：打开应用",
+    "menuButtonTextHint": "1–16 个字符。",
+    "menuButtonUrl": "Web 应用地址",
+    "menuButtonUrlPlaceholder": "https://your-app.example.com",
+    "menuButtonDefaultHint": "使用你在 @BotFather 里配置的默认菜单按钮。此选项不会向 Telegram 推送任何改动。",
+    "menuButtonCommandsHint": "打开机器人的命令列表（即你在「命令」标签页定义并发布过的命令）。这是 Telegram 标准的菜单按钮行为。"
+  }
+}

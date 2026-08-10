@@ -1,3 +1,4 @@
+import type { InteractionConfig, InteractionSaveResult, InteractionValidateResult, InteractionVersion } from '@/lib/types';
 import axios from 'axios';
 
 const api = axios.create({
@@ -7,7 +8,26 @@ const api = axios.create({
   withCredentials: true,
 });
 
+/** 当前语言：优先读 <html lang>，其次 cookie，兜底英文 */
+function currentLocale(): string {
+  if (typeof document === 'undefined') return 'en';
+  const htmlLang = document.documentElement.getAttribute('lang');
+  if (htmlLang) return htmlLang;
+  const match = document.cookie.match(/(?:^|; )NEXT_LOCALE=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : 'en';
+}
+
+/** 是否处于中文 CN 前缀路由下 */
+function isCnPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname;
+  return p === '/CN' || p.startsWith('/CN/');
+}
+
+// 所有请求携带当前语言，后端据此返回对应语种的提示与错误信息
 api.interceptors.request.use((config) => {
+  config.headers = config.headers || {};
+  config.headers['X-Locale'] = currentLocale();
   return config;
 });
 
@@ -16,7 +36,7 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401) {
       if (typeof window !== 'undefined') {
-        window.location.href = '/login';
+        window.location.href = isCnPath() ? '/CN/login' : '/login';
       }
     }
     return Promise.reject(err);
@@ -70,7 +90,7 @@ export const updateSkillConfig = (
 export const changePassword = (oldPassword: string, newPassword: string) =>
   api.put('/profile/password', { old_password: oldPassword, new_password: newPassword }).then((r) => r.data);
 
-export const updateProfile = (data: { name?: string; email?: string }) =>
+export const updateProfile = (data: { name?: string; email?: string; timezone?: string }) =>
   api.put('/profile', data).then((r) => r.data);
 
 export const getUsage = () =>
@@ -128,8 +148,78 @@ export const adminUpdateSkill = (skillId: string, enabled: boolean, minPlan?: st
 export const adminUpdateSkillCommand = (
   skillId: string,
   command: string,
-  body: { description: string; usage: string; examples: string[]; rich_text: boolean },
+  body: { description: string; usage: string; examples: string[]; rich_text: boolean; description_en?: string },
 ) => api.put(`/admin/skills/${skillId}/commands/${command}`, body).then((r) => r.data);
+
+export const adminUpdateSkillI18n = (
+  skillId: string,
+  body: {
+    name: string;
+    name_en?: string;
+    description: string;
+    description_en?: string;
+    category_name: string;
+    category_name_en?: string;
+  },
+) => api.put(`/admin/skills/${skillId}/i18n`, body).then((r) => r.data);
+
+// ============ Nodes（多节点管理） ============
+// ============ Rule Engine Schemas ============
+// 规则编辑器元数据（触发器 / 条件字段 / 操作符 / 动作及参数表单），后端注册表驱动。
+export const getRuleSchemas = () =>
+  api.get('/rule-schemas').then((r) => r.data) as Promise<import('@/lib/types').RuleSchemas>;
+
+export const adminGetNodes = () =>
+  api.get('/admin/nodes').then((r) => r.data);
+
+export const adminCreateNode = (name: string, capacity: number, wireguard = false) =>
+  api.post('/admin/nodes', { name, capacity, wireguard }).then((r) => r.data);
+
+export const adminUpdateNode = (
+  id: string,
+  body: { name?: string; capacity?: number; draining?: boolean; address?: string },
+) => api.put(`/admin/nodes/${id}`, body).then((r) => r.data);
+
+export const adminGetNodeBots = (id: string) =>
+  api.get(`/admin/nodes/${id}/bots`).then((r) => r.data);
+
+export const adminGetNode = (id: string) =>
+  api.get(`/admin/nodes/${id}`).then((r) => r.data);
+
+export const adminMigrateBot = (botId: string, nodeId: string) =>
+  api.post(`/admin/bots/${botId}/migrate`, { node_id: nodeId }).then((r) => r.data);
+
+export const adminDeleteNode = (id: string) =>
+  api.delete(`/admin/nodes/${id}`).then((r) => r.data);
+
+// 部署顺序：设置默认子节点 + 子节点排序（新增 Bot 自动落到默认子节点，超容量顺延）
+export const adminSetDefaultNode = (id: string) =>
+  api.post(`/admin/nodes/${id}/set-default`).then((r) => r.data);
+
+export const adminReorderNodes = (ids: string[]) =>
+  api.post('/admin/node-order', { ids }).then((r) => r.data);
+
+// ============ WireGuard 内网组网 ============
+export const adminGetWireGuard = () =>
+  api.get('/admin/wireguard').then((r) => r.data);
+
+export const adminGetNodeWireGuard = (id: string) =>
+  api.get(`/admin/nodes/${id}/wireguard`).then((r) => r.data);
+
+export const adminAddNodePeer = (
+  id: string,
+  body: { public_key: string; endpoint?: string; node_ip?: string },
+) => api.post(`/admin/nodes/${id}/wireguard`, body).then((r) => r.data);
+
+export const adminRemoveNodePeer = (id: string) =>
+  api.delete(`/admin/nodes/${id}/wireguard`).then((r) => r.data);
+
+// ============ 监控与告警 ============
+export const adminGetMonitorAlerts = () =>
+  api.get('/admin/monitor/alerts').then((r) => r.data);
+
+export const adminTestMonitorAlert = () =>
+  api.post('/admin/monitor/test').then((r) => r.data);
 
 // ============ Plans & Payment ============
 export const getPlans = () =>
@@ -182,5 +272,37 @@ export const getBotProcessStatus = (id: string) =>
 
 export const restartBot = (id: string) =>
   api.post(`/bots/${id}/restart`).then((r) => r.data);
+
+
+// ============ Interaction (visual command studio, P1) ============
+export const getInteraction = (botId: string, chatId: string) =>
+  api.get(`/bots/${botId}/chats/${chatId}/interaction`).then((r) => r.data);
+
+export const saveInteraction = (botId: string, chatId: string, config: InteractionConfig, etag?: string) => {
+  const headers: Record<string, string> = {};
+  if (etag) headers['If-Match'] = etag;
+  return api
+    .put(`/bots/${botId}/chats/${chatId}/interaction`, config, { headers })
+    .then((r) => r.data as InteractionSaveResult);
+};
+
+export const validateInteraction = (botId: string, chatId: string, config: InteractionConfig) =>
+  api
+    .post(`/bots/${botId}/chats/${chatId}/interaction/validate`, config)
+    .then((r) => r.data as InteractionValidateResult);
+
+export const publishInteraction = (
+  botId: string,
+  chatId: string,
+  body: { note?: string; config?: InteractionConfig },
+) => api.post(`/bots/${botId}/chats/${chatId}/interaction/publish`, body).then((r) => r.data);
+
+export const listInteractionVersions = (botId: string, chatId: string) =>
+  api.get(`/bots/${botId}/chats/${chatId}/interaction/versions`).then((r) => r.data as InteractionVersion[]);
+
+export const rollbackInteraction = (botId: string, chatId: string, version: number) =>
+  api
+    .post(`/bots/${botId}/chats/${chatId}/interaction/rollback`, { version })
+    .then((r) => r.data);
 
 export default api;

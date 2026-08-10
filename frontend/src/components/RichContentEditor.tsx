@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { useTranslations } from 'next-intl';
 
 interface RichContentEditorProps {
   value: string;
@@ -9,12 +10,13 @@ interface RichContentEditorProps {
   height?: number;
 }
 
-const FONTS = [
-  { label: '默认字体', value: '' },
-  { label: '宋体', value: "'SimSun','Songti SC',serif" },
-  { label: '黑体', value: "'SimHei','Heiti SC',sans-serif" },
-  { label: '微软雅黑', value: "'Microsoft YaHei','PingFang SC',sans-serif" },
-  { label: '楷体', value: "'KaiTi','Kaiti SC',serif" },
+/** 字体名不翻译的条目直接给 label；需要本地化的给 key（对应 editor.fonts.<key>）。 */
+const FONTS: { key?: string; label?: string; value: string }[] = [
+  { key: 'default', value: '' },
+  { key: 'songti', value: "'SimSun','Songti SC',serif" },
+  { key: 'heiti', value: "'SimHei','Heiti SC',sans-serif" },
+  { key: 'yahei', value: "'Microsoft YaHei','PingFang SC',sans-serif" },
+  { key: 'kaiti', value: "'KaiTi','Kaiti SC',serif" },
   { label: 'Arial', value: 'Arial, sans-serif' },
   { label: 'Georgia', value: 'Georgia, serif' },
   { label: 'Courier New', value: "'Courier New', monospace" },
@@ -33,6 +35,7 @@ const SIZES = [
 ];
 
 export default function RichContentEditor({ value, onChange, placeholder, height = 280 }: RichContentEditorProps) {
+  const t = useTranslations('editor');
   const ref = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // 缓存编辑区当前的选区，工具栏/文件选择会抢走焦点导致选区丢失，插入图片依赖它
@@ -83,7 +86,7 @@ export default function RichContentEditor({ value, onChange, placeholder, height
   };
 
   const insertImageURL = () => {
-    const url = window.prompt('输入图片 URL（支持 http(s):// 或 data: 开头的地址）');
+    const url = window.prompt(t('imageUrlPrompt'));
     if (url && url.trim()) exec('insertImage', url.trim());
   };
 
@@ -114,8 +117,8 @@ export default function RichContentEditor({ value, onChange, placeholder, height
           }}
         >
           {FONTS.map((f) => (
-            <option key={f.label} value={f.value}>
-              {f.label}
+            <option key={f.key ?? f.label} value={f.value}>
+              {f.key ? t('fonts.' + f.key) : f.label}
             </option>
           ))}
         </select>
@@ -138,14 +141,14 @@ export default function RichContentEditor({ value, onChange, placeholder, height
         <input
           type="color"
           className="w-7 h-7 p-0 border border-border rounded cursor-pointer bg-transparent"
-          title="文字颜色"
+          title={t('textColor')}
           onMouseDown={keepFocus}
           onChange={(e) => exec('foreColor', e.target.value)}
         />
         <input
           type="color"
           className="w-7 h-7 p-0 border border-border rounded cursor-pointer bg-transparent"
-          title="背景颜色"
+          title={t('bgColor')}
           onMouseDown={keepFocus}
           onChange={(e) => exec('hiliteColor', e.target.value)}
         />
@@ -158,8 +161,8 @@ export default function RichContentEditor({ value, onChange, placeholder, height
         <button type="button" className={btn} onMouseDown={keepFocus} onClick={() => exec('justifyRight')}>
           ➡
         </button>
-        <button type="button" className={btn} onMouseDown={keepFocus} onClick={insertImageURL}>
-          🌐图
+        <button type="button" className={btn} onMouseDown={keepFocus} onClick={insertImageURL} title={t('imageFromUrl')}>
+          🌐
         </button>
         <button
           type="button"
@@ -169,8 +172,9 @@ export default function RichContentEditor({ value, onChange, placeholder, height
             saveSelection();
           }}
           onClick={() => fileRef.current?.click()}
+          title={t('imageFromFile')}
         >
-          📁图
+          📁
         </button>
         <input
           ref={fileRef}
@@ -184,7 +188,7 @@ export default function RichContentEditor({ value, onChange, placeholder, height
           }}
         />
         <button type="button" className={btn} onMouseDown={keepFocus} onClick={() => exec('removeFormat')}>
-          清除
+          {t('clearFormat')}
         </button>
       </div>
       {/* 编辑区 */}
