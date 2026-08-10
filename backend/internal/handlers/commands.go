@@ -45,13 +45,13 @@ func enabledSkillSet(botID string, chatID int64) map[string]bool {
 
 // CommandSettingItem 命令设置项
 type CommandSettingItem struct {
-	SkillID     string `json:"skill_id"`
-	CommandName string `json:"command_name"`
-	Description string `json:"description"`
-	AdminOnly   bool   `json:"admin_only"`
-	Visible     bool   `json:"visible"`
-	InMenu      bool   `json:"in_menu"`
-	SkillEnabled bool  `json:"skill_enabled"` // 该技能在本群是否已启用
+	SkillID      string `json:"skill_id"`
+	CommandName  string `json:"command_name"`
+	Description  string `json:"description"`
+	AdminOnly    bool   `json:"admin_only"`
+	Visible      bool   `json:"visible"`
+	InMenu       bool   `json:"in_menu"`
+	SkillEnabled bool   `json:"skill_enabled"` // 该技能在本群是否已启用
 }
 
 // GetCommands 获取所有命令及其设置

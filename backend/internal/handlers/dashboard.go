@@ -22,29 +22,29 @@ func NewDashboardHandler(engine *botengine.Engine) *DashboardHandler {
 
 // Stats 获取 Dashboard 统计数据
 func (h *DashboardHandler) Stats(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	var stats models.DashboardStats
 
 	// 活跃 bot 数
 	database.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM bots WHERE user_id = $1 AND status = 'active'`, userID).Scan(&stats.ActiveBots)
+		`SELECT COUNT(*) FROM bots WHERE tenant_id = $1 AND status = 'active'`, userID).Scan(&stats.ActiveBots)
 
 	// 总群组数
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(DISTINCT ch.id) FROM chats ch
-		 JOIN bots b ON b.id = ch.bot_id WHERE b.user_id = $1`, userID).Scan(&stats.TotalChats)
+		 JOIN bots b ON b.id = ch.bot_id WHERE b.tenant_id = $1`, userID).Scan(&stats.TotalChats)
 
 	// 今日消息量
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM message_logs ml
-		 JOIN bots b ON b.id = ml.bot_id WHERE b.user_id = $1
+		 JOIN bots b ON b.id = ml.bot_id WHERE b.tenant_id = $1
 		 AND ml.created_at > NOW() - INTERVAL '24 hours'`, userID).Scan(&stats.TodayMessages)
 
 	// 今日拦截数
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM message_logs ml
-		 JOIN bots b ON b.id = ml.bot_id WHERE b.user_id = $1
+		 JOIN bots b ON b.id = ml.bot_id WHERE b.tenant_id = $1
 		 AND ml.created_at > NOW() - INTERVAL '24 hours'
 		 AND ml.action IN ('deleted', 'banned', 'muted')`, userID).Scan(&stats.TodayBlocked)
 
@@ -53,14 +53,14 @@ func (h *DashboardHandler) Stats(c *gin.Context) {
 
 // RecentActivity 获取最近活动
 func (h *DashboardHandler) RecentActivity(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT ml.id, ml.action, ml.skill, ml.username, ch.title, ml.text, ml.created_at
 		 FROM message_logs ml
 		 JOIN bots b ON b.id = ml.bot_id
-		 LEFT JOIN chats ch ON ch.id = ml.chat_id
-		 WHERE b.user_id = $1 AND ml.action != 'passed'
+		 LEFT JOIN chats ch ON ch.id = ml.chat_id AND ch.bot_id = ml.bot_id
+		 WHERE b.tenant_id = $1 AND ml.action != 'passed'
 		 ORDER BY ml.created_at DESC
 		 LIMIT 20`, userID)
 	if err != nil {
@@ -88,7 +88,7 @@ func (h *DashboardHandler) RecentActivity(c *gin.Context) {
 
 // MessageTrend 获取消息趋势（14 天）
 func (h *DashboardHandler) MessageTrend(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT DATE(ml.created_at) as date,
@@ -96,7 +96,7 @@ func (h *DashboardHandler) MessageTrend(c *gin.Context) {
 		        COUNT(*) FILTER (WHERE ml.action IN ('deleted', 'banned', 'muted')) as blocked
 		 FROM message_logs ml
 		 JOIN bots b ON b.id = ml.bot_id
-		 WHERE b.user_id = $1
+		 WHERE b.tenant_id = $1
 		 AND ml.created_at > NOW() - INTERVAL '14 days'
 		 GROUP BY DATE(ml.created_at)
 		 ORDER BY date`, userID)
@@ -131,7 +131,7 @@ func (h *DashboardHandler) MessageTrend(c *gin.Context) {
 
 // BotStatus 获取 bot 状态列表（用于侧边栏）
 func (h *DashboardHandler) BotStatus(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT b.id, b.username, b.first_name, b.status,
@@ -140,7 +140,7 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 		 FROM bots b
 		 LEFT JOIN chats ch ON ch.bot_id = b.id
 		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
-		 WHERE b.user_id = $1
+		 WHERE b.tenant_id = $1
 		 GROUP BY b.id
 		 ORDER BY b.created_at DESC`, userID)
 	if err != nil {

@@ -2,8 +2,12 @@ package botengine
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 )
 
 // IPC 协议类型 — Supervisor 与 Bot Worker 之间的通信
@@ -20,7 +24,7 @@ type HeartbeatRequest struct {
 // ProcessStatusInfo 进程状态信息（返回给前端）
 type ProcessStatusInfo struct {
 	BotID         string `json:"bot_id"`
-	Status        string `json:"status"`          // starting/running/stopped/crashed/restarting
+	Status        string `json:"status"` // starting/running/stopped/crashed/restarting
 	PID           int    `json:"pid"`
 	StartedAt     string `json:"started_at"`
 	LastHeartbeat string `json:"last_heartbeat"`
@@ -42,9 +46,9 @@ type IPCChatByIDResponse struct {
 
 // IPCSyncCommandsRequest Supervisor → Worker: 同步命令
 type IPCSyncCommandsRequest struct {
-	ChatID     int64                     `json:"chat_id"`
-	UserCmds   []map[string]interface{}  `json:"user_cmds"`
-	AdminCmds  []map[string]interface{}  `json:"admin_cmds"`
+	ChatID    int64                    `json:"chat_id"`
+	UserCmds  []map[string]interface{} `json:"user_cmds"`
+	AdminCmds []map[string]interface{} `json:"admin_cmds"`
 }
 
 // IPCSyncCommandsResponse Worker 返回同步结果
@@ -62,7 +66,7 @@ func (pm *ProcessManager) ForwardWebhook(botID string, body []byte) error {
 	proc, ok := pm.processes[botID]
 	pm.mu.RUnlock()
 	if !ok || proc.WorkerPort == 0 {
-		return fmt.Errorf("bot 未运行或 IPC 端口未知")
+		return taskqueue.Enqueue(context.Background(), database.Pool, botID, "telegram_update", body)
 	}
 
 	resp, err := http.Post(
@@ -71,9 +75,18 @@ func (pm *ProcessManager) ForwardWebhook(botID string, body []byte) error {
 		bytes.NewReader(body),
 	)
 	if err != nil {
+		if queueErr := taskqueue.Enqueue(context.Background(), database.Pool, botID, "telegram_update", body); queueErr == nil {
+			return nil
+		}
 		return fmt.Errorf("IPC 转发失败: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if queueErr := taskqueue.Enqueue(context.Background(), database.Pool, botID, "telegram_update", body); queueErr == nil {
+			return nil
+		}
+		return fmt.Errorf("IPC returned HTTP %d", resp.StatusCode)
+	}
 	return nil
 }
 

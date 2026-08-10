@@ -1,12 +1,14 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/telegrambothub/backend/internal/database"
 )
 
 var jwtSecret []byte
@@ -118,16 +120,59 @@ func AuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// 旧 token 无 role 默认 "user"
+		// Roles are read from the database so demotions take effect immediately.
 		role := "user"
-		if r, ok := claims["role"].(string); ok {
-			role = r
+		if err := database.Pool.QueryRow(context.Background(),
+			`SELECT role FROM users WHERE id=$1`, userID).Scan(&role); err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "user no longer exists"})
+			c.Abort()
+			return
+		}
+
+		tenantID := strings.TrimSpace(c.GetHeader("X-Workspace-ID"))
+		workspaceRole := ""
+		if tenantID == "" {
+			err = database.Pool.QueryRow(context.Background(),
+				`SELECT tenant_id, role FROM workspace_members WHERE user_id=$1
+				 ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'operator' THEN 2 ELSE 3 END, created_at
+				 LIMIT 1`, userID).Scan(&tenantID, &workspaceRole)
+		} else {
+			err = database.Pool.QueryRow(context.Background(),
+				`SELECT role FROM workspace_members WHERE tenant_id=$1 AND user_id=$2`,
+				tenantID, userID).Scan(&workspaceRole)
+		}
+		if err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "workspace access denied"})
+			c.Abort()
+			return
 		}
 		c.Set("user_id", userID)
 		c.Set("email", email)
 		c.Set("role", role)
+		c.Set("tenant_id", tenantID)
+		c.Set("workspace_role", workspaceRole)
 		c.Next()
 	}
+}
+
+func GetTenantID(c *gin.Context) string {
+	if v, exists := c.Get("tenant_id"); exists {
+		if id, ok := v.(string); ok {
+			return id
+		}
+	}
+	// API-key authenticated requests predate workspace context and store the
+	// tenant in user_id. Keep that path backwards compatible.
+	return GetUserID(c)
+}
+
+func GetWorkspaceRole(c *gin.Context) string {
+	if v, exists := c.Get("workspace_role"); exists {
+		if role, ok := v.(string); ok {
+			return role
+		}
+	}
+	return ""
 }
 
 // AdminMiddleware 管理员权限中间件（需在 AuthMiddleware 之后使用）

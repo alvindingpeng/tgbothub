@@ -29,9 +29,9 @@ type Rule struct {
 	ChatID      *int64        `json:"chat_id,omitempty"`
 	Name        string        `json:"name"`
 	Description string        `json:"description"`
-	Trigger     TriggerConfig  `json:"trigger"`
-	Conditions  []Condition    `json:"conditions"`
-	Actions     []Action       `json:"actions"`
+	Trigger     TriggerConfig `json:"trigger"`
+	Conditions  []Condition   `json:"conditions"`
+	Actions     []Action      `json:"actions"`
 	Priority    int           `json:"priority"`
 	Enabled     bool          `json:"enabled"`
 	CreatedAt   time.Time     `json:"created_at"`
@@ -40,8 +40,8 @@ type Rule struct {
 
 // TriggerConfig 触发器配置
 type TriggerConfig struct {
-	Type       string                 `json:"type"`       // message / member_join / member_leave / scheduled / webhook
-	Config     map[string]interface{} `json:"config"`     // 类型特定配置
+	Type   string                 `json:"type"`   // message / member_join / member_leave / scheduled / webhook
+	Config map[string]interface{} `json:"config"` // 类型特定配置
 }
 
 // TriggerType 常量
@@ -367,7 +367,7 @@ func (e *Engine) postWebhook(rawURL, method, secret, bodyTpl string, msg *telebo
 		if msg.Sender != nil {
 			payload["user"] = map[string]interface{}{
 				"id":         msg.Sender.ID,
-				"username":  msg.Sender.Username,
+				"username":   msg.Sender.Username,
 				"first_name": msg.Sender.FirstName,
 			}
 		}

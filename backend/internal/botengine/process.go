@@ -92,9 +92,15 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		done:      make(chan struct{}),
 	}
 
-	cmd := exec.Command(pm.workerBin,
-		"-bot-id", botID,
-	)
+	workerArgs := []string{"-bot-id", botID}
+	cmd := exec.Command(pm.workerBin, workerArgs...)
+	if prlimit, err := exec.LookPath("prlimit"); err == nil {
+		memoryMB := envInt("TBH_WORKER_MEMORY_MB", 768)
+		noFile := envInt("TBH_WORKER_NOFILE", 256)
+		args := []string{fmt.Sprintf("--as=%d", int64(memoryMB)*1024*1024), fmt.Sprintf("--nofile=%d", noFile), "--", pm.workerBin}
+		args = append(args, workerArgs...)
+		cmd = exec.Command(prlimit, args...)
+	}
 	cmd.Env = append(cmd.Environ(),
 		"TBH_BOT_ID="+botID,
 		"TBH_BOT_TOKEN_ENC="+encToken,
@@ -108,7 +114,7 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 	// 并异步向 Telegram 注册 Webhook 回调地址（更新由 Supervisor 转发给 worker）
 	webhookEnabled, webhookDomain, webhookSecret := loadWebhookConfig()
 	if webhookEnabled && webhookDomain != "" {
-		cmd.Env = append(cmd.Environ(), "TBH_WEBHOOK_MODE=1")
+		cmd.Env = append(cmd.Env, "TBH_WEBHOOK_MODE=1")
 		if rawToken, derr := middleware.DecryptToken(encToken); derr == nil {
 			go setTelegramWebhook(rawToken, webhookDomain, webhookSecret, botID)
 		}
@@ -346,7 +352,7 @@ func (pm *ProcessManager) MonitorLoop() {
 		pm.mu.RLock()
 		var timedOut []*BotProcess
 		for _, proc := range pm.processes {
-			if proc.Status == StatusRunning && time.Since(proc.LastHeartbeat) > 30*time.Second {
+			if proc.Status == StatusRunning && (time.Since(proc.LastHeartbeat) > 30*time.Second || !workerHealthy(proc.WorkerPort)) {
 				timedOut = append(timedOut, proc)
 			}
 		}
@@ -519,3 +525,24 @@ func loadWebhookConfig() (bool, string, string) {
 
 // 避免未使用导入
 var _ = strconv.Itoa
+
+func envInt(key string, fallback int) int {
+	v, err := strconv.Atoi(os.Getenv(key))
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func workerHealthy(port int) bool {
+	if port <= 0 {
+		return false
+	}
+	client := http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/ipc/health", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}

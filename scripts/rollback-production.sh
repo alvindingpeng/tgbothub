@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=/mnt/data/tbh
+current="$(readlink -f "$root/current")"
+previous="$(cat "$current/previous-release")"
+test -d "$previous"
+ln -sfn "$previous" "$root/current.new"
+mv -Tf "$root/current.new" "$root/current"
+systemctl restart telegrambothub telegrambothub-frontend
+sleep 5
+curl -fsS http://127.0.0.1:8080/health >/dev/null

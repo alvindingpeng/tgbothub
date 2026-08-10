@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, dev]
+    branches: [main, master, dev, "codex/**"]
   pull_request:
-    branches: [main, master, dev]
+    branches: [main, master, dev, "codex/**"]
 
 jobs:
   backend:
@@ -36,6 +36,12 @@ jobs:
           CGO_ENABLED=0 go build -o dist/bot-server ./cmd/server
           CGO_ENABLED=0 go build -o dist/bot-worker ./cmd/bot-worker
 
+      - name: Upload backend artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-linux-amd64
+          path: backend/dist/
+
   frontend:
     name: Frontend (Next.js build)
     runs-on: ubuntu-latest
@@ -52,8 +58,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        # 与本地部署保持一致：项目依赖存在 peer 冲突，必须用 --legacy-peer-deps
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
 
       - name: Type check
         run: npx tsc --noEmit

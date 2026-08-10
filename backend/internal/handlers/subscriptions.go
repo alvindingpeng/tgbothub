@@ -43,7 +43,7 @@ type subscriptionInfo struct {
 
 // ListSubscriptions 列出租户全部事件订阅（secret 不回显）。
 func (h *SubscriptionHandler) ListSubscriptions(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT id, bot_id, name, url, (secret <> '') AS has_secret, events, enabled,
@@ -105,7 +105,7 @@ func validateSubscriptionInput(urlStr string, eventList []string) string {
 
 // CreateSubscription 创建事件订阅。
 func (h *SubscriptionHandler) CreateSubscription(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	var req struct {
 		Name   string   `json:"name"`
@@ -155,7 +155,7 @@ func (h *SubscriptionHandler) CreateSubscription(c *gin.Context) {
 
 // UpdateSubscription 更新事件订阅（url/secret/events/enabled/name）。
 func (h *SubscriptionHandler) UpdateSubscription(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	subID := c.Param("id")
 
 	var owner string
@@ -236,7 +236,7 @@ func (h *SubscriptionHandler) UpdateSubscription(c *gin.Context) {
 
 // DeleteSubscription 删除事件订阅。
 func (h *SubscriptionHandler) DeleteSubscription(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	subID := c.Param("id")
 
 	tag, err := database.Pool.Exec(context.Background(),
@@ -252,7 +252,7 @@ func (h *SubscriptionHandler) DeleteSubscription(c *gin.Context) {
 
 // TestSubscription 发送一条测试事件到订阅 URL（验证连通性与签名）。
 func (h *SubscriptionHandler) TestSubscription(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	subID := c.Param("id")
 
 	var owner string

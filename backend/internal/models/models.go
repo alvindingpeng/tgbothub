@@ -28,13 +28,13 @@ type AdminUserItem struct {
 
 // AdminStats 管理后台统计数据
 type AdminStats struct {
-	TotalUsers    int `json:"total_users"`
-	AdminUsers    int `json:"admin_users"`
-	ActiveUsers   int `json:"active_users"` // 24h内活跃
-	TotalBots     int `json:"total_bots"`
-	ActiveBots    int `json:"active_bots"`
-	TotalChats    int `json:"total_chats"`
-	TotalMessages int `json:"total_messages"`
+	TotalUsers      int `json:"total_users"`
+	AdminUsers      int `json:"admin_users"`
+	ActiveUsers     int `json:"active_users"` // 24h内活跃
+	TotalBots       int `json:"total_bots"`
+	ActiveBots      int `json:"active_bots"`
+	TotalChats      int `json:"total_chats"`
+	TotalMessages   int `json:"total_messages"`
 	FreeUsers       int `json:"free_users"`
 	ProUsers        int `json:"pro_users"`
 	EnterpriseUsers int `json:"enterprise_users"`

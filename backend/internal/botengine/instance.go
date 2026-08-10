@@ -480,7 +480,7 @@ func (i *Instance) ensureChatRegistered(msg *telebot.Message) {
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
+		 ON CONFLICT (bot_id, id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
 		msg.Chat.ID, i.ID, title, string(msg.Chat.Type), memberCount)
 }
 
@@ -488,12 +488,12 @@ func (i *Instance) ensureChatRegistered(msg *telebot.Message) {
 func (i *Instance) migrateChatID(oldID, newID int64) {
 	// 更新 chats 表的主键
 	_, err := database.Pool.Exec(context.Background(),
-		`UPDATE chats SET id=$2, type='supergroup', updated_at=NOW() WHERE id=$1`,
-		oldID, newID)
+		`UPDATE chats SET id=$3, type='supergroup', updated_at=NOW() WHERE bot_id=$1 AND id=$2`,
+		i.ID, oldID, newID)
 	if err != nil {
 		// 可能新 ID 已存在，尝试删除旧记录
 		log.Printf("📋 迁移 chats 失败，尝试删除旧记录: %v", err)
-		database.Pool.Exec(context.Background(), `DELETE FROM chats WHERE id=$1`, oldID)
+		database.Pool.Exec(context.Background(), `DELETE FROM chats WHERE bot_id=$1 AND id=$2`, i.ID, oldID)
 	}
 	// 更新 skill_instances 表的 chat_id
 	database.Pool.Exec(context.Background(),
@@ -516,7 +516,7 @@ func (i *Instance) ensureChatRegisteredFromChatMember(chat *telebot.Chat) {
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
+		 ON CONFLICT (bot_id, id) DO UPDATE SET title=$3, type=$4, member_count=CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at=NOW()`,
 		chat.ID, i.ID, title, string(chat.Type), memberCount)
 }
 

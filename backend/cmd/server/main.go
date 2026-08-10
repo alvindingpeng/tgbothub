@@ -48,6 +48,10 @@ func main() {
 	if err := database.Migrate(cfg.DatabaseURL()); err != nil {
 		log.Fatalf(" ? 迁移失败: %v", err)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--migrate-only" {
+		log.Println("migrations applied")
+		return
+	}
 
 	// 初始化技能注册中 ?
 	registry := skills.NewRegistry()
@@ -100,8 +104,10 @@ func main() {
 
 	// 启动所有已激活的 bot
 	log.Println("🤖 启动 Bot 引擎...")
-	if err := engine.StartAll(); err != nil {
-		log.Printf("⚠️ 启动 bot 失败: %v", err)
+	if os.Getenv("TBH_SKIP_WORKERS") != "1" {
+		if err := engine.StartAll(); err != nil {
+			log.Printf("⚠️ 启动 bot 失败: %v", err)
+		}
 	}
 
 	// 设置 Gin
@@ -126,7 +132,7 @@ func main() {
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Workspace-ID"},
 		AllowCredentials: true,
 	}))
 
@@ -167,9 +173,16 @@ func main() {
 
 		// 以下路由需要认 ?
 		authed := api.Group("")
-		authed.Use(middleware.AuthMiddleware())
+		authed.Use(middleware.AuthMiddleware(), handlers.AuditMiddleware())
 		{
 			authed.GET("/auth/me", authHandler.Me)
+
+			workspaceHandler := handlers.NewWorkspaceHandler()
+			authed.GET("/workspaces", workspaceHandler.List)
+			authed.POST("/workspaces", workspaceHandler.Create)
+			authed.GET("/workspace/members", workspaceHandler.Members)
+			authed.POST("/workspace/members", workspaceHandler.AddMember)
+			authed.DELETE("/workspace/members/:userId", workspaceHandler.RemoveMember)
 
 			// Dashboard
 			dashHandler := handlers.NewDashboardHandler(engine)
@@ -273,7 +286,7 @@ func main() {
 
 		// Admin（管理后 ?  ? 需 ? AuthMiddleware + AdminMiddleware ?
 		admin := api.Group("/admin")
-		admin.Use(middleware.AuthMiddleware(), middleware.AdminMiddleware())
+		admin.Use(middleware.AuthMiddleware(), middleware.AdminMiddleware(), handlers.AuditMiddleware())
 		{
 			adminHandler := handlers.NewAdminHandler(engine, registry)
 			admin.GET("/users", adminHandler.GetUsers)

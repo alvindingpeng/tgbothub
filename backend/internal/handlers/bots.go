@@ -28,7 +28,10 @@ func NewBotHandler(engine *botengine.Engine) *BotHandler {
 
 // List 获取当前用户的 bot 列表
 func (h *BotHandler) List(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
+	if !AuthorizeWorkspace(c, PermissionView) {
+		return
+	}
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT b.id, b.user_id, b.username, b.first_name, b.status, b.created_at, b.updated_at,
@@ -37,9 +40,9 @@ func (h *BotHandler) List(c *gin.Context) {
 		 FROM bots b
 		 LEFT JOIN chats ch ON ch.bot_id = b.id
 		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
-		 WHERE b.user_id = $1
+		 WHERE b.tenant_id = $1
 		 GROUP BY b.id
-		 ORDER BY b.created_at DESC`, userID)
+		 ORDER BY b.created_at DESC`, tenantID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败: " + err.Error()})
 		return
@@ -147,6 +150,10 @@ func validateBotToken(ctx context.Context, token string) (username, firstName st
 func (h *BotHandler) Create(c *gin.Context) {
 	log.Printf("🤖 开始创建 bot，userID=%s", middleware.GetUserID(c))
 	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
+	if !AuthorizeWorkspace(c, PermissionOperate) {
+		return
+	}
 
 	var req models.CreateBotRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -172,12 +179,13 @@ func (h *BotHandler) Create(c *gin.Context) {
 	}
 
 	// 检查 plan 限制（统一读取 plan_features，含到期惰性降级）
-	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+	plan := "free"
+	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
 	maxBots := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_bots", -1)
 	if maxBots >= 0 {
 		var currentBots int
 		database.Pool.QueryRow(context.Background(),
-			`SELECT COUNT(*) FROM bots WHERE user_id=$1`, userID).Scan(&currentBots)
+			`SELECT COUNT(*) FROM bots WHERE tenant_id=$1`, tenantID).Scan(&currentBots)
 		if currentBots >= maxBots {
 			Errorf(c, http.StatusForbidden, "已达到 %s 等级的 Bot 数量上限（%d 个），请升级会员等级", plan, maxBots)
 			return
@@ -188,10 +196,10 @@ func (h *BotHandler) Create(c *gin.Context) {
 	log.Printf("🤖 正在保存 bot 到数据库...")
 	var bot models.Bot
 	err = database.Pool.QueryRow(context.Background(),
-		`INSERT INTO bots (user_id, token_enc, username, first_name, status)
-		 VALUES ($1, $2, $3, $4, 'active')
+		`INSERT INTO bots (user_id, tenant_id, token_enc, username, first_name, status)
+		 VALUES ($1, $2, $3, $4, $5, 'active')
 		 RETURNING id, user_id, username, first_name, status, created_at, updated_at`,
-		userID, encToken, botUsername, botFirstName).
+		userID, tenantID, encToken, botUsername, botFirstName).
 		Scan(&bot.ID, &bot.UserID, &bot.Username, &bot.FirstName, &bot.Status, &bot.CreatedAt, &bot.UpdatedAt)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败: " + err.Error()})
@@ -219,7 +227,6 @@ func (h *BotHandler) Create(c *gin.Context) {
 func (h *BotHandler) Delete(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
-
 	if !AuthorizeBot(c, userID, botID) {
 		return
 	}
@@ -319,7 +326,7 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 		return
 	}
 
-	if !h.canAddChat(userID) {
+	if !h.canAddChat(middleware.GetTenantID(c)) {
 		Error(c, http.StatusForbidden, "已达到当前会员等级的群组数量上限，请升级会员等级")
 		return
 	}
@@ -340,7 +347,7 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	_, err = database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title=$3, type=$4, updated_at=NOW()`,
+		 ON CONFLICT (bot_id, id) DO UPDATE SET title=$3, type=$4, updated_at=NOW()`,
 		chatInfo.ID, botID, title, chatInfo.Type, 0)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "保存群组失败")
@@ -356,8 +363,9 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 	})
 }
 
-func (h *BotHandler) canAddChat(userID string) bool {
-	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+func (h *BotHandler) canAddChat(tenantID string) bool {
+	plan := "free"
+	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
 	maxChats := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_chats", -1)
 	if maxChats < 0 {
 		return true
@@ -371,7 +379,7 @@ func (h *BotHandler) canAddChat(userID string) bool {
 		`SELECT COUNT(DISTINCT ch.id)
 		 FROM chats ch
 		 JOIN bots b ON b.id = ch.bot_id
-		 WHERE b.user_id = $1`, userID).Scan(&currentChats); err != nil {
+		 WHERE b.tenant_id = $1`, tenantID).Scan(&currentChats); err != nil {
 		return false
 	}
 	return currentChats < maxChats
@@ -381,10 +389,13 @@ func (h *BotHandler) canAddChat(userID string) bool {
 func (h *BotHandler) ToggleStatus(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
+	if !AuthorizeBot(c, userID, botID) {
+		return
+	}
 
 	var currentStatus string
 	err := database.Pool.QueryRow(context.Background(),
-		`SELECT status FROM bots WHERE id = $1 AND user_id = $2`, botID, userID).Scan(&currentStatus)
+		`SELECT status FROM bots WHERE id = $1`, botID).Scan(&currentStatus)
 	if err != nil {
 		Error(c, http.StatusNotFound, "Bot 不存在")
 		return

@@ -9,7 +9,6 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
-	"github.com/telegrambothub/backend/internal/planutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -111,9 +110,11 @@ func (h *ProfileHandler) UpdateProfile(c *gin.Context) {
 // GetUsage 获取个人用量
 func (h *ProfileHandler) GetUsage(c *gin.Context) {
 	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	// 有效等级（含到期惰性降级）+ 到期时间
-	plan := planutil.EffectivePlanByUser(context.Background(), database.Pool, userID)
+	plan := "free"
+	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
 	var planExpiresAt *time.Time
 	database.Pool.QueryRow(context.Background(),
 		`SELECT plan_expires_at FROM users WHERE id=$1`, userID).Scan(&planExpiresAt)
@@ -130,31 +131,31 @@ func (h *ProfileHandler) GetUsage(c *gin.Context) {
 	// 当前用量
 	var currentBots, currentChats, totalMessages, todayAPICalls, monthAPICalls int
 	database.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM bots WHERE user_id=$1`, userID).Scan(&currentBots)
+		`SELECT COUNT(*) FROM bots WHERE tenant_id=$1`, tenantID).Scan(&currentBots)
 	database.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM chats ch JOIN bots b ON ch.bot_id=b.id WHERE b.user_id=$1`, userID).Scan(&currentChats)
+		`SELECT COUNT(*) FROM chats ch JOIN bots b ON ch.bot_id=b.id WHERE b.tenant_id=$1`, tenantID).Scan(&currentChats)
 	database.Pool.QueryRow(context.Background(),
-		`SELECT COUNT(*) FROM message_logs ml JOIN bots b ON ml.bot_id=b.id WHERE b.user_id=$1`, userID).Scan(&totalMessages)
+		`SELECT COUNT(*) FROM message_logs ml JOIN bots b ON ml.bot_id=b.id WHERE b.tenant_id=$1`, tenantID).Scan(&totalMessages)
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COALESCE(SUM(value), 0) FROM usage_records
-		 WHERE tenant_id=$1 AND metric='api_calls' AND period=CURRENT_DATE`, userID).Scan(&todayAPICalls)
+		 WHERE tenant_id=$1 AND metric='api_calls' AND period=CURRENT_DATE`, tenantID).Scan(&todayAPICalls)
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COALESCE(SUM(value), 0) FROM usage_records
 		 WHERE tenant_id=$1 AND metric='api_calls'
-		   AND period >= date_trunc('month', CURRENT_DATE)::date`, userID).Scan(&monthAPICalls)
+		   AND period >= date_trunc('month', CURRENT_DATE)::date`, tenantID).Scan(&monthAPICalls)
 
 	// 定时消息用量：当前生效实例数 + 今日各 bot 已发送次数（Redis）
 	var currentScheduled int
 	database.Pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM command_instances ci
 		 JOIN bots b ON b.id = ci.bot_id
-		 WHERE b.user_id=$1 AND ci.skill_id='scheduled-messages' AND ci.enabled=true`,
-		userID).Scan(&currentScheduled)
+		 WHERE b.tenant_id=$1 AND ci.skill_id='scheduled-messages' AND ci.enabled=true`,
+		tenantID).Scan(&currentScheduled)
 
 	todayScheduledSends := 0
 	if database.Redis != nil {
 		rows, err := database.Pool.Query(context.Background(),
-			`SELECT id FROM bots WHERE user_id=$1`, userID)
+			`SELECT id FROM bots WHERE tenant_id=$1`, tenantID)
 		if err == nil {
 			defer rows.Close()
 			today := time.Now().Format("2006-01-02")

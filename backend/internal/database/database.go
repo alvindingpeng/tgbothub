@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,8 +84,10 @@ func Migrate(databaseURL string) error {
 	if _, err := Pool.Exec(context.Background(), `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			filename TEXT PRIMARY KEY,
+			checksum TEXT,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		)
+		);
+		ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT
 	`); err != nil {
 		return fmt.Errorf("创建迁移版本表失败: %w", err)
 	}
@@ -104,19 +108,27 @@ func Migrate(databaseURL string) error {
 
 	for _, file := range files {
 		filename := filepath.Base(file)
-		var applied bool
-		if err := Pool.QueryRow(context.Background(),
-			`SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename=$1)`,
-			filename).Scan(&applied); err != nil {
-			return fmt.Errorf("检查迁移 %s 失败: %w", filename, err)
-		}
-		if applied {
-			continue
-		}
-
 		sql, err := os.ReadFile(file)
 		if err != nil {
 			return fmt.Errorf("读取 %s 失败: %w", filename, err)
+		}
+		digest := sha256.Sum256(sql)
+		checksum := hex.EncodeToString(digest[:])
+		var applied bool
+		var storedChecksum string
+		if err := Pool.QueryRow(context.Background(),
+			`SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename=$1),
+			 COALESCE((SELECT checksum FROM schema_migrations WHERE filename=$1),'')`,
+			filename).Scan(&applied, &storedChecksum); err != nil {
+			return fmt.Errorf("检查迁移 %s 失败: %w", filename, err)
+		}
+		if applied {
+			if storedChecksum == "" {
+				_, _ = Pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum=$2 WHERE filename=$1`, filename, checksum)
+			} else if storedChecksum != checksum {
+				return fmt.Errorf("applied migration %s was modified", filename)
+			}
+			continue
 		}
 
 		tx, err := Pool.Begin(context.Background())
@@ -128,7 +140,7 @@ func Migrate(databaseURL string) error {
 			return fmt.Errorf("执行 %s 失败: %w", filename, err)
 		}
 		if _, err = tx.Exec(context.Background(),
-			`INSERT INTO schema_migrations (filename) VALUES ($1)`, filename); err != nil {
+			`INSERT INTO schema_migrations (filename, checksum) VALUES ($1,$2)`, filename, checksum); err != nil {
 			_ = tx.Rollback(context.Background())
 			return fmt.Errorf("记录迁移 %s 失败: %w", filename, err)
 		}

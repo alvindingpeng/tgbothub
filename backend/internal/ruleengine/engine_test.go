@@ -78,7 +78,7 @@ func TestEvaluateMemberJoin_Match(t *testing.T) {
 	msg := &telebot.Message{
 		Sender:     &telebot.User{ID: 1, Username: "baduser"},
 		UserJoined: &telebot.User{ID: 1, Username: "baduser"},
-		Chat:   &telebot.Chat{ID: 100},
+		Chat:       &telebot.Chat{ID: 100},
 	}
 	matched, _ := newTestEngine().EvaluateMemberJoin(context.Background(), rule, msg)
 	if !matched {
@@ -97,7 +97,7 @@ func TestEvaluateMemberLeave_NoMatchForJoinTrigger(t *testing.T) {
 	msg := &telebot.Message{
 		Sender:   &telebot.User{ID: 1, Username: "gooduser"},
 		UserLeft: &telebot.User{ID: 1, Username: "gooduser"},
-		Chat:   &telebot.Chat{ID: 100},
+		Chat:     &telebot.Chat{ID: 100},
 	}
 	matched, _ := newTestEngine().EvaluateMemberLeave(context.Background(), rule, msg)
 	if matched {

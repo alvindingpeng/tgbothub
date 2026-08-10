@@ -1,0 +1,23 @@
+[Unit]
+Description=TelegramBotHub Supervisor
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=telegrambothub
+WorkingDirectory=/mnt/data/tbh/current/opt
+EnvironmentFile=/mnt/data/tbh/opt/.env
+Environment=TBH_WORKER_BIN=/mnt/data/tbh/current/opt/bot-worker
+Environment=TBH_WORKER_MEMORY_MB=768
+Environment=TBH_WORKER_NOFILE=256
+ExecStart=/mnt/data/tbh/current/opt/server
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/mnt/data/tbh /run
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

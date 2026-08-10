@@ -31,9 +31,9 @@ const (
 	EventRuleMatched = "rule_matched"
 	EventMessage     = "message"
 
-	cacheTTL        = 30 * time.Second
-	pushTimeout     = 5 * time.Second
-	maxFailToPause  = 20
+	cacheTTL       = 30 * time.Second
+	pushTimeout    = 5 * time.Second
+	maxFailToPause = 20
 )
 
 // Subscription 一条订阅配置

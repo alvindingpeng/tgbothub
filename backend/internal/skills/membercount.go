@@ -62,8 +62,8 @@ func (r *MemberCountRefresher) TickRefresh(
 			continue
 		}
 		if _, err := db.Exec(ctx,
-			`UPDATE chats SET member_count = $2, updated_at = NOW() WHERE id = $1`,
-			id, count); err != nil {
+			`UPDATE chats SET member_count = $3, updated_at = NOW() WHERE bot_id = $1 AND id = $2`,
+			botID, id, count); err != nil {
 			if logger != nil {
 				logger("error", "membercount", "更新群组成员数失败 id="+strconv.FormatInt(id, 10)+": "+err.Error())
 			}

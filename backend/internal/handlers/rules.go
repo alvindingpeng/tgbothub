@@ -23,7 +23,7 @@ func NewRuleHandler() *RuleHandler {
 
 // ListRules 获取规则列表
 func (h *RuleHandler) ListRules(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT r.id, r.tenant_id, r.bot_id, r.chat_id, r.name, r.description,
@@ -61,7 +61,7 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 
 // CreateRule 创建规则
 func (h *RuleHandler) CreateRule(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	var req struct {
 		Name        string                   `json:"name" binding:"required"`
@@ -126,7 +126,7 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 
 // UpdateRule 更新规则
 func (h *RuleHandler) UpdateRule(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	ruleID := c.Param("id")
 
 	var req struct {
@@ -215,7 +215,7 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 
 // DeleteRule 删除规则
 func (h *RuleHandler) DeleteRule(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	ruleID := c.Param("id")
 
 	if !AuthorizeRule(c, userID, ruleID) {
@@ -234,7 +234,7 @@ func (h *RuleHandler) DeleteRule(c *gin.Context) {
 
 // ToggleRule 开���规则
 func (h *RuleHandler) ToggleRule(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	ruleID := c.Param("id")
 
 	var req struct {
@@ -262,7 +262,7 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 
 // GetRuleLogs 获取规则执行日志
 func (h *RuleHandler) GetRuleLogs(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	ruleID := c.Param("id")
 
 	if !AuthorizeRule(c, userID, ruleID) {

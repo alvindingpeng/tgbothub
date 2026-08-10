@@ -18,6 +18,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/skills"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -128,6 +129,8 @@ func main() {
 
 	// 8. 启动心跳
 	go startHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort)
+	stopQueue := make(chan struct{})
+	go startTaskQueue(botID, inst, stopQueue)
 
 	// 9. 优雅关闭
 	go func() {
@@ -136,6 +139,7 @@ func main() {
 		<-sigCh
 		log.Printf("📥 收到停止信号，正在优雅关闭...")
 		close(stopScheduler)
+		close(stopQueue)
 		tb.Stop()
 		// 发送最终心跳
 		sendHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort, "stopped")
@@ -153,6 +157,34 @@ func main() {
 	log.Printf("🤖 Bot worker %s 已启动 (Long Polling) username: @%s", botID, tb.Me.Username)
 	tb.Start()
 	log.Printf("🛑 Bot worker %s polling 已停止", botID)
+}
+
+func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}) {
+	workerID := fmt.Sprintf("%s:%d", botID, os.Getpid())
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			task, err := taskqueue.Claim(context.Background(), database.Pool, botID, workerID)
+			if err != nil {
+				continue
+			}
+			if task.Kind != "telegram_update" {
+				taskqueue.Fail(context.Background(), database.Pool, task, fmt.Errorf("unsupported task kind %s", task.Kind))
+				continue
+			}
+			var update telebot.Update
+			if err = json.Unmarshal(task.Payload, &update); err != nil {
+				taskqueue.Fail(context.Background(), database.Pool, task, err)
+				continue
+			}
+			inst.Bot.ProcessUpdate(update)
+			taskqueue.Complete(context.Background(), database.Pool, task.ID)
+		}
+	}
 }
 
 // startIPCServer 启动 IPC HTTP 服务，返回监听的端口号

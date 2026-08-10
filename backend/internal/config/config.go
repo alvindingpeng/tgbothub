@@ -6,18 +6,18 @@ import (
 )
 
 type Config struct {
-	Port           string
-	DBHost         string
-	DBPort         string
-	DBUser         string
-	DBPassword     string
-	DBName         string
-	RedisHost      string
-	RedisPort      string
-	JWTSecret      string
-	EncryptionKey  string
-	WebhookDomain  string
-	WebhookPort    string
+	Port          string
+	DBHost        string
+	DBPort        string
+	DBUser        string
+	DBPassword    string
+	DBName        string
+	RedisHost     string
+	RedisPort     string
+	JWTSecret     string
+	EncryptionKey string
+	WebhookDomain string
+	WebhookPort   string
 }
 
 func Load() *Config {

@@ -35,7 +35,7 @@ func (h *APIKeyHandler) ListPermissions(c *gin.Context) {
 
 // ListKeys 列出所有 API Keys
 func (h *APIKeyHandler) ListKeys(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT id, tenant_id, name, key_prefix, permissions, rate_limit, last_used_at, expires_at, enabled, created_at
@@ -79,7 +79,7 @@ func (h *APIKeyHandler) ListKeys(c *gin.Context) {
 
 // CreateKey 创建新的 API Key
 func (h *APIKeyHandler) CreateKey(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 
 	var req struct {
 		Name        string   `json:"name" binding:"required"`
@@ -146,7 +146,7 @@ func (h *APIKeyHandler) CreateKey(c *gin.Context) {
 
 // DeleteKey 删除 API Key
 func (h *APIKeyHandler) DeleteKey(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	keyID := c.Param("id")
 
 	var ownerID string
@@ -169,7 +169,7 @@ func (h *APIKeyHandler) DeleteKey(c *gin.Context) {
 
 // ToggleKey 开关 API Key
 func (h *APIKeyHandler) ToggleKey(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	userID := middleware.GetTenantID(c)
 	keyID := c.Param("id")
 
 	var req struct {

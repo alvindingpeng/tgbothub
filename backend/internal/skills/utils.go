@@ -149,6 +149,6 @@ func EnsureChatRegistered(botID string, chat *telebot.Chat, bot *telebot.Bot) {
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
 		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET title = $3, type = $4, member_count = CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at = NOW()`,
+		 ON CONFLICT (bot_id, id) DO UPDATE SET title = $3, type = $4, member_count = CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at = NOW()`,
 		chat.ID, botID, title, string(chat.Type), memberCount)
 }

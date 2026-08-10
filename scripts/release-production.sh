@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+release_id="${1:?usage: $0 <release-id> <artifact-dir>}"
+artifact_dir="${2:?usage: $0 <release-id> <artifact-dir>}"
+root=/mnt/data/tbh
+release="$root/releases/$release_id"
+previous="$(readlink -f "$root/current" 2>/dev/null || true)"
+install -d "$release/opt" "$release/www"
+install -m 0755 "$artifact_dir/server" "$release/opt/server"
+install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
+cp -a "$artifact_dir/migrations" "$release/opt/"
+cp -a "$artifact_dir/frontend/." "$release/www/"
+(cd "$release/www" && npm ci --omit=dev --legacy-peer-deps)
+(cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && ./server --migrate-only)
+(cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
+canary_pid=$!
+ready=0
+for _ in $(seq 1 20); do if curl -fsS http://127.0.0.1:18080/health >/dev/null; then ready=1; break; fi; sleep 1; done
+kill "$canary_pid" 2>/dev/null || true
+test "$ready" = 1
+ln -sfn "$release" "$root/current.new"
+mv -Tf "$root/current.new" "$root/current"
+systemctl restart telegrambothub telegrambothub-frontend
+sleep 5
+if ! curl -fsS http://127.0.0.1:8080/health >/dev/null; then
+  if [ -n "$previous" ]; then ln -sfn "$previous" "$root/current"; systemctl restart telegrambothub telegrambothub-frontend; fi
+  exit 1
+fi
+echo "$previous" > "$release/previous-release"

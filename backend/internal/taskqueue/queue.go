@@ -1,0 +1,70 @@
+package taskqueue
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Task struct {
+	ID          string
+	Kind        string
+	Payload     json.RawMessage
+	Attempts    int
+	MaxAttempts int
+}
+
+func Enqueue(ctx context.Context, db *pgxpool.Pool, botID, kind string, payload []byte) error {
+	_, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload)
+		SELECT tenant_id,id,$2,$3 FROM bots WHERE id=$1`, botID, kind, payload)
+	return err
+}
+
+func Claim(ctx context.Context, db *pgxpool.Pool, botID, workerID string) (*Task, error) {
+	_, _ = db.Exec(ctx, `UPDATE worker_tasks SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+		locked_at=NULL,locked_by=NULL,available_at=NOW(),updated_at=NOW()
+		WHERE bot_id=$1 AND status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`, botID)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var t Task
+	err = tx.QueryRow(ctx, `SELECT id,kind,payload,attempts,max_attempts FROM worker_tasks
+		WHERE bot_id=$1 AND status='pending' AND available_at<=NOW()
+		ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`, botID).Scan(&t.ID, &t.Kind, &t.Payload, &t.Attempts, &t.MaxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE worker_tasks SET status='running',locked_at=NOW(),locked_by=$2,attempts=attempts+1,updated_at=NOW() WHERE id=$1`, t.ID, workerID)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+func Complete(ctx context.Context, db *pgxpool.Pool, id string) {
+	db.Exec(ctx, `UPDATE worker_tasks SET status='succeeded',locked_at=NULL,locked_by=NULL,updated_at=NOW() WHERE id=$1`, id)
+}
+
+func Fail(ctx context.Context, db *pgxpool.Pool, t *Task, cause error) {
+	status := "pending"
+	if t.Attempts+1 >= t.MaxAttempts {
+		status = "dead"
+	}
+	delay := time.Duration(1<<min(t.Attempts, 6)) * time.Second
+	db.Exec(ctx, `UPDATE worker_tasks SET status=$2,available_at=$3,locked_at=NULL,locked_by=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, t.ID, status, time.Now().Add(delay), fmt.Sprint(cause))
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

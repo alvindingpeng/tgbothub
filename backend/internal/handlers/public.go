@@ -28,7 +28,7 @@ func (h *PublicAPIHandler) ListBots(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT id, user_id, username, first_name, status, created_at, updated_at
 		 FROM bots
-		 WHERE user_id = $1
+		 WHERE tenant_id = $1
 		 ORDER BY created_at DESC`, userID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
@@ -92,7 +92,7 @@ func (h *PublicAPIHandler) ListGroups(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT c.id, c.bot_id, c.title, c.type, c.member_count, c.created_at
 		 FROM chats c JOIN bots b ON b.id = c.bot_id
-		 WHERE b.user_id = $1
+		 WHERE b.tenant_id = $1
 		 ORDER BY c.created_at DESC`, userID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")

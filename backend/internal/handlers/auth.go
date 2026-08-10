@@ -66,6 +66,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建用户失败: " + err.Error()})
 		return
 	}
+	if _, err = database.Pool.Exec(context.Background(), `
+		INSERT INTO tenants (id, name, plan) VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO NOTHING;
+		INSERT INTO workspace_members (tenant_id, user_id, role)
+		VALUES ($1, $1, 'owner') ON CONFLICT DO NOTHING`,
+		user.ID, user.Name, user.Plan); err != nil {
+		Error(c, http.StatusInternalServerError, "创建个人工作区失败")
+		return
+	}
 
 	// 生成 JWT（含 role）
 	token, err := middleware.GenerateToken(user.ID, user.Email, user.Role)

@@ -6,17 +6,39 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/middleware"
 )
 
+const (
+	PermissionView    = "view"
+	PermissionOperate = "operate"
+	PermissionAdmin   = "admin"
+)
+
+func workspaceAllows(role, permission string) bool {
+	rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3, "owner": 4}
+	required := map[string]int{PermissionView: 1, PermissionOperate: 2, PermissionAdmin: 3}
+	return rank[role] >= required[permission]
+}
+
+func AuthorizeWorkspace(c *gin.Context, permission string) bool {
+	if middleware.IsAdmin(c) || workspaceAllows(middleware.GetWorkspaceRole(c), permission) {
+		return true
+	}
+	Error(c, http.StatusForbidden, "workspace permission denied")
+	return false
+}
+
 func AuthorizeBot(c *gin.Context, userID, botID string) bool {
-	var ownerID string
+	_ = userID // retained for call-site compatibility
+	var tenantID string
 	err := database.Pool.QueryRow(context.Background(),
-		`SELECT user_id FROM bots WHERE id = $1`, botID).Scan(&ownerID)
+		`SELECT tenant_id FROM bots WHERE id = $1`, botID).Scan(&tenantID)
 	if err != nil {
 		Error(c, http.StatusNotFound, "Bot 不存在")
 		return false
 	}
-	if ownerID != userID {
+	if tenantID != middleware.GetTenantID(c) || !AuthorizeWorkspace(c, PermissionOperate) {
 		Error(c, http.StatusForbidden, "无权操作")
 		return false
 	}
@@ -40,6 +62,7 @@ func AuthorizeChat(c *gin.Context, userID, botID string, chatID int64) bool {
 }
 
 func AuthorizeRule(c *gin.Context, userID, ruleID string) bool {
+	_ = userID
 	var ownerID string
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM rules WHERE id = $1`, ruleID).Scan(&ownerID)
@@ -47,7 +70,7 @@ func AuthorizeRule(c *gin.Context, userID, ruleID string) bool {
 		Error(c, http.StatusNotFound, "规则不存在")
 		return false
 	}
-	if ownerID != userID {
+	if ownerID != middleware.GetTenantID(c) || !AuthorizeWorkspace(c, PermissionOperate) {
 		Error(c, http.StatusForbidden, "无权操作")
 		return false
 	}
@@ -60,7 +83,7 @@ func AuthorizeRuleScope(c *gin.Context, userID string, botID *string, chatID *in
 			Error(c, http.StatusForbidden, "无权操作指定的 Bot 或群组")
 			return false
 		}
-		return true
+		return AuthorizeWorkspace(c, PermissionOperate)
 	}
 	if chatID == nil {
 		return AuthorizeBot(c, userID, *botID)

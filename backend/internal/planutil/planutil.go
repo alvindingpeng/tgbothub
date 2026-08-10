@@ -51,19 +51,14 @@ func EffectivePlanByUser(ctx context.Context, db *pgxpool.Pool, userID string) s
 	return plan
 }
 
-// EffectivePlanByBot 返回某 bot 所属用户的"有效等级"（含惰性降级）。
+// EffectivePlanByBot returns the plan of the workspace that owns the bot.
 func EffectivePlanByBot(ctx context.Context, db *pgxpool.Pool, botID string) string {
 	if db == nil || botID == "" {
 		return "free"
 	}
-	_, _ = db.Exec(ctx, `
-UPDATE users u SET plan='free', plan_expires_at=NULL, updated_at=NOW()
-  FROM bots b
- WHERE b.user_id=u.id AND b.id=$1
-   AND u.plan<>'free' AND u.plan_expires_at IS NOT NULL AND u.plan_expires_at < NOW()`, botID)
 	var plan string
 	_ = db.QueryRow(ctx,
-		`SELECT u.plan FROM bots b JOIN users u ON u.id=b.user_id WHERE b.id=$1`, botID).Scan(&plan)
+		`SELECT t.plan FROM bots b JOIN tenants t ON t.id=b.tenant_id WHERE b.id=$1`, botID).Scan(&plan)
 	if _, ok := planRank[plan]; !ok {
 		return "free"
 	}
