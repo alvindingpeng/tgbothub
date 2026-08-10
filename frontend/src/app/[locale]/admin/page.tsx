@@ -1360,6 +1360,7 @@ export default function AdminPage() {
                     {wgNodeDetail ? (
                       <>
                         <div className="grid grid-cols-2 gap-3 text-xs">
+                          <div className="col-span-2"><div className="text-text-muted">{tr('wg.lblPublicKey')}</div><div className="font-mono break-all">{wgNodeDetail.status?.public_key || wgNode.wg_public_key || '-'}</div></div>
                           <div><div className="text-text-muted">{tr('wg.dInternalIp')}</div><div className="font-mono">{wgNodeDetail.config?.node_ip || wgNode.wg_internal_ip || '-'}</div></div>
                           <div><div className="text-text-muted">{tr('wg.dHandshake')}</div><div className={cn(wgNodeDetail.status?.handshake_sec && wgNodeDetail.status.handshake_sec < 180 ? 'text-success' : 'text-warning')}>{wgNodeDetail.status?.latest_handshake || tr('wg.notHandshaked')}</div></div>
                           <div><div className="text-text-muted">{tr('wg.dEndpoint')}</div><div className="font-mono break-all">{wgNodeDetail.status?.endpoint || wgNode.wg_endpoint || '-'}</div></div>

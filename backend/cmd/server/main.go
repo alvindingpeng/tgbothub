@@ -330,6 +330,8 @@ func main() {
 			admin.GET("/nodes/:id", nodeHandler.Get)
 			admin.PUT("/nodes/:id", nodeHandler.Update)
 			admin.GET("/nodes/:id/bots", nodeHandler.Bots)
+			admin.GET("/wireguard", nodeHandler.WireGuard)
+			admin.GET("/nodes/:id/wireguard", nodeHandler.NodeWireGuard)
 			admin.GET("/users", adminHandler.GetUsers)
 			admin.DELETE("/users/:id", adminHandler.DeleteUser)
 			admin.PUT("/users/:id/role", adminHandler.UpdateUserRole)
