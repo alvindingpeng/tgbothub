@@ -217,13 +217,21 @@ func (h *NodeHandler) Register(c *gin.Context) {
 	}
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
+		dbHost := os.Getenv("DB_HOST")
+		if dbHost == "" || dbHost == "localhost" || dbHost == "127.0.0.1" {
+			dbHost = "10.66.0.1"
+		}
 		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
-			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), os.Getenv("DB_HOST"),
+			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), dbHost,
 			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"))
+	}
+	redisHost := os.Getenv("REDIS_HOST")
+	if redisHost == "" || redisHost == "localhost" || redisHost == "127.0.0.1" {
+		redisHost = "10.66.0.1"
 	}
 	c.JSON(200, gin.H{
 		"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP,
-		"db_url": dbURL, "redis_addr": os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
+		"db_url": dbURL, "redis_addr": redisHost + ":" + os.Getenv("REDIS_PORT"),
 		"encryption_key": os.Getenv("ENCRYPTION_KEY"), "supervisor_url": os.Getenv("PUBLIC_URL"),
 	})
 }

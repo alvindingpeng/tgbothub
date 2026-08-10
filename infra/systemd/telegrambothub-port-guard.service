@@ -5,12 +5,12 @@ Before=telegrambothub.service telegrambothub-frontend.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c '/usr/sbin/iptables -C INPUT ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP 2>/dev/null || /usr/sbin/iptables -I INPUT 1 ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP'
-ExecStart=/bin/sh -c '/usr/sbin/iptables -C INPUT -i wg0 -p tcp --dport 8080 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -I INPUT 1 -i wg0 -p tcp --dport 8080 -j ACCEPT'
-ExecStart=/bin/sh -c '/usr/sbin/ip6tables -C INPUT ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP 2>/dev/null || /usr/sbin/ip6tables -I INPUT 1 ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP'
-ExecStop=/bin/sh -c '/usr/sbin/iptables -D INPUT -i wg0 -p tcp --dport 8080 -j ACCEPT 2>/dev/null || true'
-ExecStop=/bin/sh -c '/usr/sbin/iptables -D INPUT ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP 2>/dev/null || true'
-ExecStop=/bin/sh -c '/usr/sbin/ip6tables -D INPUT ! -i lo -p tcp -m multiport --dports 3000,8080 -j DROP 2>/dev/null || true'
+ExecStart=/bin/sh -c '/usr/sbin/iptables -C INPUT ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP 2>/dev/null || /usr/sbin/iptables -I INPUT 1 ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP'
+ExecStart=/bin/sh -c '/usr/sbin/iptables -C INPUT -i wg0 -p tcp -m multiport --dports 8080,5432,6379 -j ACCEPT 2>/dev/null || /usr/sbin/iptables -I INPUT 1 -i wg0 -p tcp -m multiport --dports 8080,5432,6379 -j ACCEPT'
+ExecStart=/bin/sh -c '/usr/sbin/ip6tables -C INPUT ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP 2>/dev/null || /usr/sbin/ip6tables -I INPUT 1 ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP'
+ExecStop=/bin/sh -c '/usr/sbin/iptables -D INPUT -i wg0 -p tcp -m multiport --dports 8080,5432,6379 -j ACCEPT 2>/dev/null || true'
+ExecStop=/bin/sh -c '/usr/sbin/iptables -D INPUT ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP 2>/dev/null || true'
+ExecStop=/bin/sh -c '/usr/sbin/ip6tables -D INPUT ! -i lo -p tcp -m multiport --dports 3000,8080,5432,6379 -j DROP 2>/dev/null || true'
 
 [Install]
 WantedBy=multi-user.target
