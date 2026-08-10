@@ -223,7 +223,7 @@ func (h *NodeHandler) Register(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{
 		"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP,
-		"database_url": dbURL, "redis_addr": os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
-		"encryption_key": os.Getenv("ENCRYPTION_KEY"),
+		"db_url": dbURL, "redis_addr": os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
+		"encryption_key": os.Getenv("ENCRYPTION_KEY"), "supervisor_url": os.Getenv("PUBLIC_URL"),
 	})
 }
