@@ -176,6 +176,21 @@ func (h *NodeHandler) Register(c *gin.Context) {
 	if token == "" {
 		token = strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	}
+	if token == "" {
+		token = c.Query("token")
+	}
+	if token == "" {
+		var req struct {
+			Token     string `json:"token"`
+			NodeToken string `json:"node_token"`
+		}
+		if c.ShouldBindJSON(&req) == nil {
+			token = req.Token
+			if token == "" {
+				token = req.NodeToken
+			}
+		}
+	}
 	sum := sha256.Sum256([]byte(token))
 	var id, name string
 	var wg bool
