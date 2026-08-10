@@ -261,6 +261,10 @@ export default function AutomationPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [draftVersion, setDraftVersion] = useState<number | null>(null);
+  const [versions, setVersions] = useState<Array<{version:number;status:string;change_note?:string}>>([]);
+  const [comments, setComments] = useState<Array<{id:string;body:string;author_name?:string;resolved:boolean}>>([]);
+  const [commentBody, setCommentBody] = useState('');
 
   // 表单状态
   const [name, setName] = useState('');
@@ -408,6 +412,7 @@ export default function AutomationPage() {
     setScheduleAt('09:00');
     setScheduleTz('');
     setEditingId(null);
+    setDraftVersion(null);
     setError('');
   };
 
@@ -416,7 +421,7 @@ export default function AutomationPage() {
     setShowModal(true);
   };
 
-  const openEdit = (rule: Rule) => {
+  const openEdit = async (rule: Rule) => {
     setEditingId(rule.id);
     setName(rule.name);
     setDescription(rule.description || '');
@@ -442,6 +447,16 @@ export default function AutomationPage() {
     setScheduleTz((tCfg.tz as string) || '');
     setError('');
     setShowModal(true);
+    const [versionRes, commentRes] = await Promise.allSettled([api.get(`/automations/${rule.id}/versions`),api.get(`/automations/${rule.id}/comments`)]);
+    setVersions(versionRes.status === 'fulfilled' && Array.isArray(versionRes.value.data) ? versionRes.value.data : []);
+    setComments(commentRes.status === 'fulfilled' && Array.isArray(commentRes.value.data) ? commentRes.value.data : []);
+  };
+
+  const addComment = async () => {
+    if (!editingId || !commentBody.trim()) return;
+    await api.post(`/automations/${editingId}/comments`, { body: commentBody.trim(), version: draftVersion });
+    const res = await api.get(`/automations/${editingId}/comments`);
+    setComments(Array.isArray(res.data) ? res.data : []); setCommentBody('');
   };
 
   const applyTemplate = (t: (typeof TEMPLATES)[number]) => {
@@ -510,7 +525,9 @@ export default function AutomationPage() {
     setSaving(true);
     try {
       if (editingId) {
-        await api.put(`/rules/${editingId}`, payload);
+		const res = await api.post(`/automations/${editingId}/drafts`, { definition: payload, change_note: 'Edited in automation studio' });
+		setDraftVersion(Number(res.data.version));
+		return;
       } else {
         await api.post('/rules', payload);
       }
@@ -520,6 +537,20 @@ export default function AutomationPage() {
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : tr('retry');
       setError(tr('saveFailed') + msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const requestApproval = async () => {
+    if (!editingId || !draftVersion) return;
+    setSaving(true);
+    try {
+      await api.post(`/automations/${editingId}/approvals`, { version: draftVersion, note: 'Ready for review' });
+      setShowModal(false);
+      resetForm();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : tr('retry'));
     } finally {
       setSaving(false);
     }
@@ -1033,6 +1064,13 @@ export default function AutomationPage() {
               </>
               )}
 
+			  {editingId && (
+				<div className="grid md:grid-cols-2 gap-3 border border-border rounded-lg p-3">
+				  <div><div className="text-xs font-semibold mb-2">Versions</div><div className="max-h-28 overflow-auto space-y-1">{versions.map(v=><div key={v.version} className="text-xs text-text-secondary">v{v.version} · {v.status} {v.change_note ? `· ${v.change_note}` : ''}</div>)}</div></div>
+				  <div><div className="text-xs font-semibold mb-2">Team comments</div><div className="max-h-20 overflow-auto space-y-1">{comments.map(x=><div key={x.id} className="text-xs text-text-secondary"><b>{x.author_name || 'Member'}:</b> {x.body}</div>)}</div><div className="flex gap-2 mt-2"><input value={commentBody} onChange={e=>setCommentBody(e.target.value)} className="flex-1 px-2 py-1 rounded border border-border bg-secondary text-xs" placeholder="Add comment"/><button onClick={addComment} className="px-2 py-1 rounded bg-tertiary text-xs">Send</button></div></div>
+				</div>
+			  )}
+
               <div className="flex gap-3 pt-1">
                 <button
                   onClick={handleSave}
@@ -1041,6 +1079,11 @@ export default function AutomationPage() {
                 >
                   {saving ? tr('saveLoading') : editingId ? tr('saveEdit') : tr('saveCreate')}
                 </button>
+				{editingId && draftVersion && (
+				  <button onClick={requestApproval} disabled={saving} className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-success hover:opacity-90 disabled:opacity-50">
+					Submit v{draftVersion} for approval
+				  </button>
+				)}
                 <button
                   onClick={() => { setShowModal(false); resetForm(); }}
                   className="px-4 py-2 rounded-lg text-sm font-medium bg-tertiary text-text-secondary"

@@ -9,6 +9,7 @@ import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, U
 import { PAYMENT_PROVIDERS, type PaymentProvider } from '@/lib/payment';
 import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity, ArrowLeft, Zap, Package, ShieldCheck, Filter, AlertTriangle, BarChart3, Bell, Lock, FileText, Eye, EyeOff, Info, Waves, Hand, Terminal, Save, CalendarCheck, Server, Copy, CheckCircle2, Loader2, RefreshCw, ArrowRight, Globe, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import api from '@/lib/api';
 import { useLocalized } from '@/lib/useLocalized';
 
 // ============ 技能卡片样式（与技能商店一致） ============
@@ -398,7 +399,10 @@ export default function AdminPage() {
   const locale = useLocale();
   const L = useLocalized();
   const router = useRouter();
-  const [tab, setTab] = useState<'overview' | 'health' | 'users' | 'bots' | 'settings' | 'webhook' | 'plans' | 'payment' | 'orders' | 'skills' | 'audit' | 'nodes' | 'monitor'>('overview');
+  const [tab, setTab] = useState<'overview' | 'health' | 'users' | 'bots' | 'settings' | 'webhook' | 'plans' | 'payment' | 'orders' | 'skills' | 'audit' | 'nodes' | 'monitor' | 'marketplace'>('overview');
+	const [marketplacePackages,setMarketplacePackages]=useState<Array<{id:string;slug:string;version:string;status:string;artifact_sha256:string;scan_report?:{safe?:boolean;findings?:string[]}}>>([]);
+	const loadMarketplace=()=>api.get('/marketplace/packages/review').then(r=>setMarketplacePackages(Array.isArray(r.data)?r.data:[]));
+	const reviewPackage=async(id:string,status:'approved'|'rejected')=>{await api.put(`/marketplace/packages/${id}/review`,{status});await loadMarketplace();};
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [health, setHealth] = useState<AdminHealth | null>(null);
@@ -826,14 +830,19 @@ export default function AdminPage() {
               { key: 'nodes', icon: Server },
               { key: 'monitor', icon: Bell },
               { key: 'audit', icon: History },
+			  { key: 'marketplace', icon: Package },
             ].map(t => (
               <button key={t.key} onClick={() => setTab(t.key as typeof tab)}
                 className={cn('flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
                   tab === t.key ? 'bg-accent text-white' : 'bg-tertiary text-text-secondary hover:bg-hover')}>
-                <t.icon className="w-3.5 h-3.5" />{tr(`tabs.${t.key}`)}
+                <t.icon className="w-3.5 h-3.5" />{t.key === 'marketplace' ? 'Plugin review' : tr(`tabs.${t.key}`)}
               </button>
             ))}
           </div>
+
+		  {tab === 'marketplace' && (
+			<div className="bg-card border border-border rounded-card p-4"><div className="flex justify-between mb-3"><div><div className="font-semibold">Plugin review</div><div className="text-xs text-text-muted">Signed and statically scanned quarantine packages</div></div><button onClick={loadMarketplace} className="px-3 py-1.5 rounded bg-tertiary text-xs">Refresh</button></div><div className="space-y-2">{marketplacePackages.map(p=><div key={p.id} className="border border-border rounded p-3 flex justify-between gap-3"><div><div className="font-medium">{p.slug} <span className="text-text-muted">v{p.version}</span></div><div className="text-xs text-text-muted font-mono">{p.artifact_sha256}</div><div className="text-xs">Status: {p.status} · Scan: {p.scan_report?.safe ? 'safe' : 'review'}</div></div><div className="flex gap-2"><button onClick={()=>reviewPackage(p.id,'approved')} className="px-3 py-1 rounded bg-success text-white text-xs">Approve</button><button onClick={()=>reviewPackage(p.id,'rejected')} className="px-3 py-1 rounded bg-danger text-white text-xs">Reject</button></div></div>)}</div></div>
+		  )}
 
           {/* Overview */}
           {tab === 'overview' && stats && (

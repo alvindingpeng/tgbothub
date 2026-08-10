@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -117,6 +119,14 @@ func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 		Error(c, http.StatusNotFound, "version not found")
 		return
 	}
+	if !rollback {
+		var approved bool
+		_ = tx.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM automation_approvals WHERE tenant_id=$1 AND rule_id=$2 AND version=$3 AND status='approved')`, tenantID, ruleID, version).Scan(&approved)
+		if !approved {
+			Error(c, http.StatusConflict, "version requires approval")
+			return
+		}
+	}
 	var d automationDefinition
 	if json.Unmarshal(raw, &d) != nil || d.Trigger.Type == "" || len(d.Actions) == 0 {
 		Error(c, http.StatusUnprocessableEntity, "invalid stored TCA definition")
@@ -230,6 +240,39 @@ func (h *AutomationHandler) PutCredential(c *gin.Context) {
 	}
 	Audit(c, "credential.put", "credential", name, nil)
 	c.JSON(200, gin.H{"name": name, "kind": req.Kind, "stored": true})
+}
+
+func (h *AutomationHandler) CreateCredential(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionAdmin) {
+		return
+	}
+	var req struct {
+		Name  string `json:"name" binding:"required"`
+		Value string `json:"value" binding:"required"`
+		Kind  string `json:"kind"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, 400, "invalid credential")
+		return
+	}
+	c.Params = append(c.Params, gin.Param{Key: "name", Value: req.Name})
+	body := gin.H{"value": req.Value, "kind": req.Kind}
+	raw, _ := json.Marshal(body)
+	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+	h.PutCredential(c)
+}
+
+func (h *AutomationHandler) DeleteCredential(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionAdmin) {
+		return
+	}
+	tag, err := database.Pool.Exec(context.Background(), `DELETE FROM workspace_credentials WHERE tenant_id=$1 AND id=$2`, middleware.GetTenantID(c), c.Param("id"))
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, 404, "credential not found")
+		return
+	}
+	Audit(c, "credential.delete", "credential", c.Param("id"), nil)
+	OKMessage(c, "ok")
 }
 
 func (h *AutomationHandler) ListTemplates(c *gin.Context) {

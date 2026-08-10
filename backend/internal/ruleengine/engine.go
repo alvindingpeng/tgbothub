@@ -142,6 +142,9 @@ func (e *Engine) EvaluateMemberLeave(ctx context.Context, rule Rule, msg *telebo
 
 // ExecuteActions 执行规则动作
 func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Message) []string {
+	if !consumeExecutionQuota(ctx, e.DB, rule.TenantID) {
+		return []string{"quota exceeded"}
+	}
 	var results []string
 
 	for _, action := range rule.Actions {
@@ -154,6 +157,16 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	}
 
 	return results
+}
+
+func consumeExecutionQuota(ctx context.Context, db *pgxpool.Pool, tenantID string) bool {
+	if db == nil || tenantID == "" {
+		return false
+	}
+	tag, err := db.Exec(ctx, `INSERT INTO usage_events(tenant_id,metric,quantity)
+		SELECT t.id,'automation_execution',1 FROM tenants t JOIN plan_features pf ON pf.plan=t.plan AND pf.feature_key='monthly_executions'
+		WHERE t.id=$1 AND (pf.feature_value::bigint=-1 OR (SELECT COALESCE(SUM(quantity),0) FROM usage_events WHERE tenant_id=t.id AND metric='automation_execution' AND occurred_at>=date_trunc('month',NOW()))<pf.feature_value::bigint)`, tenantID)
+	return err == nil && tag.RowsAffected() == 1
 }
 
 // ExecuteScheduled 执行「定时触发」规则：构造指向规则所在群的合成消息，

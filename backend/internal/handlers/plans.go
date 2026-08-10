@@ -220,6 +220,7 @@ func (h *PlanHandler) GetOrders(c *gin.Context) {
 // CreateOrder 创建订单。订单只进入 pending 状态，套餐升级必须由支付回调或管理员确认触发。
 func (h *PlanHandler) CreateOrder(c *gin.Context) {
 	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	var req struct {
 		Plan    string `json:"plan" binding:"required"`
@@ -257,19 +258,20 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		priceKey = "price_yearly"
 	}
 	var amount float64
+	_ = priceKey
 	if err := database.Pool.QueryRow(context.Background(),
-		`SELECT feature_value::numeric FROM plan_features WHERE plan=$1 AND feature_key=$2`,
-		req.Plan, priceKey).Scan(&amount); err != nil || amount <= 0 {
+		`SELECT amount FROM plan_prices WHERE plan=$1 AND period=$2 AND currency='CNY' AND active=TRUE`,
+		req.Plan, req.Period).Scan(&amount); err != nil || amount <= 0 {
 		Error(c, http.StatusBadRequest, "套餐价格配置无效")
 		return
 	}
 
 	var order models.Order
 	err = database.Pool.QueryRow(context.Background(),
-		`INSERT INTO orders (user_id, plan, period, amount, currency, channel, status)
-		 VALUES ($1, $2, $3, $4, 'CNY', $5, 'pending')
+		`INSERT INTO orders (user_id, tenant_id, plan, period, amount, currency, channel, status)
+		 VALUES ($1, $2, $3, $4, $5, 'CNY', $6, 'pending')
 		 RETURNING id, user_id, plan, period, amount, currency, channel, status, paid_at, created_at`,
-		userID, req.Plan, req.Period, amount, req.Channel).
+		userID, tenantID, req.Plan, req.Period, amount, req.Channel).
 		Scan(&order.ID, &order.UserID, &order.Plan, &order.Period, &order.Amount, &order.Currency,
 			&order.Channel, &order.Status, &order.PaidAt, &order.CreatedAt)
 	if err != nil {
@@ -367,13 +369,13 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	}
 	defer tx.Rollback(context.Background())
 
-	var userID, plan, period, currentStatus, currency string
+	var userID, tenantID, plan, period, currentStatus, currency string
 	var amount float64
 	err = tx.QueryRow(context.Background(),
-		`SELECT user_id, plan, period, amount::float8, currency, status
+		`SELECT user_id,tenant_id, plan, period, amount::float8, currency, status
 		 FROM orders
 		 WHERE id=$1 AND channel=$2
-		 FOR UPDATE`, req.OrderID, channel).Scan(&userID, &plan, &period, &amount, &currency, &currentStatus)
+		 FOR UPDATE`, req.OrderID, channel).Scan(&userID, &tenantID, &plan, &period, &amount, &currency, &currentStatus)
 	if err != nil {
 		return fmt.Errorf("订单不存在")
 	}
@@ -423,6 +425,14 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 		`UPDATE users SET plan=$2, plan_expires_at=$3, updated_at=NOW() WHERE id=$1`,
 		userID, plan, expiresAt); err != nil {
 		return fmt.Errorf("升级套餐失败")
+	}
+	if _, err := tx.Exec(context.Background(), `UPDATE tenants SET plan=$2 WHERE id=$1`, tenantID, plan); err != nil {
+		return fmt.Errorf("upgrade workspace failed")
+	}
+	_, err = tx.Exec(context.Background(), `INSERT INTO subscriptions(tenant_id,plan,status,current_period_start,current_period_end,billing_period,currency)
+		VALUES($1,$2,'active',$3,$4,$5,$6) ON CONFLICT(tenant_id) DO UPDATE SET plan=EXCLUDED.plan,status='active',current_period_start=EXCLUDED.current_period_start,current_period_end=EXCLUDED.current_period_end,billing_period=EXCLUDED.billing_period,currency=EXCLUDED.currency,updated_at=NOW()`, tenantID, plan, paidAt, expiresAt, period, currency)
+	if err != nil {
+		return fmt.Errorf("update subscription failed")
 	}
 
 	if err := tx.Commit(context.Background()); err != nil {
