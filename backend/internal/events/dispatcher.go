@@ -38,11 +38,12 @@ const (
 
 // Subscription 一条订阅配置
 type Subscription struct {
-	ID     string
-	BotID  *string
-	URL    string
-	Secret string
-	Events []string
+	ID       string
+	TenantID string
+	BotID    *string
+	URL      string
+	Secret   string
+	Events   []string
 }
 
 type cacheEntry struct {
@@ -73,10 +74,10 @@ func loadSubs(ctx context.Context, db *pgxpool.Pool, botID string) []Subscriptio
 	subCacheMu.Unlock()
 
 	rows, err := db.Query(ctx,
-		`SELECT s.id, s.bot_id, s.url, s.secret, s.events
+		`SELECT s.id, s.tenant_id, s.bot_id, s.url, s.secret, s.events
 		 FROM event_subscriptions s
 		 WHERE s.enabled = TRUE
-		   AND (s.bot_id = $1 OR (s.bot_id IS NULL AND s.tenant_id = (SELECT user_id FROM bots WHERE id = $1)))`,
+		   AND (s.bot_id = $1 OR (s.bot_id IS NULL AND s.tenant_id = (SELECT tenant_id FROM bots WHERE id = $1)))`,
 		botID)
 	if err != nil {
 		return nil
@@ -86,7 +87,7 @@ func loadSubs(ctx context.Context, db *pgxpool.Pool, botID string) []Subscriptio
 	var subs []Subscription
 	for rows.Next() {
 		var s Subscription
-		if err := rows.Scan(&s.ID, &s.BotID, &s.URL, &s.Secret, &s.Events); err != nil {
+		if err := rows.Scan(&s.ID, &s.TenantID, &s.BotID, &s.URL, &s.Secret, &s.Events); err != nil {
 			continue
 		}
 		subs = append(subs, s)
@@ -128,9 +129,73 @@ func Dispatch(db *pgxpool.Pool, botID, eventType string, payload map[string]inte
 		if !subscribed(sub.Events, eventType) {
 			continue
 		}
-		s := sub
-		go push(db, s, raw)
+		_, _ = db.Exec(context.Background(), `INSERT INTO webhook_deliveries(tenant_id,subscription_id,payload) VALUES($1,$2,$3)`, sub.TenantID, sub.ID, raw)
 	}
+}
+
+// StartDeliveryWorker drains durable webhook deliveries. A claimed delivery is
+// returned to pending after a crash and retried with exponential backoff.
+func StartDeliveryWorker(db *pgxpool.Pool) context.CancelFunc {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				deliverOne(ctx, db)
+			}
+		}
+	}()
+	return cancel
+}
+
+func deliverOne(ctx context.Context, db *pgxpool.Pool) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(ctx)
+	_, _ = tx.Exec(ctx, `UPDATE webhook_deliveries SET status='pending',locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
+	var id string
+	var attempts, maxAttempts int
+	var raw []byte
+	var sub Subscription
+	err = tx.QueryRow(ctx, `SELECT d.id,d.attempts,d.max_attempts,d.payload,s.id,s.tenant_id,s.bot_id,s.url,s.secret,s.events
+		FROM webhook_deliveries d JOIN event_subscriptions s ON s.id=d.subscription_id
+		WHERE d.status='pending' AND d.available_at<=NOW() AND s.enabled=TRUE
+		ORDER BY d.created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &attempts, &maxAttempts, &raw, &sub.ID, &sub.TenantID, &sub.BotID, &sub.URL, &sub.Secret, &sub.Events)
+	if err != nil {
+		return
+	}
+	if _, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1`, id); err != nil {
+		return
+	}
+	if tx.Commit(ctx) != nil {
+		return
+	}
+	err = pushRequest(sub, raw)
+	if err == nil {
+		_, _ = db.Exec(ctx, `UPDATE webhook_deliveries SET status='succeeded',locked_at=NULL,updated_at=NOW() WHERE id=$1`, id)
+		recordResult(db, sub.ID, "")
+		return
+	}
+	status := "pending"
+	if attempts+1 >= maxAttempts {
+		status = "dead"
+	}
+	delay := time.Duration(1<<min(attempts, 8)) * time.Second
+	_, _ = db.Exec(ctx, `UPDATE webhook_deliveries SET status=$2,available_at=$3,locked_at=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, id, status, time.Now().Add(delay), err.Error())
+	recordResult(db, sub.ID, err.Error())
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func subscribed(events []string, eventType string) bool {
@@ -149,10 +214,18 @@ func push(db *pgxpool.Pool, sub Subscription, body []byte) {
 		}
 	}()
 
+	err := pushRequest(sub, body)
+	if err != nil {
+		recordResult(db, sub.ID, err.Error())
+		return
+	}
+	recordResult(db, sub.ID, "")
+}
+
+func pushRequest(sub Subscription, body []byte) error {
 	req, err := http.NewRequest(http.MethodPost, sub.URL, bytes.NewReader(body))
 	if err != nil {
-		recordResult(db, sub.ID, fmt.Sprintf("build request: %v", err))
-		return
+		return fmt.Errorf("build request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "TelegramBotHub-Events/1.0")
@@ -164,15 +237,13 @@ func push(db *pgxpool.Pool, sub Subscription, body []byte) {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		recordResult(db, sub.ID, err.Error())
-		return
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		recordResult(db, sub.ID, fmt.Sprintf("HTTP %d", resp.StatusCode))
-		return
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	recordResult(db, sub.ID, "")
+	return nil
 }
 
 // PushTest 直接向指定订阅推送一条测试事件（同步等待结果），用于连通性验证。

@@ -15,6 +15,7 @@ import (
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/config"
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/events"
 	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/skills"
@@ -52,6 +53,8 @@ func main() {
 		log.Println("migrations applied")
 		return
 	}
+	stopWebhookDeliveries := events.StartDeliveryWorker(database.Pool)
+	defer stopWebhookDeliveries()
 
 	// 初始化技能注册中 ?
 	registry := skills.NewRegistry()
@@ -225,12 +228,25 @@ func main() {
 
 			// Rules (规则引擎)
 			ruleHandler := handlers.NewRuleHandler()
+			automationHandler := handlers.NewAutomationHandler()
 			authed.GET("/rules", ruleHandler.ListRules)
 			authed.POST("/rules", ruleHandler.CreateRule)
 			authed.PUT("/rules/:id", ruleHandler.UpdateRule)
 			authed.DELETE("/rules/:id", ruleHandler.DeleteRule)
 			authed.POST("/rules/:id/toggle", ruleHandler.ToggleRule)
 			authed.GET("/rules/:id/logs", ruleHandler.GetRuleLogs)
+			authed.POST("/automations/:id/drafts", automationHandler.CreateDraft)
+			authed.GET("/automations/:id/versions", automationHandler.ListVersions)
+			authed.POST("/automations/:id/versions/:version/publish", automationHandler.Publish)
+			authed.POST("/automations/:id/versions/:version/rollback", automationHandler.Rollback)
+			authed.GET("/workspace/variables", automationHandler.ListVariables)
+			authed.PUT("/workspace/variables/:key", automationHandler.PutVariable)
+			authed.PUT("/workspace/credentials/:name", automationHandler.PutCredential)
+			authed.GET("/workspace/credentials", automationHandler.ListCredentials)
+			authed.GET("/automation-templates", automationHandler.ListTemplates)
+			authed.POST("/automation-templates", automationHandler.CreateTemplate)
+			authed.GET("/ops/alerts", automationHandler.ListAlerts)
+			authed.GET("/workspace/usage-summary", automationHandler.UsageSummary)
 
 			// API Keys
 			apiKeyHandler := handlers.NewAPIKeyHandler()
