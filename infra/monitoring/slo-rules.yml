@@ -7,7 +7,7 @@ groups:
         labels: { severity: critical }
         annotations: { summary: "Command response success rate is below 99.5%" }
       - alert: APIHighLatency
-        expr: max(tbh_http_request_duration_seconds_avg) > 1
+        expr: histogram_quantile(0.95, sum by (le) (rate(tbh_http_request_duration_seconds_bucket[5m]))) > 1
         for: 10m
         labels: { severity: warning }
         annotations: { summary: "Average API latency exceeds one second" }

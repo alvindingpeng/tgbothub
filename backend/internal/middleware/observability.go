@@ -22,9 +22,12 @@ import (
 )
 
 type metric struct {
-	Count  atomic.Uint64
-	Micros atomic.Uint64
+	Count   atomic.Uint64
+	Micros  atomic.Uint64
+	Buckets [6]atomic.Uint64
 }
+
+var latencyBuckets = [...]float64{0.05, 0.1, 0.25, 0.5, 1, 2.5}
 
 var requestMetrics sync.Map
 
@@ -68,6 +71,12 @@ func Observability() gin.HandlerFunc {
 		m := v.(*metric)
 		m.Count.Add(1)
 		m.Micros.Add(uint64(elapsed.Microseconds()))
+		seconds := elapsed.Seconds()
+		for i, boundary := range latencyBuckets {
+			if seconds <= boundary {
+				m.Buckets[i].Add(1)
+			}
+		}
 		record := map[string]interface{}{"level": "info", "message": "http_request", "request_id": id, "method": c.Request.Method, "route": route, "status": c.Writer.Status(), "duration_ms": float64(elapsed.Microseconds()) / 1000, "client_ip": c.ClientIP()}
 		if tenant := GetTenantID(c); tenant != "" {
 			record["tenant_id"] = tenant
@@ -91,6 +100,12 @@ func MetricsHandler(pool *pgxpool.Pool) gin.HandlerFunc {
 			m := v.(*metric)
 			count := m.Count.Load()
 			fmt.Fprintf(&b, "tbh_http_requests_total{method=%q,route=%q,status_class=%q} %d\n", parts[0], parts[1], parts[2], count)
+			for i, boundary := range latencyBuckets {
+				fmt.Fprintf(&b, "tbh_http_request_duration_seconds_bucket{method=%q,route=%q,le=%q} %d\n", parts[0], parts[1], strconv.FormatFloat(boundary, 'f', -1, 64), m.Buckets[i].Load())
+			}
+			fmt.Fprintf(&b, "tbh_http_request_duration_seconds_bucket{method=%q,route=%q,le=\"+Inf\"} %d\n", parts[0], parts[1], count)
+			fmt.Fprintf(&b, "tbh_http_request_duration_seconds_sum{method=%q,route=%q} %.6f\n", parts[0], parts[1], float64(m.Micros.Load())/1e6)
+			fmt.Fprintf(&b, "tbh_http_request_duration_seconds_count{method=%q,route=%q} %d\n", parts[0], parts[1], count)
 			if count > 0 {
 				fmt.Fprintf(&b, "tbh_http_request_duration_seconds_avg{method=%q,route=%q} %.6f\n", parts[0], parts[1], float64(m.Micros.Load())/float64(count)/1e6)
 			}

@@ -7,4 +7,4 @@ scrape_configs:
     authorization:
       credentials_file: /run/secrets/metrics_token
     static_configs:
-      - targets: [backend:8080]
+      - targets: ['127.0.0.1:8080']

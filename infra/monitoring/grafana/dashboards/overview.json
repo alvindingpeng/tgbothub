@@ -4,7 +4,7 @@
   "schemaVersion": 41,
   "panels": [
     {"type":"timeseries","title":"HTTP throughput","targets":[{"expr":"sum by (status_class) (rate(tbh_http_requests_total[5m]))"}],"gridPos":{"x":0,"y":0,"w":12,"h":8}},
-    {"type":"timeseries","title":"Request latency","targets":[{"expr":"max by (route) (tbh_http_request_duration_seconds_avg)"}],"gridPos":{"x":12,"y":0,"w":12,"h":8}},
+    {"type":"timeseries","title":"Request latency P95","targets":[{"expr":"histogram_quantile(0.95, sum by (route,le) (rate(tbh_http_request_duration_seconds_bucket[5m])))"}],"gridPos":{"x":12,"y":0,"w":12,"h":8}},
     {"type":"timeseries","title":"Worker resources","targets":[{"expr":"tbh_worker_cpu_percent"},{"expr":"tbh_worker_memory_megabytes"},{"expr":"tbh_worker_restarts_total"}],"gridPos":{"x":0,"y":8,"w":12,"h":8}},
     {"type":"timeseries","title":"Task queue","targets":[{"expr":"tbh_worker_tasks"}],"gridPos":{"x":12,"y":8,"w":12,"h":8}},
     {"type":"timeseries","title":"Database pool","targets":[{"expr":"tbh_db_pool_acquired"},{"expr":"tbh_db_pool_idle"}],"gridPos":{"x":0,"y":16,"w":24,"h":8}}
