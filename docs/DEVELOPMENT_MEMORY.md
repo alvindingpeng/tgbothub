@@ -41,6 +41,106 @@ The following was recorded on 2026-08-10 and is retained for continuity. Product
 - Third-party packages must pass SHA-256, Ed25519 signature verification and static scanning before review; never execute them in the supervisor or Bot Worker process.
 - Keep ports 3000 and 8080 private and keep simulated-payment upgrades disabled.
 
+## 2026-08-11 development ledger
+
+This section is the authoritative end-of-day record. “Completed” means committed and tested. Deployment status is recorded separately so a future session does not mistake pushed code for production code.
+
+### Production and repository state
+
+- Production currently points to `/mnt/data/tbh/releases/ecde892-studio-20260811` at commit `ecde892f43ba6c471fe714a310711279350fd0f2`.
+- Production tag: `production-studio-core-20260811`.
+- Pre-release database backup: `/mnt/data/tbh/backups/pre-172d8a0-20260811180320.dump`.
+- Migrations 028, 029 and 030 were applied successfully. Canary activation, a real rollback to a bootable previous-version snapshot, forward restoration and public health checks all passed.
+- Commit `565112c` (guided UX, command palette and notification centre) is committed and pushed to `codex/production-hardening`, but was intentionally not deployed because that request only asked for development.
+- Pre-existing uncommitted Worker, handler, middleware and skill changes remain in the local worktree. They are not included in the production release or the commits listed above and must be reconciled before editing the same files.
+
+### Completed today
+
+#### Functional integrity and production hardening
+
+- Restored command Studio backend behaviour and filtered available commands by enabled skills.
+- Added immutable release workflow, migration governance, canary checks, atomic release switching and rollback verification.
+- Bound frontend and backend application ports to loopback; public traffic continues through the reverse proxy.
+- Fixed TLS/locale proxy failures and verified the Chinese homepage, English redirect, Admin route and API authentication boundary.
+- Added cross-platform LF/CRLF migration checksum normalization without weakening real content-change detection.
+
+#### Commercial, collaboration, observability and marketplace baseline
+
+- Added commercial billing workflows, price/quota foundations and production workflow hardening.
+- Added team collaboration baseline: invitations, members, comments, approvals, activity and in-app notifications.
+- Added Prometheus/Grafana and authenticated local metrics foundations, including P95 latency histograms.
+- Added plugin/marketplace governance baseline: signatures, scan/review states, revocation/version controls and sandbox-oriented execution boundaries.
+- These are platform foundations, not a declaration that real payment settlement, enterprise identity or a public marketplace is complete.
+
+#### Studio and control-plane differentiation
+
+- Worker acknowledgement now records applied version/checksum; Telegram synchronization failures are visible and restore the previous published version.
+- Added node scheduling by health, capacity, region and labels, plus task idempotency, leases/fencing, dead-task replay and audit events.
+- Added static analysis, deterministic dry-run steps, persisted debug sessions, breakpoints, step/continue and execution details.
+- Added sanitized event samples, baseline/candidate regression sets and persisted regression results.
+- Added version-locked subflow assets with typed input/output contracts and immutable checksums.
+- Added a review-only draft/diagnostic/test assistant that cannot publish automatically.
+- Added the responsive Studio validation lab UI.
+
+#### Product and brand experience
+
+- Rebuilt the bilingual marketing homepage and installed the modular cube favicon.
+- Added guided onboarding based on real bot, group, automation, event-sample and enabled-state milestones.
+- Added a keyboard command palette (`Ctrl/Cmd+K`), mobile navigation drawer, responsive top bar and in-app notification centre.
+- Fixed duplicate Toast identifiers under concurrent request failures.
+
+### Validation completed today
+
+- Frontend production builds passed after the Studio and UX rounds.
+- Studio release round: 40 E2E tests passed and 2 real-API-only tests were skipped by environment.
+- UX round: 47 desktop/mobile/accessibility E2E tests passed and 3 environment-conditional tests were skipped.
+- Relevant backend packages, migration validation and Linux backend/Worker artifact builds passed.
+- The only local full-suite exception was the existing HTML-to-PNG test requiring `chromium-browser` on Windows; this was an environment dependency, not an application assertion failure.
+
+### Recommended work not yet completed
+
+#### P0: reliability and correctness
+
+- Transactional Outbox for every database change that requires Worker or Telegram side effects.
+- Durable retry and reconciliation of database, Worker, Telegram commands/menus and webhook state.
+- Per-bot canary publication, real Telegram Update E2E tests and operator acknowledgement of dead publications.
+- Bot-runtime ownership leases/fencing, safe drain/evacuation and node disconnect/migration race tests.
+- Database-backed registration, tenant/RBAC matrix, bot/chat composite-identity and concurrent quota/idempotency tests.
+- Automated backup restore exercise and an expand/migrate/contract zero-downtime migration convention.
+
+#### P1: commercial and operational completeness
+
+- Select and integrate a real payment provider with verified webhooks, renewals, dunning, refunds, disputes, tax and invoices.
+- Independently meter runtime, messages, automation, AI tokens, webhooks and plugin calls with concurrency-safe quota reconciliation.
+- Add prepaid/postpaid policies, prorations, overages, trials, health/churn indicators and channel/white-label plans.
+- Complete alert grouping, suppression, acknowledgement/escalation, on-call routing and safe remediation.
+- Add tenant/bot/node health scores, Telegram rate-limit/backlog metrics, weekly reliability reports and capacity forecasts.
+
+#### P2: Studio, collaboration and product experience
+
+- Resolve version-locked subflow calls inside the live Worker runtime after reconciling the existing local Worker changes.
+- Add variable snapshots, retry from a failed node and direct comparison of execution outputs between versions.
+- Add global entity search, favourites, saved filters, bulk operations and a unified background-task centre.
+- Add Telegram/email notification delivery and user-configurable notification preferences.
+- Split oversized Admin, Automation and Settings pages by business domain.
+- Continue collaboration depth: node/version-targeted comments, stronger conflict merge UX and complete publication/edit permission journeys.
+
+#### P3: enterprise security and public ecosystem
+
+- MFA/passkeys, OIDC/SAML SSO, SCIM, custom scoped roles, temporary access and high-risk reauthentication.
+- Credential rotation, tenant keys/BYOK, retention/export/deletion and tamper-resistant audit archives.
+- Plugin CLI/SDK, local debugger, publisher provenance/SBOM, dynamic sandbox tests and explicit permission enforcement.
+- Emergency revocation drills, compatibility matrix, paid-plugin settlement, certified listings and private marketplaces.
+
+### Recommended next sequence
+
+1. Reconcile the uncommitted Worker changes, then implement live subflow execution and bot-runtime fencing.
+2. Build the Transactional Outbox and full control-plane reconciliation loop.
+3. Complete database-backed isolation, race and idempotency test suites.
+4. Deploy and verify commit `565112c` through the immutable canary/rollback workflow when explicitly requested.
+5. Integrate one real payment provider and complete metering/quota reconciliation.
+6. Finish operational alerting and enterprise identity before opening the public plugin marketplace.
+
 ## Current product direction
 
 TelegramBotHub is a multi-tenant Telegram bot control plane: workspace/RBAC, bot and group management, modular skills, Trigger–Condition–Action automation, Studio command/menu publishing, worker isolation, node management, billing, observability, and a governed plugin marketplace.
