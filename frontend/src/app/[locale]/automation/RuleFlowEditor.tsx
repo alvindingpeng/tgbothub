@@ -15,7 +15,7 @@ import {
   type NodeTypes,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Plus, Trash2, MousePointerClick, GitBranch } from 'lucide-react';
+import { Plus, Trash2, MousePointerClick, GitBranch, Copy, Undo2, Redo2, LayoutGrid } from 'lucide-react';
 import ActionListEditor, {
   newAction as makeAction,
   countActions,
@@ -114,6 +114,12 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
 
   const ACTIONS = actionCtx.ACTIONS;
   const [selectedNodeId, setSelectedNodeId] = useState<string>('trigger');
+	const [selectedActionIndexes,setSelectedActionIndexes]=useState<number[]>([]);
+	const undoRef=useRef<Action[][]>([]),redoRef=useRef<Action[][]>([]);
+	const applyActions=(next:Action[],remember=true)=>{if(remember){undoRef.current.push(structuredClone(actions));if(undoRef.current.length>50)undoRef.current.shift();redoRef.current=[]}onActionsChange(next)};
+	const undo=()=>{const prev=undoRef.current.pop();if(!prev)return;redoRef.current.push(structuredClone(actions));onActionsChange(prev)};
+	const redo=()=>{const next=redoRef.current.pop();if(!next)return;undoRef.current.push(structuredClone(actions));onActionsChange(next)};
+	const copySelected=()=>{const picked=selectedActionIndexes.sort((a,b)=>a-b).map(i=>structuredClone(actions[i])).filter(Boolean);if(picked.length)applyActions([...actions,...picked])};
 
   const triggerLabel = (() => {
     const m: Record<string, string> = {
@@ -246,7 +252,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
     const next = [...actions];
     const [item] = next.splice(from, 1);
     next.splice(to, 0, item);
-    onActionsChange(next);
+	applyActions(next);
   };
 
   const onNodeDragStop = (_: unknown, node: Node) => {
@@ -359,7 +365,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
             onChange={(next) => {
               const merged = [...actions];
               merged.splice(idx, 1, ...next);
-              onActionsChange(merged);
+			  applyActions(merged);
             }}
           />
         </div>
@@ -385,18 +391,22 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
           <span>{tr('m4.totalLabel')}: {countActions(actions)}</span>
           <button
             type="button"
-            onClick={() => onActionsChange([...actions, makeAction(actionCtx)])}
+			onClick={() => applyActions([...actions, makeAction(actionCtx)])}
             className="px-2 py-1 rounded bg-tertiary text-accent hover:bg-accent/10 flex items-center gap-1"
           >
             <Plus className="w-3 h-3" />{tr('formAddAction')}
           </button>
           <button
             type="button"
-            onClick={() => onActionsChange([...actions, makeAction(actionCtx, 'branch')])}
+			onClick={() => applyActions([...actions, makeAction(actionCtx, 'branch')])}
             className="px-2 py-1 rounded bg-accent/10 text-accent hover:bg-accent/20 flex items-center gap-1"
           >
             <GitBranch className="w-3 h-3" />{tr('m4.addBranch')}
           </button>
+		  <button type="button" onClick={copySelected} disabled={!selectedActionIndexes.length} aria-label="复制选中节点" className="p-1 disabled:opacity-40"><Copy className="h-3.5 w-3.5"/></button>
+		  <button type="button" onClick={undo} disabled={!undoRef.current.length} aria-label="撤销" className="p-1 disabled:opacity-40"><Undo2 className="h-3.5 w-3.5"/></button>
+		  <button type="button" onClick={redo} disabled={!redoRef.current.length} aria-label="重做" className="p-1 disabled:opacity-40"><Redo2 className="h-3.5 w-3.5"/></button>
+		  <button type="button" onClick={()=>{const g=buildGraph();setNodes(g.nodes);setEdges(g.edges)}} aria-label="自动布局" className="p-1"><LayoutGrid className="h-3.5 w-3.5"/></button>
         </div>
       </div>
       <div className="flex gap-3" style={{ height: 520 }}>
@@ -408,6 +418,9 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
             onEdgesChange={onEdgesChange}
             onNodeClick={(_, n) => setSelectedNodeId(((n.data as FlowNodeData)?.focus as string) || n.id)}
             onNodeDragStop={onNodeDragStop}
+			onSelectionChange={({nodes:selected})=>setSelectedActionIndexes(selected.map(n=>/^action-(\d+)$/.exec(n.id)).filter(Boolean).map(m=>Number(m![1])))}
+			selectionOnDrag
+			multiSelectionKeyCode={["Control","Meta","Shift"]}
             nodeTypes={nodeTypes}
             fitView
             proOptions={{ hideAttribution: true }}

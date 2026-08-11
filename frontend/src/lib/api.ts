@@ -1,5 +1,6 @@
 import type { InteractionConfig, InteractionSaveResult, InteractionValidateResult, InteractionVersion } from '@/lib/types';
 import axios from 'axios';
+import {toast} from '@/components/ToastViewport';
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_BASE || '/api',
@@ -39,6 +40,10 @@ api.interceptors.response.use(
         window.location.href = isCnPath() ? '/CN/login' : '/login';
       }
     }
+	if (typeof window !== 'undefined' && err.response?.status !== 401) {
+		const requestId=err.response?.data?.request_id||err.response?.headers?.['x-request-id'];
+		toast(err.response?.data?.error||err.message||'请求失败',{kind:'error',requestId});
+	}
     return Promise.reject(err);
   },
 );

@@ -11,6 +11,7 @@ import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard,
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 import { useLocalized } from '@/lib/useLocalized';
+import {toast} from '@/components/ToastViewport';
 
 // ============ 技能卡片样式（与技能商店一致） ============
 const skillIconMap: Record<string, React.ElementType> = {
@@ -588,11 +589,11 @@ export default function AdminPage() {
     }
   };
   const handleDrainNode = async (n: AdminNodeItem) => {
-    try { await adminUpdateNode(n.id, { draining: n.status !== 'draining' }); fetchData(); } catch { alert(tr('msg.opFailed')); }
+	try { await adminUpdateNode(n.id, { draining: n.status !== 'draining' }); fetchData(); } catch { toast(tr('msg.opFailed'),{kind:'error'}); }
   };
   const handleDeleteNode = async (n: AdminNodeItem) => {
     if (!confirm(tr('msg.revokeConfirm', { name: n.name }))) return;
-    try { await adminDeleteNode(n.id); fetchData(); } catch { alert(tr('msg.revokeFailed')); }
+	try { await adminDeleteNode(n.id); fetchData(); } catch { toast(tr('msg.revokeFailed'),{kind:'error'}); }
   };
   // 部署顺序编排：设置默认子节点
   const handleSetDefaultNode = async (n: AdminNodeItem) => {
@@ -652,7 +653,7 @@ export default function AdminPage() {
       });
       setEditing(null);
       fetchData();
-    } catch { alert(tr('msg.saveFailed')); }
+	} catch { toast(tr('msg.saveFailed'),{kind:'error'}); }
   };
   const toggleDetail = async (n: AdminNodeItem) => {
     if (expanded === n.id) { setExpanded(null); return; }
@@ -717,7 +718,7 @@ export default function AdminPage() {
       if (input === null) { fetchData(); return; } // 取消操作
       const trimmed = input.trim();
       if (trimmed) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) { alert(tr('msg.invalidDate')); fetchData(); return; }
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) { toast(tr('msg.invalidDate'),{kind:'error'}); fetchData(); return; }
         expiresAt = trimmed + 'T23:59:59+08:00';
       }
     }
@@ -725,11 +726,11 @@ export default function AdminPage() {
   };
   const handleDeleteUser = async (userId: string, userName: string) => {
     if (!confirm(tr('msg.deleteUserConfirm', { name: userName }))) return;
-    try { await adminDeleteUser(userId); fetchData(); } catch { alert(tr('msg.deleteFailed')); }
+	try { await adminDeleteUser(userId); fetchData(); } catch { toast(tr('msg.deleteFailed'),{kind:'error'}); }
   };
   const handleSaveSettings = async () => {
     const arr = Object.entries(settings).map(([key, value]) => ({ key, value }));
-    try { await adminUpdateSettings(arr); alert(tr('msg.settingsSaved')); } catch { alert(tr('msg.saveFailed')); }
+	try { await adminUpdateSettings(arr); toast(tr('msg.settingsSaved'),{kind:'success'}); } catch { toast(tr('msg.saveFailed'),{kind:'error'}); }
   };
 
   // 监控与告警
@@ -782,10 +783,10 @@ export default function AdminPage() {
       plan: p.plan, period, currency: p.features.currency || 'CNY',
       amount: Number(p.features[`price_${period}`] || 0), active: true,
     })));
-    try { await Promise.all([adminUpdatePlanFeatures(features), adminUpdatePlanPrices(prices)]); alert(tr('msg.plansSaved')); fetchData(); } catch { alert(tr('msg.saveFailed')); }
+	try { await Promise.all([adminUpdatePlanFeatures(features), adminUpdatePlanPrices(prices)]); toast(tr('msg.plansSaved'),{kind:'success'}); fetchData(); } catch { toast(tr('msg.saveFailed'),{kind:'error'}); }
   };
   const handleUpdateSkill = async (skillId: string, enabled: boolean, minPlan?: string) => {
-    try { await adminUpdateSkill(skillId, enabled, minPlan); fetchData(); } catch { alert(tr('msg.updateFailed')); }
+	try { await adminUpdateSkill(skillId, enabled, minPlan); fetchData(); } catch { toast(tr('msg.updateFailed'),{kind:'error'}); }
   };
 
   const planLabel = (plan: string) => ({ free: tr('plan.free'), pro: tr('plan.pro'), enterprise: tr('plan.enterprise') }[plan] || plan);

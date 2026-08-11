@@ -5,6 +5,7 @@ import { hasLocale, NextIntlClientProvider } from 'next-intl';
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { routing, htmlLangMap, type AppLocale } from '@/i18n/routing';
 import '../globals.css';
+import ToastViewport from '@/components/ToastViewport';
 
 type LayoutProps = {
   children: React.ReactNode;
@@ -126,7 +127,7 @@ export default async function LocaleLayout({ children, params }: LayoutProps) {
             '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", sans-serif',
         }}
       >
-        <NextIntlClientProvider>{children}</NextIntlClientProvider>
+		<NextIntlClientProvider>{children}<ToastViewport/></NextIntlClientProvider>
       </body>
     </html>
   );
