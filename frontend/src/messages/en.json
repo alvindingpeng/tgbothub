@@ -364,8 +364,8 @@
     },
     "hero": {
       "badge": "A flexible operations system built for Telegram communities",
-      "title": "Pick modules from the Skill Store and launch your own bot in minutes",
-      "desc": "TelegramBotHub brings the Skill Store, visual automation, rich-media broadcasting and AI assistants into a single console. Pick the modules you need and shape every bot exactly the way your community works.",
+      "title": "Run every Telegram bot as one system",
+      "desc": "Compose skills, automate workflows, manage teams and scale reliable bot operations from one control plane.",
       "ctaPrimary": "Start for free",
       "ctaSecondary": "Browse the Skill Store"
     },
@@ -426,9 +426,9 @@
     },
     "value": {
       "eyebrow": "Core value",
-      "heading": "We do not solve “how to build a bot” — we solve “how to run bots as a business”",
+      "heading": "From bot setup to a complete operating system",
       "summaryLabel": "In one sentence: ",
-      "summary": "TelegramBotHub = BotFather (create bots) + group console (manage chats) + rule engine (automation) + Skill Store (extensibility) + membership (monetization) + Open API (integration) — all inside one console that you control.",
+      "summary": "Create bots, manage communities, automate workflows, extend with skills, collaborate with teams and connect business systems from one control plane.",
       "items": [
         {
           "title": "Centralized operations, no more scattered tools",
@@ -444,7 +444,7 @@
         },
         {
           "title": "Built-in monetization",
-          "description": "Free, Pro and Enterprise tiers with quotas and usage metering out of the box, plus paid upgrades and order management — turn traffic into revenue directly."
+          "description": "Free, Pro and Enterprise tiers include quotas, usage metering, paid upgrades and order management to support a complete revenue workflow."
         },
         {
           "title": "Security and self-hosting",
@@ -463,13 +463,13 @@
     "store": {
       "eyebrow": "Skill Store",
       "heading": "Build your bot like stacking blocks",
-      "desc": "No code required. Pick modules from the store, enable what you need and combine them freely. Configure only the capabilities you actually use and add or remove them at any time — flexible and scalable, from a single group to a network of communities.",
+      "desc": "Choose only the skills each bot needs. Enable, configure and replace modules without code as your communities grow.",
       "badge": "All 28 skills · 123 commands — add or remove anytime, changes take effect instantly"
     },
     "capabilities": {
       "eyebrow": "Core platform",
       "heading": "The engine behind flexible skill composition",
-      "desc": "Above the Skill Store sits a unified multi-bot console with automation, rich media and AI, plus outward-facing Open API and event subscriptions — so every bot you compose is stable, usable and ready to plug into your existing systems.",
+      "desc": "A unified control plane connects bots, automation, AI, APIs, webhooks, workers and operational health.",
       "items": [
         {
           "title": "One console for all bots",
@@ -552,7 +552,7 @@
         },
         {
           "title": "Pick modules from the store",
-          "description": "Enable check-in, welcome, moderation or AI assistant modules on demand — no development, free composition."
+          "description": "Enable check-in, welcome, moderation or AI assistant modules on demand, with no development required."
         },
         {
           "title": "Configure automation",
@@ -589,7 +589,7 @@
     "developer": {
       "eyebrow": "Developers",
       "heading": "Your community data flows into your own systems",
-      "desc": "Call out, receive in. Use an API key to drive the platform, and webhook subscriptions to receive group activity in real time — CRM, ticketing, BI or internal chat tools connect in a few dozen lines of code.",
+      "desc": "Use scoped API keys to control the platform and signed webhooks to stream events into your own systems.",
       "apiTitle": "Outbound: Open API",
       "apiSubtitle": "Push a message into a group with one API key",
       "apiPoints": [
@@ -750,7 +750,7 @@
     },
     "security": {
       "eyebrow": "Security and reliability",
-      "heading": "Operate with confidence — the fundamentals are covered",
+      "heading": "Operate with confidence at every scale",
       "desc": "Bot credentials are encrypted at rest, sign-in and access are protected, and runtime health is observable. Focus on your community while the platform handles the plumbing.",
       "cta": "Start free",
       "items": [
@@ -778,8 +778,8 @@
     "categories": [
       {
         "category": "Group Moderation",
-        "desc": "Keep your group orderly on autopilot — no manual babysitting.",
-        "scenario": "Ad spam, bot raids, banned words, off-topic floods — rules handle it all automatically, admins just read the reports.",
+        "desc": "Keep your group orderly on autopilot, with no manual babysitting.",
+        "scenario": "Rules handle ad spam, bot raids, banned words and off-topic floods automatically. Admins only need the reports.",
         "skills": [
           "Ad Filter",
           "Join Verification",
@@ -808,7 +808,7 @@
       {
         "category": "Engagement",
         "desc": "Boost activity and retention, build a lively community.",
-        "scenario": "Turn lurkers into active members with check-ins, giveaways, polls and points — a self-reinforcing loop.",
+        "scenario": "Turn lurkers into active members with check-ins, giveaways, polls and points that reinforce participation.",
         "skills": [
           "Daily Check-in",
           "Giveaway",
@@ -837,7 +837,7 @@
       {
         "category": "Content Delivery",
         "desc": "Deliver text, images, video and files to members on a schedule.",
-        "scenario": "Push curated content to your groups on a timer, with rich media and automatic RSS sync — content ops made easy.",
+        "scenario": "Push curated content on a schedule with rich media and automatic RSS sync.",
         "skills": [
           "Scheduled Push",
           "Rich Media",
@@ -866,7 +866,7 @@
       {
         "category": "Productivity",
         "desc": "Everyday lookups and reminders, always one command away.",
-        "scenario": "Translation, FX rates, weather and reminders in a single command — perfect for global communities and cross-timezone teams.",
+        "scenario": "Translation, FX rates, weather and reminders support global communities and cross-timezone teams.",
         "skills": [
           "Translation",
           "Live FX Rates",
@@ -894,7 +894,7 @@
       },
       {
         "category": "AI Capabilities",
-        "desc": "Unlocked by plan — automated answers and content generation.",
+        "desc": "Plan-based automated answers and content generation.",
         "scenario": "An AI assistant answers questions 24/7, drafts copy and summarises threads, freeing your team from repetitive Q&A.",
         "skills": [
           "AI Assistant",
@@ -920,7 +920,7 @@
     "combos": [
       {
         "name": "Community Ops Bundle",
-        "desc": "Beginner friendly — order and engagement out of the box.",
+        "desc": "Beginner friendly, with order and engagement out of the box.",
         "skills": [
           "Join Verification",
           "Ad Filter",

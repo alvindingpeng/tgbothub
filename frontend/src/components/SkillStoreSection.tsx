@@ -60,25 +60,25 @@ export default function SkillStoreSection() {
   return (
     <div>
       {/* 搜索 / 筛选 */}
-      <div className="mt-6 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
-        <Search className="h-4 w-4 text-slate-400" />
+      <div className="mt-2 flex items-center gap-3 rounded-[14px] border border-white/10 bg-[#07100f] px-4 py-3">
+        <Search className="h-4 w-4 text-[#75d8c0]" />
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t('searchPlaceholder')}
-          className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
+          className="w-full bg-transparent text-sm text-white outline-none placeholder:text-[#63736f]"
         />
         {keyword && (
-          <button onClick={() => setQ('')} className="text-xs text-slate-400 hover:text-slate-600">
+          <button onClick={() => setQ('')} className="text-xs text-[#82948f] hover:text-white">
             {t('clear')}
           </button>
         )}
       </div>
 
       {/* 分类卡片（可展开） */}
-      <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-5 grid gap-3 md:grid-cols-2">
         {filtered.length === 0 ? (
-          <div className="col-span-full rounded-lg border border-dashed border-slate-200 bg-white p-8 text-center text-sm text-slate-400">
+          <div className="col-span-full rounded-[16px] border border-dashed border-white/15 bg-[#07100f] p-8 text-center text-sm text-[#82948f]">
             {t('noMatch', { keyword: q.trim() })}
           </div>
         ) : (
@@ -89,57 +89,57 @@ export default function SkillStoreSection() {
             return (
               <div
                 key={cat.category}
-                className="flex flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+                className="flex flex-col rounded-[16px] border border-white/10 bg-[#091311] p-5 transition hover:border-[#75d8c0]/30"
               >
                 <button
                   onClick={() => setOpenCat(isOpen ? null : cat.category)}
                   className="flex items-center justify-between text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#10231f] text-[#75d8c0]">
                       <Icon className="h-5 w-5" />
                     </div>
                     <div>
-                      <h3 className="text-base font-bold text-slate-950">{cat.category}</h3>
-                      <div className="text-xs text-slate-500">
+                      <h3 className="text-base font-semibold text-white">{cat.category}</h3>
+                      <div className="text-xs text-[#71827d]">
                         {t('expandHint', { count: cat.skills.length })}
                       </div>
                     </div>
                   </div>
                   <ChevronDown
-                    className={`h-5 w-5 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                    className={`h-5 w-5 text-[#71827d] transition-transform ${isOpen ? 'rotate-180' : ''}`}
                   />
                 </button>
 
-                <p className="mt-3 text-sm leading-6 text-slate-600">{cat.desc}</p>
+                <p className="mt-3 text-sm leading-6 text-[#91a29e]">{cat.desc}</p>
 
                 <div className="mt-4 flex flex-wrap gap-2">
                   {cat.skills.map((s) => (
                     <span
                       key={s}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700"
+                      className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-xs text-[#b3c0bc]"
                     >
-                      <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                      <CheckCircle2 className="h-3 w-3 text-[#75d8c0]" />
                       {s}
                     </span>
                   ))}
                 </div>
 
                 {isOpen && (
-                  <div className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-                    <p className="text-[11px] leading-5 text-slate-500">{cat.scenario}</p>
+                  <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+                    <p className="text-[11px] leading-5 text-[#82948f]">{cat.scenario}</p>
                     <ul className="space-y-2">
                       {cat.detail.map((d) => (
-                        <li key={d.name} className="rounded-md bg-slate-50 px-3 py-2">
-                          <div className="text-xs font-semibold text-slate-800">{d.name}</div>
-                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">{d.example}</div>
+                        <li key={d.name} className="rounded-md bg-white/[0.04] px-3 py-2">
+                          <div className="text-xs font-semibold text-white">{d.name}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-[#71827d]">{d.example}</div>
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                <div className="mt-4 border-t border-slate-100 pt-3 text-[11px] font-semibold text-[#2563EB]">
+                <div className="mt-4 border-t border-white/10 pt-3 text-[11px] font-semibold text-[#75d8c0]">
                   {t('freeToggle')}
                 </div>
               </div>
@@ -151,33 +151,33 @@ export default function SkillStoreSection() {
       {/* 推荐组合 */}
       <div className="mt-10">
         <div className="flex items-center gap-2">
-          <Blocks className="h-4 w-4 text-[#2563EB]" />
-          <h3 className="text-lg font-bold text-slate-950">{t('combosTitle')}</h3>
+          <Blocks className="h-4 w-4 text-[#75d8c0]" />
+          <h3 className="text-lg font-semibold text-white">{t('combosTitle')}</h3>
         </div>
-        <p className="mt-1 text-sm text-slate-600">{t('combosDesc')}</p>
-        <div className="mt-5 grid gap-4 md:grid-cols-3">
+        <p className="mt-1 text-sm text-[#91a29e]">{t('combosDesc')}</p>
+        <div className="mt-5 grid gap-3 lg:grid-cols-[1.2fr_0.9fr_0.9fr]">
           {combos.map((combo, i) => {
             const Icon = COMBO_ICONS[i] ?? Blocks;
             return (
               <div
                 key={combo.name}
-                className="flex flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
+                className="flex flex-col rounded-[16px] border border-white/10 bg-[#07100f] p-5"
               >
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 text-[#8B5CF6]">
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#10231f] text-[#75d8c0]">
                   <Icon className="h-5 w-5" />
                 </div>
-                <h4 className="text-base font-bold text-slate-950">{combo.name}</h4>
-                <p className="mt-1 text-sm leading-6 text-slate-600">{combo.desc}</p>
+                <h4 className="text-base font-semibold text-white">{combo.name}</h4>
+                <p className="mt-1 text-sm leading-6 text-[#91a29e]">{combo.desc}</p>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {combo.skills.map((s) => (
-                    <span key={s} className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                    <span key={s} className="rounded bg-white/[0.05] px-2 py-0.5 text-[11px] text-[#9caeaa]">
                       {s}
                     </span>
                   ))}
                 </div>
                 <Link
                   href="/login"
-                  className="mt-4 inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-4 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
+                  className="mt-4 inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-[#75d8c0] px-4 text-xs font-semibold text-[#07100f] transition hover:bg-[#96e5d1]"
                 >
                   {t('comboCta')}
                   <ArrowRight className="h-3.5 w-3.5" />
