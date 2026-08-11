@@ -56,9 +56,21 @@ func EffectivePlanByBot(ctx context.Context, db *pgxpool.Pool, botID string) str
 	if db == nil || botID == "" {
 		return "free"
 	}
+	var tenantID string
+	_ = db.QueryRow(ctx, `SELECT tenant_id FROM bots WHERE id=$1`, botID).Scan(&tenantID)
+	return EffectivePlanByTenant(ctx, db, tenantID)
+}
+
+func EffectivePlanByTenant(ctx context.Context, db *pgxpool.Pool, tenantID string) string {
+	if db == nil || tenantID == "" {
+		return "free"
+	}
+	_, _ = db.Exec(ctx, `WITH expired AS (
+		UPDATE subscriptions SET status='expired',updated_at=NOW()
+		WHERE tenant_id=$1 AND status='active' AND current_period_end<NOW() RETURNING tenant_id
+	) UPDATE tenants SET plan='free' WHERE id IN(SELECT tenant_id FROM expired)`, tenantID)
 	var plan string
-	_ = db.QueryRow(ctx,
-		`SELECT t.plan FROM bots b JOIN tenants t ON t.id=b.tenant_id WHERE b.id=$1`, botID).Scan(&plan)
+	_ = db.QueryRow(ctx, `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
 	if _, ok := planRank[plan]; !ok {
 		return "free"
 	}

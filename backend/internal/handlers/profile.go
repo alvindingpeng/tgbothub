@@ -9,6 +9,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -113,8 +114,7 @@ func (h *ProfileHandler) GetUsage(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 
 	// 有效等级（含到期惰性降级）+ 到期时间
-	plan := "free"
-	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
+	plan := planutil.EffectivePlanByTenant(context.Background(), database.Pool, tenantID)
 	var planExpiresAt *time.Time
 	database.Pool.QueryRow(context.Background(),
 		`SELECT plan_expires_at FROM users WHERE id=$1`, userID).Scan(&planExpiresAt)

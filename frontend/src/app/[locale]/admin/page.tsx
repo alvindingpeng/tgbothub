@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useRouter } from '@/i18n/navigation';
 import { useTranslations, useLocale } from 'next-intl';
 import AppShell from '@/components/layout/AppShell';
-import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminDeleteUser, adminGetSkills, adminUpdateSkill, adminUpdateSkillCommand, adminUpdateSkillI18n, adminGetNodes, adminCreateNode, adminUpdateNode, adminDeleteNode, adminGetNodeBots, adminGetNode, adminMigrateBot, adminGetWireGuard, adminGetNodeWireGuard, adminAddNodePeer, adminRemoveNodePeer, adminSetDefaultNode, adminReorderNodes, adminGetMonitorAlerts, adminTestMonitorAlert, me } from '@/lib/api';
+import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminUpdatePlanPrices, adminDeleteUser, adminGetSkills, adminUpdateSkill, adminUpdateSkillCommand, adminUpdateSkillI18n, adminGetNodes, adminCreateNode, adminUpdateNode, adminDeleteNode, adminGetNodeBots, adminGetNode, adminMigrateBot, adminGetWireGuard, adminGetNodeWireGuard, adminAddNodePeer, adminRemoveNodePeer, adminSetDefaultNode, adminReorderNodes, adminGetMonitorAlerts, adminTestMonitorAlert, me } from '@/lib/api';
 import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, User, SkillDef, AuditLogItem, CommandMeta, AdminNodeItem, WireGuardStatus, WireGuardPeerStatus, WireGuardClientConfig } from '@/lib/types';
 import { PAYMENT_PROVIDERS, type PaymentProvider } from '@/lib/payment';
 import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity, ArrowLeft, Zap, Package, ShieldCheck, Filter, AlertTriangle, BarChart3, Bell, Lock, FileText, Eye, EyeOff, Info, Waves, Hand, Terminal, Save, CalendarCheck, Server, Copy, CheckCircle2, Loader2, RefreshCw, ArrowRight, Globe, X } from 'lucide-react';
@@ -773,12 +773,16 @@ export default function AdminPage() {
     setPlans(prev => prev.map(p => p.plan === plan ? { ...p, features: { ...p.features, [key]: value } } : p));
   };
   const handleSavePlans = async () => {
-    const features = plans.flatMap(p => Object.entries(p.features).map(([feature_key, feature_value]) => ({
+    const features = plans.flatMap(p => Object.entries(p.features).filter(([key]) => !key.startsWith('price_') && key !== 'currency').map(([feature_key, feature_value]) => ({
       plan: p.plan,
       feature_key,
       feature_value,
     })));
-    try { await adminUpdatePlanFeatures(features); alert(tr('msg.plansSaved')); fetchData(); } catch { alert(tr('msg.saveFailed')); }
+    const prices = plans.flatMap(p => (['monthly', 'yearly'] as const).map(period => ({
+      plan: p.plan, period, currency: p.features.currency || 'CNY',
+      amount: Number(p.features[`price_${period}`] || 0), active: true,
+    })));
+    try { await Promise.all([adminUpdatePlanFeatures(features), adminUpdatePlanPrices(prices)]); alert(tr('msg.plansSaved')); fetchData(); } catch { alert(tr('msg.saveFailed')); }
   };
   const handleUpdateSkill = async (skillId: string, enabled: boolean, minPlan?: string) => {
     try { await adminUpdateSkill(skillId, enabled, minPlan); fetchData(); } catch { alert(tr('msg.updateFailed')); }

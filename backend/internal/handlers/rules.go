@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/ruleengine"
 )
 
@@ -62,8 +63,7 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 // CreateRule 创建规则
 func (h *RuleHandler) CreateRule(c *gin.Context) {
 	userID := middleware.GetTenantID(c)
-	var plan string
-	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, userID).Scan(&plan)
+	plan := planutil.EffectivePlanByTenant(context.Background(), database.Pool, userID)
 	var limit, count int
 	_ = database.Pool.QueryRow(context.Background(), `SELECT COALESCE((SELECT feature_value::int FROM plan_features WHERE plan=$1 AND feature_key='max_automations'),5)`, plan).Scan(&limit)
 	_ = database.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM rules WHERE tenant_id=$1`, userID).Scan(&count)

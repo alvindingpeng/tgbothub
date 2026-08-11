@@ -133,6 +133,9 @@ export const adminGetOrders = () =>
 export const adminUpdatePlanFeatures = (features: { plan: string; feature_key: string; feature_value: string }[]) =>
   api.put('/admin/plan-features', { features }).then((r) => r.data);
 
+export const adminUpdatePlanPrices = (prices: { plan: string; period: 'monthly' | 'yearly'; currency: string; amount: number; active: boolean }[]) =>
+  api.put('/admin/plan-prices', { prices }).then((r) => r.data);
+
 export const adminGetPaymentConfigs = () =>
   api.get('/admin/payment/configs').then((r) => r.data);
 
@@ -230,6 +233,12 @@ export const getPaymentConfigs = () =>
 
 export const createOrder = (plan: string, channel: string, period: 'monthly' | 'yearly' = 'monthly') =>
   api.post('/orders', { plan, channel, period }).then((r) => r.data);
+
+export const getBilling = () =>
+  api.get('/billing').then((r) => r.data);
+
+export const cancelSubscription = () =>
+  api.post('/billing/subscription/cancel').then((r) => r.data);
 
 export const getMyOrders = () =>
   api.get('/profile/orders').then((r) => r.data);

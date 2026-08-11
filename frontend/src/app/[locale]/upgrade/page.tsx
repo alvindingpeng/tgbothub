@@ -54,6 +54,10 @@ export default function UpgradePage() {
     setMsg('');
     try {
       const order = await createOrder(selectedPlan, selectedChannel, selectedPeriod);
+	  if (order.checkout_url) {
+		window.location.assign(order.checkout_url);
+		return;
+	  }
       setSuccessPlan(selectedPlan);
       setShowModal(false);
       setMsg(

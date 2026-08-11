@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +48,19 @@ func (h *PlanHandler) GetPlans(c *gin.Context) {
 		}
 		if _, ok := plansMap[plan]; ok {
 			plansMap[plan][key] = value
+		}
+	}
+	priceRows, err := database.Pool.Query(context.Background(), `SELECT plan,period,currency,amount::text FROM plan_prices WHERE active=TRUE ORDER BY plan,period,currency`)
+	if err == nil {
+		defer priceRows.Close()
+		for priceRows.Next() {
+			var plan, period, currency, amount string
+			if priceRows.Scan(&plan, &period, &currency, &amount) == nil {
+				if features, ok := plansMap[plan]; ok {
+					features["price_"+period] = amount
+					features["currency"] = currency
+				}
+			}
 		}
 	}
 
@@ -279,7 +294,57 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, order)
+	checkoutURL := ""
+	if req.Channel == "stripe" || req.Channel == "creditcard" {
+		checkoutURL, err = h.createStripeCheckout(c.Request.Context(), order.ID, req.Plan, req.Period, amount, "CNY")
+		if err != nil {
+			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE orders SET status='failed',updated_at=NOW() WHERE id=$1`, order.ID)
+			Error(c, http.StatusBadGateway, "create payment checkout failed")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"id": order.ID, "user_id": order.UserID, "plan": order.Plan, "period": order.Period, "amount": order.Amount, "currency": order.Currency, "channel": order.Channel, "status": order.Status, "created_at": order.CreatedAt, "checkout_url": checkoutURL})
+}
+
+func (h *PlanHandler) createStripeCheckout(ctx context.Context, orderID, plan, period string, amount float64, currency string) (string, error) {
+	var cfgBytes []byte
+	if err := database.Pool.QueryRow(ctx, `SELECT config FROM payment_configs WHERE channel IN('stripe','creditcard') AND enabled=TRUE ORDER BY channel='stripe' DESC LIMIT 1`).Scan(&cfgBytes); err != nil {
+		return "", err
+	}
+	var cfg map[string]interface{}
+	if json.Unmarshal(cfgBytes, &cfg) != nil {
+		return "", fmt.Errorf("invalid stripe config")
+	}
+	secretKey, _ := cfg["secret_key"].(string)
+	successURL, _ := cfg["success_url"].(string)
+	cancelURL, _ := cfg["cancel_url"].(string)
+	if secretKey == "" || successURL == "" || cancelURL == "" {
+		return "", fmt.Errorf("stripe configuration incomplete")
+	}
+	form := url.Values{}
+	form.Set("mode", "payment")
+	form.Set("success_url", successURL)
+	form.Set("cancel_url", cancelURL)
+	form.Set("client_reference_id", orderID)
+	form.Set("metadata[order_id]", orderID)
+	form.Set("line_items[0][quantity]", "1")
+	form.Set("line_items[0][price_data][currency]", strings.ToLower(currency))
+	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(int64(amount*100+0.5), 10))
+	form.Set("line_items[0][price_data][product_data][name]", "TelegramBotHub "+plan+" "+period)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.stripe.com/v1/checkout/sessions", strings.NewReader(form.Encode()))
+	req.Header.Set("Authorization", "Bearer "+secretKey)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var result struct{ ID, URL string }
+	if err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil || resp.StatusCode/100 != 2 || result.ID == "" || result.URL == "" {
+		return "", fmt.Errorf("stripe checkout returned %d", resp.StatusCode)
+	}
+	_, err = database.Pool.Exec(ctx, `UPDATE orders SET provider_session_id=$2,checkout_url=$3,expires_at=NOW()+INTERVAL '24 hours',updated_at=NOW() WHERE id=$1`, orderID, result.ID, result.URL)
+	return result.URL, err
 }
 
 type paymentCallbackPayload struct {
@@ -300,6 +365,10 @@ func (h *PlanHandler) PaymentCallback(c *gin.Context) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		Error(c, http.StatusBadRequest, "读取回调失败")
+		return
+	}
+	if channel == "stripe" || channel == "creditcard" {
+		h.stripeCallback(c, channel, body)
 		return
 	}
 
@@ -332,6 +401,86 @@ func (h *PlanHandler) PaymentCallback(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (h *PlanHandler) stripeCallback(c *gin.Context, channel string, body []byte) {
+	secret, err := h.paymentWebhookSecret(channel)
+	if err != nil || !validStripeSignature(body, secret, c.GetHeader("Stripe-Signature"), time.Now()) {
+		Error(c, http.StatusForbidden, "invalid Stripe signature")
+		return
+	}
+	var event struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+		Data struct {
+			Object struct {
+				ID              string            `json:"id"`
+				PaymentIntent   string            `json:"payment_intent"`
+				PaymentStatus   string            `json:"payment_status"`
+				AmountTotal     int64             `json:"amount_total"`
+				Currency        string            `json:"currency"`
+				ClientReference string            `json:"client_reference_id"`
+				Metadata        map[string]string `json:"metadata"`
+			} `json:"object"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &event) != nil || event.ID == "" {
+		Error(c, http.StatusBadRequest, "invalid Stripe event")
+		return
+	}
+	digest := sha256.Sum256(body)
+	var paymentEventID string
+	err = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO payment_events(provider,event_id,event_type,payload_sha256) VALUES('stripe',$1,$2,$3) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, event.Type, hex.EncodeToString(digest[:])).Scan(&paymentEventID)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"received": true, "duplicate": true})
+		return
+	}
+	if event.Type != "checkout.session.completed" || event.Data.Object.PaymentStatus != "paid" {
+		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='ignored',processed_at=NOW() WHERE id=$1`, paymentEventID)
+		c.JSON(http.StatusOK, gin.H{"received": true})
+		return
+	}
+	orderID := event.Data.Object.Metadata["order_id"]
+	if orderID == "" {
+		orderID = event.Data.Object.ClientReference
+	}
+	payload := paymentCallbackPayload{OrderID: orderID, Amount: float64(event.Data.Object.AmountTotal) / 100, Currency: strings.ToUpper(event.Data.Object.Currency), Status: "paid", ExternalRef: event.Data.Object.ID, TransactionID: event.Data.Object.PaymentIntent}
+	if err = h.markOrderPaid(c, channel, payload); err != nil {
+		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='failed',error=$2,processed_at=NOW() WHERE id=$1`, paymentEventID, err.Error())
+		Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='processed',order_id=$2,processed_at=NOW() WHERE id=$1`, paymentEventID, orderID)
+	c.JSON(http.StatusOK, gin.H{"received": true})
+}
+
+func validStripeSignature(body []byte, secret, header string, now time.Time) bool {
+	var timestamp int64
+	var signatures []string
+	for _, part := range strings.Split(header, ",") {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok {
+			continue
+		}
+		if key == "t" {
+			timestamp, _ = strconv.ParseInt(value, 10, 64)
+		} else if key == "v1" {
+			signatures = append(signatures, value)
+		}
+	}
+	if secret == "" || timestamp == 0 || len(signatures) == 0 || now.Sub(time.Unix(timestamp, 0)) > 5*time.Minute || time.Unix(timestamp, 0).Sub(now) > 5*time.Minute {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%d.", timestamp)
+	_, _ = mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+	for _, signature := range signatures {
+		if hmac.Equal([]byte(expected), []byte(signature)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *PlanHandler) paymentWebhookSecret(channel string) (string, error) {
@@ -400,8 +549,8 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	}
 
 	if _, err := tx.Exec(context.Background(),
-		`UPDATE orders SET status='paid', paid_at=$2 WHERE id=$1`,
-		req.OrderID, paidAt); err != nil {
+		`UPDATE orders SET status='paid',paid_at=$2,provider_transaction_id=NULLIF($3,''),updated_at=NOW() WHERE id=$1`,
+		req.OrderID, paidAt, req.TransactionID); err != nil {
 		return fmt.Errorf("更新订单失败")
 	}
 
@@ -434,6 +583,10 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	if err != nil {
 		return fmt.Errorf("update subscription failed")
 	}
+	invoiceNumber := "TBH-" + paidAt.UTC().Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(req.OrderID[:8], "-", ""))
+	if _, err = tx.Exec(context.Background(), `INSERT INTO invoices(tenant_id,order_id,invoice_number,status,amount,currency,period_start,period_end,paid_at,metadata) VALUES($1,$2,$3,'paid',$4,$5,$6,$7,$6,jsonb_build_object('plan',$8,'period',$9)) ON CONFLICT(order_id) DO NOTHING`, tenantID, req.OrderID, invoiceNumber, amount, currency, paidAt, expiresAt, plan, period); err != nil {
+		return fmt.Errorf("create invoice failed")
+	}
 
 	if err := tx.Commit(context.Background()); err != nil {
 		return fmt.Errorf("提交事务失败")
@@ -448,4 +601,82 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 		"transaction_id": req.TransactionID,
 	})
 	return nil
+}
+
+func (h *PlanHandler) BillingOverview(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	var subscription gin.H
+	var plan, status, period, currency string
+	var start, end *time.Time
+	var cancel bool
+	if database.Pool.QueryRow(c.Request.Context(), `SELECT plan,status,billing_period,currency,current_period_start,current_period_end,cancel_at_period_end FROM subscriptions WHERE tenant_id=$1`, tenantID).Scan(&plan, &status, &period, &currency, &start, &end, &cancel) == nil {
+		subscription = gin.H{"plan": plan, "status": status, "billing_period": period, "currency": currency, "current_period_start": start, "current_period_end": end, "cancel_at_period_end": cancel}
+	}
+	rows, err := database.Pool.Query(c.Request.Context(), `SELECT id,invoice_number,status,amount::float8,currency,period_start,period_end,issued_at,paid_at FROM invoices WHERE tenant_id=$1 ORDER BY issued_at DESC LIMIT 50`, tenantID)
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "query billing failed")
+		return
+	}
+	defer rows.Close()
+	invoices := make([]gin.H, 0)
+	for rows.Next() {
+		var id, number, invoiceStatus, invoiceCurrency string
+		var amount float64
+		var periodStart, periodEnd, paidAt *time.Time
+		var issuedAt time.Time
+		if rows.Scan(&id, &number, &invoiceStatus, &amount, &invoiceCurrency, &periodStart, &periodEnd, &issuedAt, &paidAt) == nil {
+			invoices = append(invoices, gin.H{"id": id, "invoice_number": number, "status": invoiceStatus, "amount": amount, "currency": invoiceCurrency, "period_start": periodStart, "period_end": periodEnd, "issued_at": issuedAt, "paid_at": paidAt})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"subscription": subscription, "invoices": invoices})
+}
+
+func (h *PlanHandler) CancelSubscription(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionAdmin) {
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE subscriptions SET cancel_at_period_end=TRUE,cancelled_at=NOW(),updated_at=NOW() WHERE tenant_id=$1 AND status='active'`, middleware.GetTenantID(c))
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, http.StatusNotFound, "active subscription not found")
+		return
+	}
+	Audit(c, "billing.subscription.cancel", "subscription", middleware.GetTenantID(c), nil)
+	OKMessage(c, "subscription will cancel at period end")
+}
+
+func (h *PlanHandler) UpdatePlanPrices(c *gin.Context) {
+	var req struct {
+		Prices []struct {
+			Plan, Period, Currency string
+			Amount                 float64
+			Active                 bool
+		} `json:"prices" binding:"required"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid prices")
+		return
+	}
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "update prices failed")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	for _, price := range req.Prices {
+		if (price.Plan != "free" && price.Plan != "pro" && price.Plan != "enterprise") || (price.Period != "monthly" && price.Period != "yearly") || len(price.Currency) != 3 || price.Amount < 0 {
+			Error(c, http.StatusBadRequest, "invalid price")
+			return
+		}
+		_, err = tx.Exec(c.Request.Context(), `INSERT INTO plan_prices(plan,period,currency,amount,active) VALUES($1,$2,UPPER($3),$4,$5) ON CONFLICT(plan,period,currency) DO UPDATE SET amount=EXCLUDED.amount,active=EXCLUDED.active`, price.Plan, price.Period, price.Currency, price.Amount, price.Active)
+		if err != nil {
+			Error(c, http.StatusInternalServerError, "update prices failed")
+			return
+		}
+	}
+	if tx.Commit(c.Request.Context()) != nil {
+		Error(c, http.StatusInternalServerError, "update prices failed")
+		return
+	}
+	Audit(c, "admin.billing.prices.update", "plan_prices", "all", map[string]interface{}{"count": len(req.Prices)})
+	OKMessage(c, "prices updated")
 }

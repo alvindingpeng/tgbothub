@@ -179,8 +179,7 @@ func (h *BotHandler) Create(c *gin.Context) {
 	}
 
 	// 检查 plan 限制（统一读取 plan_features，含到期惰性降级）
-	plan := "free"
-	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
+	plan := planutil.EffectivePlanByTenant(context.Background(), database.Pool, tenantID)
 	maxBots := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_bots", -1)
 	if maxBots >= 0 {
 		var currentBots int
@@ -364,8 +363,7 @@ func (h *BotHandler) AddChat(c *gin.Context) {
 }
 
 func (h *BotHandler) canAddChat(tenantID string) bool {
-	plan := "free"
-	_ = database.Pool.QueryRow(context.Background(), `SELECT plan FROM tenants WHERE id=$1`, tenantID).Scan(&plan)
+	plan := planutil.EffectivePlanByTenant(context.Background(), database.Pool, tenantID)
 	maxChats := planutil.FeatureInt(context.Background(), database.Pool, plan, "max_chats", -1)
 	if maxChats < 0 {
 		return true

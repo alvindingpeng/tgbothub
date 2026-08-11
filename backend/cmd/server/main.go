@@ -300,6 +300,8 @@ func main() {
 			authed.GET("/profile/usage", profileHandler.GetUsage)
 			authed.GET("/profile/orders", planHandler.GetOrders)
 			authed.POST("/orders", planHandler.CreateOrder)
+			authed.GET("/billing", planHandler.BillingOverview)
+			authed.POST("/billing/subscription/cancel", planHandler.CancelSubscription)
 		}
 
 		// Plans（无需认证 ?
@@ -365,6 +367,7 @@ func main() {
 			admin.PUT("/skills/:id/i18n", adminHandler.UpdateSkillI18n)
 			admin.PUT("/skills/:id/commands/:cmd", adminHandler.UpdateSkillCommand)
 			admin.PUT("/plan-features", planHandler.UpdatePlanFeatures)
+			admin.PUT("/plan-prices", planHandler.UpdatePlanPrices)
 			admin.GET("/payment/configs", planHandler.GetPaymentConfigs)
 			admin.PUT("/payment/configs", planHandler.UpdatePaymentConfig)
 			admin.GET("/orders", planHandler.GetOrders)
