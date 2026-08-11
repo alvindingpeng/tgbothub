@@ -63,9 +63,8 @@ export function mergeBuiltinCommands(
 
   for (const item of builtins) {
     const name = (item.command_name || '').replace(/^\//, '');
-    if (!name || taken.has(name) || seen.has(name)) continue;
-    // 注意：不再跳过「技能未启用」的命令。旧命令管理页会展示全部命令（含未启用技能的），
-    // 这里也全量导入，仅用 skill_enabled 标记 + 前端「技能未启用」徽标提示，避免 100+ 命令只进一部分。
+    if (!name || item.skill_enabled === false || taken.has(name) || seen.has(name)) continue;
+    // 工作台只导入本群已启用且未被管理员下架的技能命令。
     seen.add(name);
     appended.push(commandFromBuiltin(item, order));
     order += 1;

@@ -36,7 +36,7 @@ func enabledSkillSet(botID string, chatID int64) map[string]bool {
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		if rows.Scan(&id) == nil {
+		if rows.Scan(&id) == nil && database.GetBoolSetting(context.Background(), "skill_enabled."+id, true) {
 			set[id] = true
 		}
 	}
