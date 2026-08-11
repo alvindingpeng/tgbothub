@@ -9,6 +9,13 @@ const CN_PREFIX = localePrefixes['zh-CN'] as string; // '/CN'
 export default function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // next-intl rewrites public paths to these internal locale routes. Next.js 16
+  // sends the rewrite through the proxy again, so render them without another
+  // normalization pass to avoid a redirect loop.
+  if (/^\/(?:en|zh-CN)(?:\/|$)/.test(pathname)) {
+    return NextResponse.next();
+  }
+
   // 语言判定优先级：URL 前缀 > cookie（用户显式选择） > 默认英文
   // 说明：Accept-Language 自动探测已关闭，确保无 cookie 访客首屏即英文。
   const hasCnPrefix = pathname === CN_PREFIX || pathname.startsWith(`${CN_PREFIX}/`);
