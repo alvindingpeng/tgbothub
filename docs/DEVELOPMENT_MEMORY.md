@@ -106,12 +106,13 @@ TelegramBotHub is a multi-tenant Telegram bot control plane: workspace/RBAC, bot
 
 ## Studio differentiation
 
-- [ ] Reusable, version-locked subflows with typed inputs and outputs.
-- [ ] Sanitized production-event recording and replay.
-- [ ] Regression event sets comparing old and new versions.
-- [ ] Breakpoints, step-over/continue and variable snapshots.
+- [x] Reusable, version-locked subflow assets with typed input/output contracts and immutable checksums.
+- [x] Sanitized production-event recording and dry-run replay inputs.
+- [x] Regression event sets comparing baseline and candidate definitions with persisted results.
+- [x] Server-persisted breakpoints, step/continue cursor and execution steps (variable snapshots remain to be added).
 - [ ] Retry from a failed node and compare version execution results.
-- [ ] AI-assisted workflow drafts, diagnostics, tests and migration suggestions; never publish without confirmation.
+- [x] Review-only workflow draft, diagnostic and test assistant; API explicitly forbids automatic publishing.
+- [ ] Resolve version-locked subflow calls inside the live Worker runtime after reconciling the existing local Worker changes.
 
 ## Commercialization
 

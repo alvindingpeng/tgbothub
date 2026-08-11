@@ -80,3 +80,11 @@ test('studio shows failed worker and Telegram deployment details', async ({ page
   await expect(page.getByText('同步失败，已恢复旧版本')).toBeVisible();
   await expect(page.getByText('Telegram setMyCommands rejected the request')).toBeVisible();
 });
+
+test('automation exposes the Studio validation lab', async ({ page }) => {
+  await page.goto('/CN/automation');
+  await page.getByRole('button', { name: /create|新建|创建/i }).first().click();
+  await expect(page.getByTestId('studio-lab')).toBeVisible();
+  await expect(page.getByText(/Sanitized samples|样本脱敏/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Run regression|运行样本回归/ })).toBeVisible();
+});

@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import AppShell from '@/components/layout/AppShell';
 import RuleFlowEditor from './RuleFlowEditor';
+import StudioLab from '@/components/automation/StudioLab';
 import ActionListEditor, {
   newAction as makeAction,
   serializeActions,
@@ -991,6 +992,7 @@ export default function AutomationPage() {
                   {(debugResult.steps || []).slice(0, visibleSteps).map((step, i) => <button type="button" onClick={() => { setFocusNodeId(String(step.node_id || '')); setVisualMode(true); }} key={i} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>#{Number(step.position) + 1} {String(step.action_type)}</b><div>{String(step.status)} · {String(step.duration_ms)}ms</div><details><summary>Input / output</summary><pre className="mt-1 overflow-auto text-[10px]">{JSON.stringify({ input: step.input, output: step.output, error: step.error }, null, 2)}</pre></details></button>)}
                 </div>
               )}
+              <StudioLab definition={debugDefinition()} locale={locale} onResult={(value) => { setDebugResult(value as {issues?: Array<Record<string, unknown>>; steps?: Array<Record<string, unknown>>}); const steps = value.steps; setVisibleSteps(Array.isArray(steps) ? steps.length : 0); }} />
               {visualMode ? (
                 <RuleFlowEditor
                   focusNodeId={focusNodeId}
