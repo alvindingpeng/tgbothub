@@ -55,7 +55,7 @@ services:
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:-}
       - GIN_MODE=release
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./backend/migrations:/app/migrations:ro
 
@@ -71,7 +71,32 @@ services:
     environment:
       - NEXT_PUBLIC_API_BASE=/api
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/slo-rules.yml:/etc/prometheus/slo-rules.yml:ro
+      - prometheus_data:/prometheus
+    secrets:
+      - metrics_token
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?err}
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
 
   # ============ Nginx 反向代理 ============
   nginx:
@@ -91,3 +116,9 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  prometheus_data:
+  grafana_data:
+
+secrets:
+  metrics_token:
+    environment: METRICS_TOKEN

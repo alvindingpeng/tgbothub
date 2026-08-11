@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS marketplace_revenue;
+DROP TABLE IF EXISTS marketplace_ratings;
+ALTER TABLE marketplace_installs DROP COLUMN IF EXISTS auto_update;
+ALTER TABLE marketplace_installs DROP COLUMN IF EXISTS locked_version;
+ALTER TABLE marketplace_packages DROP COLUMN IF EXISTS price;
+ALTER TABLE marketplace_packages DROP COLUMN IF EXISTS compatible_core;
+ALTER TABLE marketplace_packages DROP COLUMN IF EXISTS revoke_reason;
+ALTER TABLE marketplace_packages DROP COLUMN IF EXISTS revoked_at;
+DROP TABLE IF EXISTS automation_run_steps;
+ALTER TABLE automation_runs DROP COLUMN IF EXISTS request_id;
+ALTER TABLE automation_versions DROP COLUMN IF EXISTS schema_version;

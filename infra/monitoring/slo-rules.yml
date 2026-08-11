@@ -1,0 +1,23 @@
+groups:
+  - name: telegrambothub-slo
+    rules:
+      - alert: CommandResponseSuccessRateLow
+        expr: sum(rate(tbh_http_requests_total{route=~".*webhook.*",status_class!="5xx"}[5m])) / clamp_min(sum(rate(tbh_http_requests_total{route=~".*webhook.*"}[5m])), 1) < 0.995
+        for: 10m
+        labels: { severity: critical }
+        annotations: { summary: "Command response success rate is below 99.5%" }
+      - alert: APIHighLatency
+        expr: max(tbh_http_request_duration_seconds_avg) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Average API latency exceeds one second" }
+      - alert: WorkerTaskBacklog
+        expr: tbh_worker_tasks{status="pending"} > 100
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Worker task queue is delayed" }
+      - alert: DatabasePoolSaturated
+        expr: tbh_db_pool_idle == 0 and tbh_db_pool_acquired > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "Database connection pool has no idle connections" }

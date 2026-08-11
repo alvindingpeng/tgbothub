@@ -18,10 +18,22 @@ import (
 	"github.com/telegrambothub/backend/internal/events"
 	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/observability"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
 func main() {
+	shutdownTracing, err := observability.SetupTracing(context.Background(), "telegrambothub-api")
+	if err != nil {
+		log.Fatalf("initialize tracing: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(ctx); err != nil {
+			log.Printf("shutdown tracing: %v", err)
+		}
+	}()
 	// 加载配置
 	cfg := config.Load()
 
@@ -104,6 +116,14 @@ func main() {
 	}
 	supervisorURL := "http://127.0.0.1:" + cfg.Port
 	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
+	middleware.RegisterWorkerMetrics(func() []middleware.WorkerMetric {
+		statuses := engine.ListProcessStatus()
+		metrics := make([]middleware.WorkerMetric, 0, len(statuses))
+		for _, status := range statuses {
+			metrics = append(metrics, middleware.WorkerMetric{Status: status.Status, RestartCount: status.RestartCount, UptimeSeconds: status.UptimeSeconds})
+		}
+		return metrics
+	})
 
 	// 启动所有已激活的 bot
 	log.Println("🤖 启动 Bot 引擎...")
@@ -186,6 +206,7 @@ func main() {
 		authed.Use(middleware.AuthMiddleware(), handlers.AuditMiddleware())
 		{
 			authed.GET("/auth/me", authHandler.Me)
+			authed.POST("/client-errors", handlers.ClientError)
 
 			workspaceHandler := handlers.NewWorkspaceHandler()
 			authed.GET("/workspaces", workspaceHandler.List)
@@ -290,7 +311,14 @@ func main() {
 			authed.POST("/ops/alert-channels", collaborationHandler.CreateAlertChannel)
 			authed.POST("/ops/alerts", collaborationHandler.CreateAlert)
 			authed.POST("/marketplace/packages", marketplaceHandler.Submit)
+			authed.GET("/marketplace/packages", marketplaceHandler.Catalog)
+			authed.POST("/marketplace/packages/:id/install", marketplaceHandler.Install)
+			authed.GET("/marketplace/packages/:id/upgrade-preview", marketplaceHandler.UpgradePreview)
+			authed.PUT("/marketplace/packages/:id/rating", marketplaceHandler.Rate)
+			authed.POST("/marketplace/packages/:id/sales", marketplaceHandler.RecordSale)
+			authed.GET("/marketplace/earnings", marketplaceHandler.Earnings)
 			authed.PUT("/marketplace/packages/:id/review", marketplaceHandler.Review)
+			authed.POST("/marketplace/packages/:id/revoke", marketplaceHandler.Revoke)
 			authed.GET("/marketplace/packages/review", marketplaceHandler.ListReview)
 
 			// API Keys

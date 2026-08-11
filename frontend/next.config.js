@@ -4,6 +4,8 @@ const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  allowedDevOrigins: ['127.0.0.1'],
+  productionBrowserSourceMaps: process.env.SOURCE_MAPS === 'true',
   // ⚠️ 不要开启 output: 'standalone'。
   // 生产由 systemd(telegrambothub-frontend) 以  运行，
   // 而  与 standalone 不兼容，会导致 server action 失效，

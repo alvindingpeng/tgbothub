@@ -13,3 +13,6 @@ env
 # build artifacts
 dist/
 *.tsbuildinfo
+output/
+frontend/test-results/
+frontend/playwright-report/

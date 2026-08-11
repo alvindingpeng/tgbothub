@@ -21,5 +21,6 @@ CREATE TABLE IF NOT EXISTS marketplace_ratings (
 );
 CREATE TABLE IF NOT EXISTS marketplace_revenue (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),package_id UUID NOT NULL REFERENCES marketplace_packages(id),tenant_id UUID NOT NULL REFERENCES tenants(id),
- gross NUMERIC(12,2) NOT NULL,publisher_share NUMERIC(12,2) NOT NULL,platform_share NUMERIC(12,2) NOT NULL,currency TEXT NOT NULL DEFAULT 'CNY',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ gross NUMERIC(12,2) NOT NULL,publisher_share NUMERIC(12,2) NOT NULL,platform_share NUMERIC(12,2) NOT NULL,currency TEXT NOT NULL DEFAULT 'CNY',
+ provider TEXT NOT NULL,provider_transaction_id TEXT NOT NULL UNIQUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(package_id,tenant_id)
 );

@@ -35,3 +35,21 @@ jobs:
         run: |
           go run ./cmd/server --migrate-only
           go run ./cmd/server --migrate-only
+      - name: Downgrade and re-upgrade latest release migrations
+        env:
+          PGPASSWORD: tbh
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_USER: tbh
+          DB_PASSWORD: tbh
+          DB_NAME: telegrambothub
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: "6379"
+          JWT_SECRET: ci-only-secret
+          ENCRYPTION_KEY: 01234567890123456789012345678901
+        run: |
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/027_debug_observability_marketplace.down.sql
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/026_team_collaboration.down.sql
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/025_commercial_billing.down.sql
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -c "DELETE FROM schema_migrations WHERE filename IN ('025_commercial_billing.sql','026_team_collaboration.sql','027_debug_observability_marketplace.sql');"
+          go run ./cmd/server --migrate-only

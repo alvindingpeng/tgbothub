@@ -39,6 +39,7 @@ interface FlowNodeData extends Record<string, unknown> {
 }
 
 interface RuleFlowEditorProps {
+  focusNodeId?: string;
   triggerType: string;
   onTriggerTypeChange: (t: string) => void;
   conditions: Condition[];
@@ -114,6 +115,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
 
   const ACTIONS = actionCtx.ACTIONS;
   const [selectedNodeId, setSelectedNodeId] = useState<string>('trigger');
+	useEffect(() => { if (props.focusNodeId) setSelectedNodeId(props.focusNodeId); }, [props.focusNodeId]);
 	const [selectedActionIndexes,setSelectedActionIndexes]=useState<number[]>([]);
 	const undoRef=useRef<Action[][]>([]),redoRef=useRef<Action[][]>([]);
 	const applyActions=(next:Action[],remember=true)=>{if(remember){undoRef.current.push(structuredClone(actions));if(undoRef.current.length>50)undoRef.current.shift();redoRef.current=[]}onActionsChange(next)};

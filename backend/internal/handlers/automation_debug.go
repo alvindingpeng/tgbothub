@@ -25,7 +25,7 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 		issues = append(issues, gin.H{"severity": "error", "code": "empty_actions"})
 	}
 	for i, a := range d.Actions {
-		id := "action-" + strconv.Itoa(i+1)
+		id := "action-" + strconv.Itoa(i)
 		if v, ok := a.Config["node_id"].(string); ok && v != "" {
 			id = v
 		}
@@ -90,7 +90,7 @@ func (h *AutomationHandler) Simulate(c *gin.Context) {
 	steps := make([]gin.H, 0, len(req.Definition.Actions))
 	for i, a := range req.Definition.Actions {
 		start := time.Now()
-		nodeID := a.Type
+		nodeID := "action-" + strconv.Itoa(i)
 		if v, ok := a.Config["node_id"].(string); ok && v != "" {
 			nodeID = v
 		}

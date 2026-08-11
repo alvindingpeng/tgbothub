@@ -1,0 +1,55 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const routes = ['/CN/bots', '/CN/groups', '/CN/skills', '/CN/commands', '/CN/automation', '/CN/studio/e2e-bot/e2e-chat', '/CN/analytics', '/CN/team', '/CN/profile', '/CN/settings', '/CN/upgrade'];
+
+function payload(url: string): unknown {
+  if (url.includes('/auth/me')) return { id: 'e2e-user', email: 'e2e@example.com', name: 'E2E', role: 'admin', plan: 'pro' };
+  if (url.includes('/interaction')) return { config: { schema_version: 1, commands: [] }, versions: [] };
+  if (url.includes('/dashboard/stats')) return { bots: 0, groups: 0, messages: 0, active_bots: 0 };
+  if (url.includes('/profile/usage')) return { plan: 'pro', bots: 0, groups: 0, messages: 0 };
+  if (url.includes('/rule-schemas')) return { schema_version: 1, triggers: [], conditions: [], actions: [] };
+  if (url.includes('/plans')) return [];
+  return [];
+}
+
+async function mockAuthenticatedAPI(page: Page) {
+  await page.route('**/api/**', async (route: Route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(route.request().url())) });
+  });
+}
+
+test.beforeEach(async ({ page }) => mockAuthenticatedAPI(page));
+
+for (const path of routes) {
+  test(`${path} renders authenticated shell without a fatal error`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('Application error');
+    await expect(page).not.toHaveURL(/\/login$/);
+  });
+}
+
+test('admin page enforces role-based access', async ({ page }) => {
+  await page.unroute('**/api/**');
+  await page.route('**/api/**', async route => {
+    const body = route.request().url().includes('/auth/me')
+      ? { id: 'member', email: 'member@example.com', name: 'Member', role: 'user', plan: 'free' }
+      : [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/CN/admin');
+  await expect(page.locator('body')).toContainText(/permission|权限|无权|鏉冮檺/i);
+});
+
+test('request failures expose request ID instead of an alert dialog', async ({ page }) => {
+  await page.unroute('**/api/**');
+  await page.route('**/api/**', async route => {
+    if (route.request().url().includes('/auth/me')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(route.request().url())) });
+    }
+    return route.fulfill({ status: 500, headers: { 'X-Request-ID': 'e2e-request-500' }, contentType: 'application/json', body: JSON.stringify({ error: 'synthetic failure', request_id: 'e2e-request-500' }) });
+  });
+  page.on('dialog', dialog => { throw new Error(`unexpected dialog: ${dialog.message()}`); });
+  await page.goto('/CN/bots');
+  await expect(page.getByText('e2e-request-500').first()).toBeVisible();
+});

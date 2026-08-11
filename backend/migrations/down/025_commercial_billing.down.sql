@@ -1,0 +1,13 @@
+ALTER TABLE subscriptions DROP COLUMN IF EXISTS cancelled_at;
+ALTER TABLE subscriptions DROP COLUMN IF EXISTS provider_subscription_id;
+ALTER TABLE subscriptions DROP COLUMN IF EXISTS provider;
+DROP TABLE IF EXISTS invoices;
+DROP TABLE IF EXISTS payment_events;
+DROP INDEX IF EXISTS idx_orders_tenant_created;
+DROP INDEX IF EXISTS idx_orders_provider_transaction;
+DROP INDEX IF EXISTS idx_orders_provider_session;
+ALTER TABLE orders DROP COLUMN IF EXISTS updated_at;
+ALTER TABLE orders DROP COLUMN IF EXISTS expires_at;
+ALTER TABLE orders DROP COLUMN IF EXISTS checkout_url;
+ALTER TABLE orders DROP COLUMN IF EXISTS provider_transaction_id;
+ALTER TABLE orders DROP COLUMN IF EXISTS provider_session_id;

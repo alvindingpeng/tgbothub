@@ -265,6 +265,10 @@ export default function AutomationPage() {
   const [versions, setVersions] = useState<Array<{version:number;status:string;change_note?:string}>>([]);
   const [comments, setComments] = useState<Array<{id:string;body:string;author_name?:string;resolved:boolean}>>([]);
   const [commentBody, setCommentBody] = useState('');
+  const [debugResult, setDebugResult] = useState<{issues?: Array<Record<string, unknown>>; steps?: Array<Record<string, unknown>>} | null>(null);
+  const [visibleSteps, setVisibleSteps] = useState(0);
+  const [debugging, setDebugging] = useState(false);
+  const [focusNodeId, setFocusNodeId] = useState('');
 
   // 表单状态
   const [name, setName] = useState('');
@@ -395,6 +399,34 @@ export default function AutomationPage() {
   const addCondition = () =>
     setConditions((prev) => [...prev, { field: 'text', operator: 'contains', value: '', negate: false }]);
   const removeCondition = (idx: number) => setConditions((prev) => prev.filter((_, i) => i !== idx));
+
+  const debugDefinition = () => ({
+    trigger: { type: triggerType, config: {} },
+    conditions,
+    actions: serializeActions(actions),
+  });
+
+  const runAnalysis = async () => {
+    setDebugging(true);
+    try {
+      const res = await api.post('/automations/analyze', { definition: debugDefinition(), schema_version: 2 });
+      setDebugResult(res.data);
+      setVisibleSteps(0);
+    } finally {
+      setDebugging(false);
+    }
+  };
+
+  const runSimulation = async () => {
+    setDebugging(true);
+    try {
+      const res = await api.post('/automations/simulate', { definition: debugDefinition(), event: { text: 'preview', user_id: 1, chat_id: 1 } });
+      setDebugResult(res.data);
+      setVisibleSteps((res.data.steps || []).length ? 1 : 0);
+    } finally {
+      setDebugging(false);
+    }
+  };
 
   // 动作的增删改 / 排序 / 凭据插入已下沉到 ActionListEditor（递归支持分支内动作）
 
@@ -948,9 +980,20 @@ export default function AutomationPage() {
                     className={`px-3 py-1 text-[11px] font-medium ${visualMode ? 'bg-accent text-white' : 'bg-card text-text-secondary hover:bg-tertiary'}`}
                   >{tr('vf.canvas')}</button>
                 </div>
+                <button type="button" onClick={runAnalysis} disabled={debugging} className="ml-auto px-3 py-1 text-[11px] rounded-lg border border-border bg-card hover:bg-tertiary disabled:opacity-50">Static analysis</button>
+                <button type="button" onClick={runSimulation} disabled={debugging} className="px-3 py-1 text-[11px] rounded-lg bg-accent text-white disabled:opacity-50">Simulate</button>
               </div>
+              {debugResult && (
+                <div className="mb-3 rounded-lg border border-border bg-tertiary/40 p-3 text-xs" aria-live="polite">
+                  <div className="flex items-center justify-between"><b>Debugger</b>{debugResult.steps && visibleSteps < debugResult.steps.length && <button type="button" onClick={() => setVisibleSteps(v => v + 1)} className="text-accent">Next step</button>}</div>
+                  {(debugResult.issues || []).length === 0 && !debugResult.steps && <div className="mt-2 text-success">No static issues found.</div>}
+                  {(debugResult.issues || []).map((issue, i) => <button type="button" key={i} onClick={() => { setFocusNodeId(String(issue.node_id || '')); setVisualMode(true); }} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>{String(issue.severity || 'issue')}</b> · {String(issue.code || '')} · {String(issue.node_id || 'workflow')}</button>)}
+                  {(debugResult.steps || []).slice(0, visibleSteps).map((step, i) => <button type="button" onClick={() => { setFocusNodeId(String(step.node_id || '')); setVisualMode(true); }} key={i} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>#{Number(step.position) + 1} {String(step.action_type)}</b><div>{String(step.status)} · {String(step.duration_ms)}ms</div><details><summary>Input / output</summary><pre className="mt-1 overflow-auto text-[10px]">{JSON.stringify({ input: step.input, output: step.output, error: step.error }, null, 2)}</pre></details></button>)}
+                </div>
+              )}
               {visualMode ? (
                 <RuleFlowEditor
+                  focusNodeId={focusNodeId}
                   triggerType={triggerType}
                   onTriggerTypeChange={setTriggerType}
                   conditions={conditions}

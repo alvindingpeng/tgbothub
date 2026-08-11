@@ -1,0 +1,187 @@
+openapi: 3.1.0
+info:
+  title: TelegramBotHub P2/P3 API
+  version: 1.0.0
+  license: {name: Proprietary}
+servers:
+  - url: /api
+security:
+  - sessionCookie: []
+paths:
+  /automations/analyze:
+    post:
+      summary: Analyze an automation definition
+      operationId: analyzeAutomation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AutomationRequest'}
+      responses:
+        '200': {description: Analysis result, content: {application/json: {schema: {$ref: '#/components/schemas/AnalysisResult'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /automations/simulate:
+    post:
+      summary: Simulate an automation definition
+      operationId: simulateAutomation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [definition, event]
+              properties:
+                definition: {type: object}
+                event: {type: object}
+      responses:
+        '200': {description: Dry-run execution, content: {application/json: {schema: {$ref: '#/components/schemas/SimulationResult'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /marketplace/packages:
+    get:
+      summary: List approved marketplace packages
+      operationId: listMarketplacePackages
+      responses:
+        '200': {description: Approved packages, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Package'}}}}}
+    post:
+      summary: Submit a signed marketplace package
+      operationId: submitMarketplacePackage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [artifact, manifest, public_key, signature]
+              properties:
+                artifact: {type: string, contentEncoding: binary}
+                manifest: {type: string}
+                public_key: {type: string}
+                signature: {type: string}
+      responses:
+        '201': {description: Submitted to quarantine}
+        '422': {description: Static scan failed}
+  /marketplace/packages/{id}/install:
+    post:
+      summary: Install and lock a marketplace package version
+      operationId: installMarketplacePackage
+      parameters: [{$ref: '#/components/parameters/PackageId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions: {type: array, items: {type: string}}
+                auto_update: {type: boolean, default: false}
+      responses:
+        '200': {description: Version-locked installation enabled}
+        '402': {description: Package purchase required}
+  /marketplace/packages/{id}/upgrade-preview:
+    get:
+      summary: Preview a marketplace package upgrade
+      operationId: previewMarketplaceUpgrade
+      parameters: [{$ref: '#/components/parameters/PackageId'}]
+      responses:
+        '200': {description: Locked and latest versions}
+  /marketplace/packages/{id}/rating:
+    put:
+      summary: Rate an installed marketplace package
+      operationId: rateMarketplacePackage
+      parameters: [{$ref: '#/components/parameters/PackageId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: {type: integer, minimum: 1, maximum: 5}
+                review: {type: string, maxLength: 2000}
+      responses:
+        '200': {description: Rating recorded}
+        '403': {description: Package must be installed first}
+  /marketplace/packages/{id}/revoke:
+    post:
+      summary: Revoke a marketplace package and its installations
+      operationId: revokeMarketplacePackage
+      parameters: [{$ref: '#/components/parameters/PackageId'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: {reason: {type: string}}
+      responses:
+        '200': {description: Package and all installations disabled}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /marketplace/earnings:
+    get:
+      summary: List marketplace publisher earnings
+      operationId: listMarketplaceEarnings
+      responses:
+        '200': {description: Publisher revenue grouped by currency}
+  /client-errors:
+    post:
+      summary: Report a frontend runtime error
+      operationId: reportClientError
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: {type: string, maxLength: 1000}
+                stack: {type: string, maxLength: 8000}
+                digest: {type: string}
+                url: {type: string, maxLength: 2000}
+      responses:
+        '202': {description: Error accepted}
+components:
+  securitySchemes:
+    sessionCookie: {type: apiKey, in: cookie, name: tbh_token}
+  parameters:
+    PackageId: {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+  responses:
+    Forbidden: {description: Workspace permission denied}
+  schemas:
+    AutomationRequest:
+      type: object
+      required: [definition, schema_version]
+      properties:
+        definition: {type: object}
+        schema_version: {type: integer, minimum: 1}
+    AnalysisResult:
+      type: object
+      required: [schema_version, compatible, issues, missing_credentials]
+      properties:
+        schema_version: {type: integer}
+        compatible: {type: boolean}
+        issues: {type: array, items: {type: object}}
+        missing_credentials: {type: object, additionalProperties: {type: boolean}}
+    SimulationResult:
+      type: object
+      required: [run_id, status, dry_run, steps]
+      properties:
+        run_id: {type: string, format: uuid}
+        status: {type: string}
+        dry_run: {type: boolean, const: true}
+        steps: {type: array, items: {type: object}}
+    Package:
+      type: object
+      required: [id, slug, version, manifest, price, installs, rating]
+      properties:
+        id: {type: string, format: uuid}
+        slug: {type: string}
+        version: {type: string}
+        manifest: {type: object}
+        price: {type: number, minimum: 0}
+        installs: {type: integer, minimum: 0}
+        rating: {type: number, minimum: 0, maximum: 5}
