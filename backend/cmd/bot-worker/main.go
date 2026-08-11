@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -234,6 +235,7 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 		}
 
 		chatIDStr := strconv.FormatInt(req.ChatID, 10)
+		var syncErrors []string
 
 		// 同步普通用户命令（空列表时改用 deleteMyCommands 清除该 scope 的残留命令）
 		if len(req.UserCmds) > 0 {
@@ -243,12 +245,14 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			}
 			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
 				log.Printf("⚠️ 同步普通用户命令失败: %v", err)
+				syncErrors = append(syncErrors, "user commands: "+err.Error())
 			}
 		} else {
 			if _, err := inst.Bot.Raw("deleteMyCommands", map[string]interface{}{
 				"scope": map[string]string{"type": "chat", "chat_id": chatIDStr},
 			}); err != nil {
 				log.Printf("⚠️ 清除普通用户命令失败: %v", err)
+				syncErrors = append(syncErrors, "delete user commands: "+err.Error())
 			}
 		}
 
@@ -260,18 +264,30 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			}
 			if _, err := inst.Bot.Raw("setMyCommands", params); err != nil {
 				log.Printf("⚠️ 同步管理员命令失败: %v", err)
+				syncErrors = append(syncErrors, "admin commands: "+err.Error())
 			}
 		} else {
 			if _, err := inst.Bot.Raw("deleteMyCommands", map[string]interface{}{
 				"scope": map[string]string{"type": "chat_administrators", "chat_id": chatIDStr},
 			}); err != nil {
 				log.Printf("⚠️ 清除管理员命令失败: %v", err)
+				syncErrors = append(syncErrors, "delete admin commands: "+err.Error())
 			}
+		}
+		botengine.InvalidateStudioConfig(botID, req.ChatID)
+		if len(syncErrors) > 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(botengine.IPCSyncCommandsResponse{
+				Success: false, Message: strings.Join(syncErrors, "; "), Version: req.Version, Checksum: req.Checksum,
+			})
+			return
 		}
 
 		json.NewEncoder(w).Encode(botengine.IPCSyncCommandsResponse{
 			Success:   true,
 			Message:   "同步成功",
+			Version:   req.Version,
+			Checksum:  req.Checksum,
 			UserCmds:  len(req.UserCmds),
 			AdminCmds: len(req.AdminCmds),
 		})

@@ -125,6 +125,9 @@ func (h *InteractionHandler) Save(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !AuthorizeWorkspace(c, PermissionEdit) {
+		return
+	}
 	_, raw, ok := decodeInteraction(c, botID, chatID)
 	if !ok {
 		return
@@ -203,6 +206,9 @@ func (h *InteractionHandler) Publish(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !AuthorizeWorkspace(c, PermissionPublish) {
+		return
+	}
 	var req struct {
 		Note   string            `json:"note"`
 		Config interactionConfig `json:"config"`
@@ -232,7 +238,13 @@ func (h *InteractionHandler) Publish(c *gin.Context) {
 	}
 	defer tx.Rollback(context.Background())
 	_, err = tx.Exec(context.Background(), `SELECT pg_advisory_xact_lock(hashtext($1))`, botID+":"+strconv.FormatInt(chatID, 10))
-	var version int
+	var version, previousVersion int
+	if err == nil {
+		scanErr := tx.QueryRow(context.Background(), `SELECT version FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND status='published' ORDER BY version DESC LIMIT 1`, botID, chatID).Scan(&previousVersion)
+		if scanErr != nil && !errors.Is(scanErr, pgx.ErrNoRows) {
+			err = scanErr
+		}
+	}
 	if err == nil {
 		err = tx.QueryRow(context.Background(), `SELECT COALESCE(MAX(version),0)+1 FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2`, botID, chatID).Scan(&version)
 	}
@@ -252,13 +264,25 @@ func (h *InteractionHandler) Publish(c *gin.Context) {
 		return
 	}
 	Audit(c, "interaction.publish", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "version": version})
-	syncWarning := h.syncTelegramCommands(botID, chatID, req.Config.Commands)
-	c.JSON(http.StatusOK, gin.H{"version": version, "checksum": checksum, "sync_warning": syncWarning})
+	if syncErr := h.syncTelegramCommands(botID, chatID, version, checksum, req.Config.Commands); syncErr != nil {
+		if restoreErr := h.failInteractionDeployment(c.Request.Context(), botID, chatID, version, previousVersion, syncErr); restoreErr != nil {
+			Error(c, http.StatusInternalServerError, "sync failed and previous version could not be restored")
+			return
+		}
+		Audit(c, "interaction.publish.failed", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "version": version, "error": syncErr.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "worker or Telegram sync failed; previous version restored", "version": version, "deployment_status": "failed", "sync_error": syncErr.Error()})
+		return
+	}
+	if err := h.completeInteractionDeployment(c.Request.Context(), botID, chatID, version); err != nil {
+		Error(c, http.StatusInternalServerError, "interaction applied but deployment status could not be recorded")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"version": version, "checksum": checksum, "deployment_status": "applied"})
 }
 
-func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, commands []json.RawMessage) string {
+func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, version int, checksum string, commands []json.RawMessage) error {
 	if h.engine == nil {
-		return "worker sync unavailable"
+		return errors.New("worker sync unavailable")
 	}
 	var users, admins []map[string]interface{}
 	for _, raw := range commands {
@@ -295,10 +319,35 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, co
 		}
 	}
 	admins = append(append([]map[string]interface{}{}, users...), admins...)
-	if _, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{ChatID: chatID, UserCmds: users, AdminCmds: admins}); err != nil {
-		return err.Error()
+	result, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{ChatID: chatID, Version: version, Checksum: checksum, UserCmds: users, AdminCmds: admins})
+	if err != nil {
+		return err
 	}
-	return ""
+	if result.Version != version || result.Checksum != checksum {
+		return fmt.Errorf("worker acknowledged version %d checksum %s, expected version %d checksum %s", result.Version, result.Checksum, version, checksum)
+	}
+	return nil
+}
+
+func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, botID string, chatID int64, version int) error {
+	_, err := database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='applied',worker_applied_at=NOW(),telegram_synced_at=NOW(),sync_error='' WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, version)
+	return err
+}
+
+func (h *InteractionHandler) failInteractionDeployment(ctx context.Context, botID string, chatID int64, failedVersion, previousVersion int, syncErr error) error {
+	tx, err := database.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='superseded',deployment_status='failed',sync_error=$4 WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, failedVersion, syncErr.Error())
+	if err == nil && previousVersion > 0 {
+		_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='published' WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, previousVersion)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	return err
 }
 
 func (h *InteractionHandler) Versions(c *gin.Context) {
@@ -306,7 +355,7 @@ func (h *InteractionHandler) Versions(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, err := database.Pool.Query(context.Background(), `SELECT version,status,note,created_by,created_at,published_at,checksum
+	rows, err := database.Pool.Query(context.Background(), `SELECT version,status,note,created_by,created_at,published_at,checksum,deployment_status,worker_applied_at,telegram_synced_at,sync_error
 		FROM interaction_versions WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 ORDER BY version DESC`, middleware.GetTenantID(c), botID, chatID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "list interaction versions failed")
@@ -319,9 +368,10 @@ func (h *InteractionHandler) Versions(c *gin.Context) {
 		var status, note, checksum string
 		var createdBy any
 		var createdAt time.Time
-		var publishedAt *time.Time
-		if rows.Scan(&version, &status, &note, &createdBy, &createdAt, &publishedAt, &checksum) == nil {
-			items = append(items, gin.H{"version": version, "status": status, "note": note, "created_by": createdBy, "created_at": createdAt, "published_at": publishedAt, "checksum": checksum})
+		var publishedAt, workerAppliedAt, telegramSyncedAt *time.Time
+		var deploymentStatus, syncError string
+		if rows.Scan(&version, &status, &note, &createdBy, &createdAt, &publishedAt, &checksum, &deploymentStatus, &workerAppliedAt, &telegramSyncedAt, &syncError) == nil {
+			items = append(items, gin.H{"version": version, "status": status, "note": note, "created_by": createdBy, "created_at": createdAt, "published_at": publishedAt, "checksum": checksum, "deployment_status": deploymentStatus, "worker_applied_at": workerAppliedAt, "telegram_synced_at": telegramSyncedAt, "sync_error": syncError})
 		}
 	}
 	c.JSON(http.StatusOK, items)
@@ -330,6 +380,9 @@ func (h *InteractionHandler) Versions(c *gin.Context) {
 func (h *InteractionHandler) Rollback(c *gin.Context) {
 	botID, chatID, ok := interactionScope(c)
 	if !ok {
+		return
+	}
+	if !AuthorizeWorkspace(c, PermissionPublish) {
 		return
 	}
 	var req struct {
@@ -352,7 +405,13 @@ func (h *InteractionHandler) Rollback(c *gin.Context) {
 	}
 	defer tx.Rollback(c.Request.Context())
 	_, err = tx.Exec(c.Request.Context(), `SELECT pg_advisory_xact_lock(hashtext($1))`, botID+":"+strconv.FormatInt(chatID, 10))
-	var newVersion int
+	var newVersion, previousVersion int
+	if err == nil {
+		scanErr := tx.QueryRow(c.Request.Context(), `SELECT version FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND status='published' ORDER BY version DESC LIMIT 1`, botID, chatID).Scan(&previousVersion)
+		if scanErr != nil && !errors.Is(scanErr, pgx.ErrNoRows) {
+			err = scanErr
+		}
+	}
 	if err == nil {
 		err = tx.QueryRow(c.Request.Context(), `SELECT COALESCE(MAX(version),0)+1 FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2`, botID, chatID).Scan(&newVersion)
 	}
@@ -371,7 +430,20 @@ func (h *InteractionHandler) Rollback(c *gin.Context) {
 	}
 	var restored interactionConfig
 	_ = json.Unmarshal(raw, &restored)
-	syncWarning := h.syncTelegramCommands(botID, chatID, restored.Commands)
+	syncErr := h.syncTelegramCommands(botID, chatID, newVersion, checksum, restored.Commands)
+	if syncErr != nil {
+		if restoreErr := h.failInteractionDeployment(c.Request.Context(), botID, chatID, newVersion, previousVersion, syncErr); restoreErr != nil {
+			Error(c, http.StatusInternalServerError, "sync failed and previous version could not be restored")
+			return
+		}
+		Audit(c, "interaction.rollback.failed", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "source_version": req.Version, "version": newVersion, "error": syncErr.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "worker or Telegram sync failed; previous version restored", "version": newVersion, "deployment_status": "failed", "sync_error": syncErr.Error()})
+		return
+	}
+	if err := h.completeInteractionDeployment(c.Request.Context(), botID, chatID, newVersion); err != nil {
+		Error(c, http.StatusInternalServerError, "interaction applied but deployment status could not be recorded")
+		return
+	}
 	Audit(c, "interaction.rollback", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "source_version": req.Version, "version": newVersion})
-	c.JSON(http.StatusOK, gin.H{"version": newVersion, "checksum": checksum, "sync_warning": syncWarning})
+	c.JSON(http.StatusOK, gin.H{"version": newVersion, "checksum": checksum, "deployment_status": "applied"})
 }

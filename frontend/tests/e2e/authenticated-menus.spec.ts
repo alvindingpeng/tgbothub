@@ -4,7 +4,8 @@ const routes = ['/CN/bots', '/CN/groups', '/CN/skills', '/CN/commands', '/CN/aut
 
 function payload(url: string): unknown {
   if (url.includes('/auth/me')) return { id: 'e2e-user', email: 'e2e@example.com', name: 'E2E', role: 'admin', plan: 'pro' };
-  if (url.includes('/interaction')) return { config: { schema_version: 1, commands: [] }, versions: [] };
+  if (url.includes('/interaction/versions')) return [];
+  if (url.includes('/interaction')) return { schema_version: 1, bot_id: 'e2e-bot', chat_id: 1, meta: {}, commands: [], menus: [], settings: { menu_button: { type: 'commands', text: '', web_app_url: '' }, callback_ttl_hours: 24, fallback: { enabled: false, text: '' } } };
   if (url.includes('/dashboard/stats')) return { bots: 0, groups: 0, messages: 0, active_bots: 0 };
   if (url.includes('/profile/usage')) return { plan: 'pro', bots: 0, groups: 0, messages: 0 };
   if (url.includes('/rule-schemas')) return { schema_version: 1, triggers: [], conditions: [], actions: [] };
@@ -52,4 +53,30 @@ test('request failures expose request ID instead of an alert dialog', async ({ p
   page.on('dialog', dialog => { throw new Error(`unexpected dialog: ${dialog.message()}`); });
   await page.goto('/CN/bots');
   await expect(page.getByText('e2e-request-500').first()).toBeVisible();
+});
+
+test('studio shows failed worker and Telegram deployment details', async ({ page }) => {
+  await page.unroute('**/api/**');
+  await page.route('**/api/**', async route => {
+    const url = route.request().url();
+    if (url.includes('/interaction/versions')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{
+        version: 7,
+        status: 'superseded',
+        note: 'failed release',
+        created_by: 'e2e-user',
+        created_at: '2026-08-11T00:00:00Z',
+        published_at: '2026-08-11T00:00:00Z',
+        checksum: 'bad-checksum',
+        deployment_status: 'failed',
+        worker_applied_at: null,
+        telegram_synced_at: null,
+        sync_error: 'Telegram setMyCommands rejected the request',
+      }]) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(url)) });
+  });
+  await page.goto('/CN/studio/e2e-bot/1');
+  await expect(page.getByText('同步失败，已恢复旧版本')).toBeVisible();
+  await expect(page.getByText('Telegram setMyCommands rejected the request')).toBeVisible();
 });

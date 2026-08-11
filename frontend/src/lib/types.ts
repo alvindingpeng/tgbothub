@@ -671,6 +671,10 @@ export interface InteractionVersion {
   created_at: string;
   published_at: string | null;
   checksum: string;
+  deployment_status: 'pending' | 'applied' | 'failed';
+  worker_applied_at: string | null;
+  telegram_synced_at: string | null;
+  sync_error: string;
 }
 
 export interface InteractionSaveResult {

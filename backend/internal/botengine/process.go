@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -494,7 +495,7 @@ func (pm *ProcessManager) IPCSyncCommands(botID string, req IPCSyncCommandsReque
 	}
 
 	reqBody, _ := json.Marshal(req)
-	resp, err := http.Post(
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(
 		fmt.Sprintf("http://127.0.0.1:%d/ipc/sync-commands", proc.WorkerPort),
 		"application/json",
 		bytes.NewReader(reqBody),
@@ -503,10 +504,17 @@ func (pm *ProcessManager) IPCSyncCommands(botID string, req IPCSyncCommandsReque
 		return nil, fmt.Errorf("IPC 调用失败: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		return nil, fmt.Errorf("worker command sync failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
 
 	var result IPCSyncCommandsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, err
+	}
+	if !result.Success {
+		return &result, fmt.Errorf("worker command sync failed: %s", result.Message)
 	}
 	return &result, nil
 }

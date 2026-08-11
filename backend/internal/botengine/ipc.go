@@ -47,6 +47,8 @@ type IPCChatByIDResponse struct {
 // IPCSyncCommandsRequest Supervisor → Worker: 同步命令
 type IPCSyncCommandsRequest struct {
 	ChatID    int64                    `json:"chat_id"`
+	Version   int                      `json:"version"`
+	Checksum  string                   `json:"checksum"`
 	UserCmds  []map[string]interface{} `json:"user_cmds"`
 	AdminCmds []map[string]interface{} `json:"admin_cmds"`
 }
@@ -55,6 +57,8 @@ type IPCSyncCommandsRequest struct {
 type IPCSyncCommandsResponse struct {
 	Success   bool   `json:"success"`
 	Message   string `json:"message"`
+	Version   int    `json:"version"`
+	Checksum  string `json:"checksum"`
 	UserCmds  int    `json:"user_cmds"`
 	AdminCmds int    `json:"admin_cmds"`
 }

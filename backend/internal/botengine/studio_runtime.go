@@ -50,6 +50,11 @@ type studioCacheEntry struct {
 
 var studioConfigCache sync.Map
 
+// InvalidateStudioConfig makes a newly published snapshot visible immediately.
+func InvalidateStudioConfig(botID string, chatID int64) {
+	studioConfigCache.Delete(botID + ":" + strconv.FormatInt(chatID, 10))
+}
+
 type studioMenu struct {
 	ID       string              `json:"id"`
 	ParentID *string             `json:"parent_id"`

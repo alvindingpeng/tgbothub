@@ -176,6 +176,7 @@ export function useInteractionConfig(botId: string, chatId: string) {
         await load();
         await loadVersions();
       } catch (e: unknown) {
+        await loadVersions();
         setError(extractError(e));
         throw e;
       } finally {
@@ -194,6 +195,7 @@ export function useInteractionConfig(botId: string, chatId: string) {
         await load();
         await loadVersions();
       } catch (e: unknown) {
+        await loadVersions();
         setError(extractError(e));
         throw e;
       } finally {
