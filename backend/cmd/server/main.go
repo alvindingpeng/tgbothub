@@ -216,11 +216,18 @@ func main() {
 
 			// Commands (命令管理 + 按钮面板)
 			cmdHandler := handlers.NewCommandHandler(registry, engine)
+			interactionHandler := handlers.NewInteractionHandler()
 			authed.GET("/bots/:id/chats/:chatId/commands", cmdHandler.GetCommands)
 			authed.PUT("/bots/:id/chats/:chatId/commands", cmdHandler.UpdateCommands)
 			authed.POST("/bots/:id/chats/:chatId/commands/sync", cmdHandler.SyncCommands)
 			authed.GET("/bots/:id/chats/:chatId/button-panel", cmdHandler.GetButtonPanel)
 			authed.PUT("/bots/:id/chats/:chatId/button-panel", cmdHandler.UpdateButtonPanel)
+			authed.GET("/bots/:id/chats/:chatId/interaction", interactionHandler.Get)
+			authed.PUT("/bots/:id/chats/:chatId/interaction", interactionHandler.Save)
+			authed.POST("/bots/:id/chats/:chatId/interaction/validate", interactionHandler.Validate)
+			authed.POST("/bots/:id/chats/:chatId/interaction/publish", interactionHandler.Publish)
+			authed.GET("/bots/:id/chats/:chatId/interaction/versions", interactionHandler.Versions)
+			authed.POST("/bots/:id/chats/:chatId/interaction/rollback", interactionHandler.Rollback)
 
 			// Command Instances (命令多实例配置, Request 4 方案A)
 			instHandler := handlers.NewInstanceHandler(registry)

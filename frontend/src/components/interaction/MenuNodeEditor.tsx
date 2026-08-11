@@ -85,11 +85,11 @@ export default function MenuNodeEditor({ menu, menus, commands, onChange, tr }: 
   // 其余命令排在后面，便于把按钮行为与命令连接起来。
   const commandOptions = useMemo(() => {
     const inMenu = commands
-      .filter((c) => c.enabled && !c.menu_only && c.scope.in_menu)
+      .filter((c) => c.enabled && c.skill_enabled !== false && c.scope.in_menu)
       .sort((a, b) => a.order - b.order)
       .map((c) => ({ value: c.id, label: `/${c.name}` }));
     const others = commands
-      .filter((c) => c.enabled && !c.menu_only && !c.scope.in_menu)
+      .filter((c) => c.enabled && c.skill_enabled !== false && !c.scope.in_menu)
       .sort((a, b) => a.order - b.order)
       .map((c) => ({ value: c.id, label: `/${c.name}` }));
     return [...inMenu, ...others];
