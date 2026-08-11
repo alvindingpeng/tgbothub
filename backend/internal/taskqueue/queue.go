@@ -2,8 +2,10 @@ package taskqueue
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,8 +20,10 @@ type Task struct {
 }
 
 func Enqueue(ctx context.Context, db *pgxpool.Pool, botID, kind string, payload []byte) error {
-	_, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload)
-		SELECT tenant_id,id,$2,$3 FROM bots WHERE id=$1`, botID, kind, payload)
+	key := fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+":"), payload...)))
+	_, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key)
+		SELECT tenant_id,id,$2,$3,$4 FROM bots WHERE id=$1
+		ON CONFLICT (bot_id,kind,idempotency_key) WHERE idempotency_key<>'' AND status IN ('pending','running') DO NOTHING`, botID, kind, payload, key)
 	return err
 }
 
@@ -50,7 +54,7 @@ func Claim(ctx context.Context, db *pgxpool.Pool, botID, workerID string) (*Task
 }
 
 func Complete(ctx context.Context, db *pgxpool.Pool, id string) {
-	db.Exec(ctx, `UPDATE worker_tasks SET status='succeeded',locked_at=NULL,locked_by=NULL,updated_at=NOW() WHERE id=$1`, id)
+	db.Exec(ctx, `UPDATE worker_tasks SET status='succeeded',locked_at=NULL,locked_by=NULL,completed_at=NOW(),updated_at=NOW() WHERE id=$1`, id)
 }
 
 func Fail(ctx context.Context, db *pgxpool.Pool, t *Task, cause error) {
@@ -58,7 +62,8 @@ func Fail(ctx context.Context, db *pgxpool.Pool, t *Task, cause error) {
 	if t.Attempts+1 >= t.MaxAttempts {
 		status = "dead"
 	}
-	delay := time.Duration(1<<min(t.Attempts, 6)) * time.Second
+	base := time.Duration(1<<min(t.Attempts, 6)) * time.Second
+	delay := base + time.Duration(rand.Int63n(max(int64(base/4), 1)))
 	db.Exec(ctx, `UPDATE worker_tasks SET status=$2,available_at=$3,locked_at=NULL,locked_by=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, t.ID, status, time.Now().Add(delay), fmt.Sprint(cause))
 }
 

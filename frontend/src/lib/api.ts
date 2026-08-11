@@ -276,7 +276,11 @@ export const restartBot = (id: string) =>
 
 // ============ Interaction (visual command studio, P1) ============
 export const getInteraction = (botId: string, chatId: string) =>
-  api.get(`/bots/${botId}/chats/${chatId}/interaction`).then((r) => r.data);
+  api.get(`/bots/${botId}/chats/${chatId}/interaction`).then((r) => ({
+    config: r.data as InteractionConfig,
+    etag: String(r.headers.etag || '').replace(/^"|"$/g, ''),
+    version: Number(r.headers['x-interaction-version'] || 0),
+  }));
 
 export const saveInteraction = (botId: string, chatId: string, config: InteractionConfig, etag?: string) => {
   const headers: Record<string, string> = {};

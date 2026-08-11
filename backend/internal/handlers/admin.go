@@ -425,11 +425,61 @@ func (h *AdminHandler) GetSkills(c *gin.Context) {
 	for _, d := range defs {
 		d.Enabled = database.GetBoolSetting(context.Background(), "skill_enabled."+d.ID, true)
 		d.MinPlan = database.GetSetting(context.Background(), "skill_min_plan."+d.ID, defaultSkillMinPlan(d.Tier))
+		d.Name = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".name", d.Name)
+		d.NameEn = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".name_en", d.NameEn)
+		d.Description = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".description", d.Description)
+		d.DescriptionEn = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".description_en", d.DescriptionEn)
+		d.CategoryName = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".category_name", d.CategoryName)
+		d.CategoryNameEn = database.GetSetting(context.Background(), "skill_i18n."+d.ID+".category_name_en", d.CategoryNameEn)
 		result = append(result, item{
 			SkillManifest: d,
 		})
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+func (h *AdminHandler) UpdateSkillI18n(c *gin.Context) {
+	skillID := c.Param("id")
+	if _, ok := h.registry.Get(skillID); !ok {
+		Error(c, http.StatusNotFound, "技能不存在")
+		return
+	}
+	var req struct {
+		Name           string `json:"name"`
+		NameEn         string `json:"name_en"`
+		Description    string `json:"description"`
+		DescriptionEn  string `json:"description_en"`
+		CategoryName   string `json:"category_name"`
+		CategoryNameEn string `json:"category_name_en"`
+	}
+	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Name) == "" {
+		Error(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "保存失败")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	values := map[string]string{
+		"name": req.Name, "name_en": req.NameEn,
+		"description": req.Description, "description_en": req.DescriptionEn,
+		"category_name": req.CategoryName, "category_name_en": req.CategoryNameEn,
+	}
+	for field, value := range values {
+		key := "skill_i18n." + skillID + "." + field
+		if _, err = tx.Exec(c.Request.Context(), `INSERT INTO system_settings(key,value,updated_by,updated_at) VALUES($1,$2,$3,NOW()) ON CONFLICT(key) DO UPDATE SET value=$2,updated_by=$3,updated_at=NOW()`, key, strings.TrimSpace(value), middleware.GetUserID(c)); err != nil {
+			Error(c, http.StatusInternalServerError, "保存失败")
+			return
+		}
+	}
+	if err = tx.Commit(c.Request.Context()); err != nil {
+		Error(c, http.StatusInternalServerError, "保存失败")
+		return
+	}
+	Audit(c, "admin.skill.i18n.update", "skill", skillID, nil)
+	OKMessage(c, "技能文案已更新")
 }
 
 // UpdateSkillCommand 更新技能命令级配置（说明/用法/示例/富文本开关）

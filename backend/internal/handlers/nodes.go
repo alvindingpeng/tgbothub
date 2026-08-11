@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,12 +14,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/opsalerts"
 )
 
-type NodeHandler struct{}
+type NodeHandler struct{ engine *botengine.Engine }
 
-func NewNodeHandler() *NodeHandler { return &NodeHandler{} }
+func NewNodeHandler(engine *botengine.Engine) *NodeHandler { return &NodeHandler{engine: engine} }
 
 type nodeHeartbeat struct {
 	NodeID       string  `json:"node_id"`
@@ -154,6 +158,242 @@ func (h *NodeHandler) Update(c *gin.Context) {
 		return
 	}
 	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) Delete(c *gin.Context) {
+	id := c.Param("id")
+	if id == "local" {
+		Error(c, http.StatusBadRequest, "local node cannot be deleted")
+		return
+	}
+	var bots int
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT COUNT(*) FROM bots WHERE node_id=$1`, id).Scan(&bots); err != nil {
+		Error(c, http.StatusInternalServerError, "query node failed")
+		return
+	}
+	if bots > 0 {
+		Error(c, http.StatusConflict, "migrate bots before deleting this node")
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `DELETE FROM nodes WHERE id=$1`, id)
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, http.StatusNotFound, "node not found")
+		return
+	}
+	Audit(c, "admin.node.delete", "node", id, nil)
+	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) SetDefault(c *gin.Context) {
+	id := c.Param("id")
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "set default node failed")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	if _, err = tx.Exec(c.Request.Context(), `UPDATE nodes SET is_default=false`); err == nil {
+		commandTag, updateErr := tx.Exec(c.Request.Context(), `UPDATE nodes SET is_default=true,updated_at=NOW() WHERE id=$1`, id)
+		err = updateErr
+		if err == nil && commandTag.RowsAffected() != 1 {
+			err = fmt.Errorf("node not found")
+		}
+	}
+	if err != nil || tx.Commit(c.Request.Context()) != nil {
+		Error(c, http.StatusNotFound, "node not found")
+		return
+	}
+	Audit(c, "admin.node.default", "node", id, nil)
+	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) Reorder(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids" binding:"required"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid node order")
+		return
+	}
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "reorder nodes failed")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	for order, id := range req.IDs {
+		if id == "local" {
+			continue
+		}
+		if _, err = tx.Exec(c.Request.Context(), `UPDATE nodes SET order_index=$2,updated_at=NOW() WHERE id=$1`, id, order); err != nil {
+			Error(c, http.StatusInternalServerError, "reorder nodes failed")
+			return
+		}
+	}
+	if err = tx.Commit(c.Request.Context()); err != nil {
+		Error(c, http.StatusInternalServerError, "reorder nodes failed")
+		return
+	}
+	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) AddWireGuardPeer(c *gin.Context) {
+	var req struct {
+		PublicKey string `json:"public_key" binding:"required"`
+		Endpoint  string `json:"endpoint"`
+		NodeIP    string `json:"node_ip"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid WireGuard peer")
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE nodes SET wg_enabled=true,wg_public_key=$2,wg_endpoint=$3,wg_internal_ip=$4,updated_at=NOW() WHERE id=$1`, c.Param("id"), strings.TrimSpace(req.PublicKey), strings.TrimSpace(req.Endpoint), strings.TrimSpace(req.NodeIP))
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, http.StatusNotFound, "node not found")
+		return
+	}
+	Audit(c, "admin.node.wireguard.update", "node", c.Param("id"), nil)
+	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) RemoveWireGuardPeer(c *gin.Context) {
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE nodes SET wg_enabled=false,wg_public_key='',wg_endpoint='',wg_internal_ip='',updated_at=NOW() WHERE id=$1`, c.Param("id"))
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, http.StatusNotFound, "node not found")
+		return
+	}
+	Audit(c, "admin.node.wireguard.remove", "node", c.Param("id"), nil)
+	OKMessage(c, "ok")
+}
+
+func (h *NodeHandler) MigrateBot(c *gin.Context) {
+	var req struct {
+		NodeID string `json:"node_id" binding:"required"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid target node")
+		return
+	}
+	var status string
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT status FROM nodes WHERE id=$1`, req.NodeID).Scan(&status); err != nil {
+		Error(c, http.StatusNotFound, "target node not found")
+		return
+	}
+	if status == "draining" || status == "offline" {
+		Error(c, http.StatusConflict, "target node is unavailable")
+		return
+	}
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "migration failed")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+	var sourceNode, token string
+	if err = tx.QueryRow(c.Request.Context(), `SELECT COALESCE(node_id,'local'),token_enc FROM bots WHERE id=$1 FOR UPDATE`, c.Param("botId")).Scan(&sourceNode, &token); err != nil {
+		Error(c, http.StatusNotFound, "bot not found")
+		return
+	}
+	if sourceNode == req.NodeID {
+		Error(c, http.StatusConflict, "bot is already assigned to target node")
+		return
+	}
+	migrationID := uuid.NewString()
+	if _, err = tx.Exec(c.Request.Context(), `INSERT INTO bot_migrations(id,bot_id,source_node_id,target_node_id,status,created_by) VALUES($1,$2,$3,$4,'starting_target',$5)`, migrationID, c.Param("botId"), sourceNode, req.NodeID, middleware.GetUserID(c)); err != nil {
+		Error(c, http.StatusConflict, "bot already has an active migration")
+		return
+	}
+	if _, err = tx.Exec(c.Request.Context(), `UPDATE bots SET node_id=$2,updated_at=NOW() WHERE id=$1`, c.Param("botId"), req.NodeID); err != nil {
+		Error(c, http.StatusInternalServerError, "migration failed")
+		return
+	}
+	if err = tx.Commit(c.Request.Context()); err != nil {
+		Error(c, http.StatusInternalServerError, "migration failed")
+		return
+	}
+	if sourceNode == "local" {
+		h.engine.StopBot(c.Param("botId"))
+	}
+	if req.NodeID == "local" {
+		if err = h.engine.StartBot(c.Param("botId"), token); err != nil {
+			_, _ = database.Pool.Exec(context.Background(), `UPDATE bots SET node_id=$2,updated_at=NOW() WHERE id=$1`, c.Param("botId"), sourceNode)
+			_, _ = database.Pool.Exec(context.Background(), `UPDATE bot_migrations SET status='failed',error=$2,completed_at=NOW(),updated_at=NOW() WHERE id=$1`, migrationID, err.Error())
+			Error(c, http.StatusBadGateway, "target worker failed to start")
+			return
+		}
+	}
+	_, _ = database.Pool.Exec(context.Background(), `UPDATE bot_migrations SET status='succeeded',completed_at=NOW(),updated_at=NOW() WHERE id=$1`, migrationID)
+	Audit(c, "admin.bot.migrate", "bot", c.Param("botId"), map[string]interface{}{"node_id": req.NodeID})
+	c.JSON(http.StatusAccepted, gin.H{"message": "migration completed", "migration_id": migrationID, "status": "succeeded"})
+}
+
+func (h *NodeHandler) Migration(c *gin.Context) {
+	var out struct {
+		ID, BotID, SourceNodeID, TargetNodeID, Status, Error string
+		CreatedAt, UpdatedAt                                 time.Time
+		CompletedAt                                          *time.Time
+	}
+	err := database.Pool.QueryRow(c.Request.Context(), `SELECT id,bot_id,source_node_id,target_node_id,status,error,created_at,updated_at,completed_at FROM bot_migrations WHERE id=$1`, c.Param("id")).Scan(&out.ID, &out.BotID, &out.SourceNodeID, &out.TargetNodeID, &out.Status, &out.Error, &out.CreatedAt, &out.UpdatedAt, &out.CompletedAt)
+	if err != nil {
+		Error(c, http.StatusNotFound, "migration not found")
+		return
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *NodeHandler) MonitorAlerts(c *gin.Context) {
+	h.refreshLocal()
+	deadNodes := make([]gin.H, 0)
+	rows, err := database.Pool.Query(c.Request.Context(), `SELECT id,name,status,last_heartbeat FROM nodes WHERE status IN ('offline','draining') ORDER BY last_heartbeat NULLS FIRST`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var id, name, status string
+			var heartbeat *time.Time
+			if rows.Scan(&id, &name, &status, &heartbeat) == nil {
+				deadNodes = append(deadNodes, gin.H{"id": id, "name": name, "status": status, "last_heartbeat": heartbeat})
+			}
+		}
+	}
+	downBots := make([]gin.H, 0)
+	botRows, err := database.Pool.Query(c.Request.Context(), `SELECT id,username,COALESCE(node_id,'local'),status FROM bots WHERE status IN ('error','stopped') ORDER BY updated_at DESC LIMIT 100`)
+	if err == nil {
+		defer botRows.Close()
+		for botRows.Next() {
+			var id, username, nodeID, status string
+			if botRows.Scan(&id, &username, &nodeID, &status) == nil {
+				downBots = append(downBots, gin.H{"bot_id": id, "username": username, "node_id": nodeID, "status": status})
+			}
+		}
+	}
+	alerts := make([]gin.H, 0)
+	alertRows, err := database.Pool.Query(c.Request.Context(), `SELECT source,MAX(created_at),COUNT(*) FROM ops_alerts GROUP BY source ORDER BY MAX(created_at) DESC LIMIT 50`)
+	if err == nil {
+		defer alertRows.Close()
+		for alertRows.Next() {
+			var key string
+			var last time.Time
+			var count int64
+			if alertRows.Scan(&key, &last, &count) == nil {
+				alerts = append(alerts, gin.H{"key": key, "last_sent": last, "count": count})
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"dead_nodes": deadNodes, "down_bots": downBots, "alerts": alerts})
+}
+
+func (h *NodeHandler) TestMonitorAlert(c *gin.Context) {
+	id := uuid.NewString()
+	tenantID := middleware.GetTenantID(c)
+	detail := map[string]interface{}{"requested_by": middleware.GetUserID(c), "test": true}
+	raw, _ := json.Marshal(detail)
+	if _, err := database.Pool.Exec(c.Request.Context(), `INSERT INTO ops_alerts(id,tenant_id,severity,source,title,detail,dedupe_key) VALUES($1,$2,'warning','monitor.test','Test alert',$3,$4)`, id, tenantID, raw, "monitor-test-"+id); err != nil {
+		Error(c, http.StatusInternalServerError, "create test alert failed")
+		return
+	}
+	opsalerts.Notify(database.Pool, id, tenantID, "warning", "Test alert", "monitor.test", detail)
+	Audit(c, "admin.monitor.test", "monitor", "system", nil)
+	c.JSON(http.StatusOK, gin.H{"message": "test alert queued", "alert_id": id})
 }
 
 func (h *NodeHandler) Bots(c *gin.Context) {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -206,6 +207,26 @@ func (h *CollaborationHandler) UpdateAlert(c *gin.Context) {
 	OKMessage(c, "ok")
 }
 
+func (h *CollaborationHandler) MuteAlert(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionOperate) {
+		return
+	}
+	var req struct {
+		Minutes int `json:"minutes" binding:"required,min=1,max=10080"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid mute duration")
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE ops_alerts SET muted_until=NOW()+($3::text||' minutes')::interval WHERE id=$1 AND tenant_id=$2`, c.Param("id"), middleware.GetTenantID(c), req.Minutes)
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, http.StatusNotFound, "alert not found")
+		return
+	}
+	Audit(c, "ops.alert.mute", "ops_alert", c.Param("id"), map[string]interface{}{"minutes": req.Minutes})
+	OKMessage(c, "ok")
+}
+
 func (h *CollaborationHandler) CreateAlertChannel(c *gin.Context) {
 	if !AuthorizeWorkspace(c, PermissionAdmin) {
 		return
@@ -249,11 +270,16 @@ func (h *CollaborationHandler) CreateAlert(c *gin.Context) {
 	}
 	id := uuid.NewString()
 	raw, _ := json.Marshal(req.Detail)
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO ops_alerts(id,tenant_id,severity,source,title,detail) VALUES($1,$2,$3,$4,$5,$6)`, id, middleware.GetTenantID(c), req.Severity, req.Source, req.Title, raw)
+	dedupeKey := fmt.Sprintf("%x", sha256.Sum256([]byte(req.Source+"\x00"+req.Title)))
+	err := database.Pool.QueryRow(context.Background(), `INSERT INTO ops_alerts(id,tenant_id,severity,source,title,detail,dedupe_key)
+		VALUES($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT(tenant_id,dedupe_key) WHERE dedupe_key<>'' AND status IN ('open','acknowledged')
+		DO UPDATE SET severity=EXCLUDED.severity,detail=EXCLUDED.detail,occurrence_count=ops_alerts.occurrence_count+1,last_seen_at=NOW()
+		RETURNING id`, id, middleware.GetTenantID(c), req.Severity, req.Source, req.Title, raw, dedupeKey).Scan(&id)
 	if err != nil {
 		Error(c, 500, "create alert failed")
 		return
 	}
-	opsalerts.Notify(database.Pool, middleware.GetTenantID(c), req.Severity, req.Title, req.Source, req.Detail)
+	opsalerts.Notify(database.Pool, id, middleware.GetTenantID(c), req.Severity, req.Title, req.Source, req.Detail)
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }

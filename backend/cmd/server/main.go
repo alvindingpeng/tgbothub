@@ -135,7 +135,7 @@ func main() {
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Workspace-ID"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization", "X-Workspace-ID", "If-Match", "X-Locale"},
 		AllowCredentials: true,
 	}))
 
@@ -163,7 +163,7 @@ func main() {
 			engine.HandleHeartbeat(req)
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		})
-		nodeHandler := handlers.NewNodeHandler()
+		nodeHandler := handlers.NewNodeHandler(engine)
 		api.POST("/internal/nodes/register", nodeHandler.Register)
 		api.POST("/internal/nodes/:id/heartbeat", nodeHandler.Heartbeat)
 
@@ -196,6 +196,7 @@ func main() {
 			authed.GET("/dashboard/activity", dashHandler.RecentActivity)
 			authed.GET("/dashboard/trend", dashHandler.MessageTrend)
 			authed.GET("/dashboard/bots", dashHandler.BotStatus)
+			authed.GET("/rule-schemas", handlers.RuleSchemas)
 
 			// Bots
 			authed.GET("/bots", botHandler.List)
@@ -216,7 +217,7 @@ func main() {
 
 			// Commands (命令管理 + 按钮面板)
 			cmdHandler := handlers.NewCommandHandler(registry, engine)
-			interactionHandler := handlers.NewInteractionHandler()
+			interactionHandler := handlers.NewInteractionHandler(engine)
 			authed.GET("/bots/:id/chats/:chatId/commands", cmdHandler.GetCommands)
 			authed.PUT("/bots/:id/chats/:chatId/commands", cmdHandler.UpdateCommands)
 			authed.POST("/bots/:id/chats/:chatId/commands/sync", cmdHandler.SyncCommands)
@@ -269,6 +270,7 @@ func main() {
 			authed.POST("/automations/:id/approvals", collaborationHandler.RequestApproval)
 			authed.PUT("/automation-approvals/:approvalId", collaborationHandler.ReviewApproval)
 			authed.PUT("/ops/alerts/:id", collaborationHandler.UpdateAlert)
+			authed.PUT("/ops/alerts/:id/mute", collaborationHandler.MuteAlert)
 			authed.POST("/ops/alert-channels", collaborationHandler.CreateAlertChannel)
 			authed.POST("/ops/alerts", collaborationHandler.CreateAlert)
 			authed.POST("/marketplace/packages", marketplaceHandler.Submit)
@@ -336,9 +338,18 @@ func main() {
 			admin.POST("/nodes", nodeHandler.Create)
 			admin.GET("/nodes/:id", nodeHandler.Get)
 			admin.PUT("/nodes/:id", nodeHandler.Update)
+			admin.DELETE("/nodes/:id", nodeHandler.Delete)
 			admin.GET("/nodes/:id/bots", nodeHandler.Bots)
+			admin.POST("/bots/:botId/migrate", nodeHandler.MigrateBot)
+			admin.GET("/migrations/:id", nodeHandler.Migration)
+			admin.POST("/nodes/:id/set-default", nodeHandler.SetDefault)
+			admin.POST("/node-order", nodeHandler.Reorder)
 			admin.GET("/wireguard", nodeHandler.WireGuard)
 			admin.GET("/nodes/:id/wireguard", nodeHandler.NodeWireGuard)
+			admin.POST("/nodes/:id/wireguard", nodeHandler.AddWireGuardPeer)
+			admin.DELETE("/nodes/:id/wireguard", nodeHandler.RemoveWireGuardPeer)
+			admin.GET("/monitor/alerts", nodeHandler.MonitorAlerts)
+			admin.POST("/monitor/test", nodeHandler.TestMonitorAlert)
 			admin.GET("/users", adminHandler.GetUsers)
 			admin.DELETE("/users/:id", adminHandler.DeleteUser)
 			admin.PUT("/users/:id/role", adminHandler.UpdateUserRole)
@@ -351,6 +362,7 @@ func main() {
 			admin.PUT("/settings", adminHandler.UpdateSettings)
 			admin.GET("/skills", adminHandler.GetSkills)
 			admin.PUT("/skills/:id", adminHandler.UpdateSkill)
+			admin.PUT("/skills/:id/i18n", adminHandler.UpdateSkillI18n)
 			admin.PUT("/skills/:id/commands/:cmd", adminHandler.UpdateSkillCommand)
 			admin.PUT("/plan-features", planHandler.UpdatePlanFeatures)
 			admin.GET("/payment/configs", planHandler.GetPaymentConfigs)

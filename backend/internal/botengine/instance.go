@@ -96,6 +96,9 @@ func (i *Instance) RegisterHandlers() {
 			return nil
 		}
 		log.Printf("🔧 命令 /menu chat_id=%d", msg.Chat.ID)
+		if i.showStudioMenu(msg.Chat.ID) {
+			return nil
+		}
 		return i.showButtonPanel(msg.Chat.ID)
 	})
 }
@@ -110,6 +113,10 @@ func (i *Instance) registerSkillCommands() {
 		skillID := cmd.SkillID
 		i.Bot.Handle("/"+cmd.Name, func(c telebot.Context) error {
 			msg := c.Message()
+			if msg != nil && i.executeStudioCommand(msg) {
+				i.logMessage(msg, "executed", msg.Text, "studio")
+				return nil
+			}
 			log.Printf("🔧 命令 /%s 被调用 chat_id=%d bot_id=%s admin_only=%v", cmdName, msg.Chat.ID, botID, adminOnly)
 			if msg != nil && msg.Chat != nil {
 				isGroup := msg.Chat.Type == telebot.ChatGroup || msg.Chat.Type == telebot.ChatSuperGroup
@@ -198,6 +205,10 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 		return
 	}
 	i.ensureChatRegistered(msg)
+	if i.executeStudioCommand(msg) {
+		i.logMessage(msg, "executed", msg.Text, "studio")
+		return
+	}
 	skData := i.sortedEnabledSkills(msg.Chat.ID)
 	ctx := i.buildSkillContext(msg, msg.Chat.ID)
 	log.Printf("📨 chat_id=%d 启用技能数=%d", msg.Chat.ID, len(skData))
@@ -406,6 +417,10 @@ func eventUser(u *telebot.User) map[string]interface{} {
 
 func (i *Instance) processCallback(cb *telebot.Callback) {
 	if cb.Message == nil || cb.Message.Chat == nil {
+		return
+	}
+	if i.handleStudioCallback(cb) {
+		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{})
 		return
 	}
 

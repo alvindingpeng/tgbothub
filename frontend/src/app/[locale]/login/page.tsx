@@ -56,8 +56,8 @@ export default function LoginPage() {
             </svg>
           </div>
           <h1 className="text-4xl font-bold text-white mb-4">TelegramBotHub</h1>
-          <p className="text-lg text-white/80 mb-2">{t('brandTagline')}</p>
-          <p className="text-sm text-white/60">{t('brandSubline')}</p>
+          <p className="text-lg text-white mb-2">{t('brandTagline')}</p>
+          <p className="text-sm text-white/90">{t('brandSubline')}</p>
         </div>
       </div>
 

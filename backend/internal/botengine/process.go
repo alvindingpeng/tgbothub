@@ -349,6 +349,7 @@ func (pm *ProcessManager) MonitorLoop() {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
+		pm.reconcileAssignments()
 		pm.mu.RLock()
 		var timedOut []*BotProcess
 		for _, proc := range pm.processes {
@@ -373,8 +374,12 @@ func (pm *ProcessManager) MonitorLoop() {
 
 // StartAll 启动所有活跃的 Bot
 func (pm *ProcessManager) StartAll() error {
+	nodeID := os.Getenv("TBH_NODE_ID")
+	if nodeID == "" {
+		nodeID = "local"
+	}
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT id, token_enc FROM bots WHERE status = 'active'`)
+		`SELECT id, token_enc FROM bots WHERE status='active' AND COALESCE(node_id,'local')=$1`, nodeID)
 	if err != nil {
 		return fmt.Errorf("查询 bots 失败: %w", err)
 	}
@@ -403,6 +408,43 @@ func (pm *ProcessManager) StartAll() error {
 
 	log.Printf("✅ 已启动 %d 个 bot 子进程", len(bots))
 	return nil
+}
+
+func (pm *ProcessManager) reconcileAssignments() {
+	nodeID := os.Getenv("TBH_NODE_ID")
+	if nodeID == "" {
+		nodeID = "local"
+	}
+	rows, err := database.Pool.Query(context.Background(), `SELECT id,token_enc FROM bots WHERE status='active' AND COALESCE(node_id,'local')=$1`, nodeID)
+	if err != nil {
+		return
+	}
+	assigned := map[string]string{}
+	for rows.Next() {
+		var id, token string
+		if rows.Scan(&id, &token) == nil {
+			assigned[id] = token
+		}
+	}
+	rows.Close()
+	pm.mu.RLock()
+	running := make([]string, 0, len(pm.processes))
+	for id := range pm.processes {
+		running = append(running, id)
+	}
+	pm.mu.RUnlock()
+	for _, id := range running {
+		if _, ok := assigned[id]; !ok {
+			pm.StopBot(id)
+		}
+	}
+	for id, token := range assigned {
+		if !pm.IsOnline(id) {
+			if err := pm.StartBot(id, token); err != nil {
+				log.Printf("assignment start failed bot=%s node=%s: %v", id, nodeID, err)
+			}
+		}
+	}
 }
 
 // StopAll 停止所有子进程
@@ -510,8 +552,8 @@ func postTelegramWebhook(url string, payload map[string]interface{}) {
 		return
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
-	log.Printf("🌐 Telegram Webhook API %s -> %s", url, string(respBody))
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	log.Printf("Telegram Webhook API status=%d response=%s", resp.StatusCode, string(respBody))
 }
 
 func loadWebhookConfig() (bool, string, string) {

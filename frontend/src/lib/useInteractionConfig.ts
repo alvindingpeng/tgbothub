@@ -60,7 +60,9 @@ export function useInteractionConfig(botId: string, chatId: string) {
     setLoading(true);
     setError(null);
     try {
-      const cfg: InteractionConfig = await getInteraction(botId, chatId);
+      const loaded = await getInteraction(botId, chatId);
+      const cfg: InteractionConfig = loaded.config;
+      setEtag(loaded.etag);
 
       // 兼容旧数据：menu_button.type 可能为空串（早期版本未默认）。归一化为 default，
       // 否则校验/发布会报 MENU_BUTTON_TYPE_INVALID，且编辑器无高亮选中。

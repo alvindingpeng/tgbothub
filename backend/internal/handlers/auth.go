@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
@@ -34,6 +36,8 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Error(c, http.StatusForbidden, "邀请码无效")
 		return
 	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Name = strings.TrimSpace(req.Name)
 
 	// 检查邮箱是否已存在
 	var exists bool
@@ -55,24 +59,44 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	// 用户、个人工作区和 owner 成员关系必须原子创建，避免注册失败后留下可登录的孤儿账号。
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "创建用户失败")
+		return
+	}
+	defer tx.Rollback(c.Request.Context())
+
 	// 创建用户（默认 role=user, plan=free）
 	var user models.User
-	err = database.Pool.QueryRow(context.Background(),
+	err = tx.QueryRow(c.Request.Context(),
 		`INSERT INTO users (email, password_hash, name) VALUES ($1, $2, $3)
 		 RETURNING id, email, name, role, plan, plan_expires_at, created_at, updated_at`,
 		req.Email, string(hash), req.Name).
 		Scan(&user.ID, &user.Email, &user.Name, &user.Role, &user.Plan, &user.PlanExpiresAt, &user.CreatedAt, &user.UpdatedAt)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建用户失败: " + err.Error()})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			Error(c, http.StatusConflict, "该邮箱已注册")
+			return
+		}
+		Error(c, http.StatusInternalServerError, "创建用户失败")
 		return
 	}
-	if _, err = database.Pool.Exec(context.Background(), `
-		INSERT INTO tenants (id, name, plan) VALUES ($1, $2, $3)
-		ON CONFLICT (id) DO NOTHING;
-		INSERT INTO workspace_members (tenant_id, user_id, role)
-		VALUES ($1, $1, 'owner') ON CONFLICT DO NOTHING`,
+	if _, err = tx.Exec(c.Request.Context(),
+		`INSERT INTO tenants (id, name, plan) VALUES ($1, $2, $3)`,
 		user.ID, user.Name, user.Plan); err != nil {
 		Error(c, http.StatusInternalServerError, "创建个人工作区失败")
+		return
+	}
+	if _, err = tx.Exec(c.Request.Context(),
+		`INSERT INTO workspace_members (tenant_id, user_id, role) VALUES ($1, $1, 'owner')`,
+		user.ID); err != nil {
+		Error(c, http.StatusInternalServerError, "创建个人工作区失败")
+		return
+	}
+	if err = tx.Commit(c.Request.Context()); err != nil {
+		Error(c, http.StatusInternalServerError, "创建用户失败")
 		return
 	}
 
@@ -94,6 +118,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 
 	if !allowLoginAttempt(c, req.Email) {
 		Error(c, http.StatusTooManyRequests, "登录尝试过于频繁，请稍后再试")

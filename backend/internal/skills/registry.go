@@ -36,18 +36,21 @@ type ConfigOption struct {
 type ParamSchema = ConfigField
 
 type SkillManifest struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Description  string        `json:"description"`
-	Category     string        `json:"category"`
-	CategoryName string        `json:"category_name"`
-	Icon         string        `json:"icon"`
-	Tier         string        `json:"tier"`
-	Enabled      bool          `json:"enabled,omitempty"`
-	MinPlan      string        `json:"min_plan,omitempty"`
-	Version      string        `json:"version"`
-	ConfigSchema []ConfigField `json:"config_schema"`
-	Commands     []CommandMeta `json:"commands_meta"`
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	NameEn         string        `json:"name_en,omitempty"`
+	Description    string        `json:"description"`
+	DescriptionEn  string        `json:"description_en,omitempty"`
+	Category       string        `json:"category"`
+	CategoryName   string        `json:"category_name"`
+	CategoryNameEn string        `json:"category_name_en,omitempty"`
+	Icon           string        `json:"icon"`
+	Tier           string        `json:"tier"`
+	Enabled        bool          `json:"enabled,omitempty"`
+	MinPlan        string        `json:"min_plan,omitempty"`
+	Version        string        `json:"version"`
+	ConfigSchema   []ConfigField `json:"config_schema"`
+	Commands       []CommandMeta `json:"commands_meta"`
 }
 
 // CommandMeta 命令元信息（用于前端展示）

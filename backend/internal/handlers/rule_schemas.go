@@ -1,0 +1,57 @@
+package handlers
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+// RuleSchemas returns the metadata used by both automation and Studio editors.
+// Keep action types aligned with ruleengine.Engine.executeAction.
+func RuleSchemas(c *gin.Context) {
+	param := func(key, kind, zh, en string, required bool) gin.H {
+		return gin.H{"key": key, "type": kind, "label_zh": zh, "label_en": en, "required": required}
+	}
+	action := func(kind, zh, en string, params ...gin.H) gin.H {
+		return gin.H{"type": kind, "category": "general", "label_zh": zh, "label_en": en,
+			"desc_zh": zh, "desc_en": en, "requires_sender": false, "requires_chat": true, "params": params}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"version": 1,
+		"triggers": []gin.H{
+			{"type": "message", "order": 10, "label_zh": "收到消息", "label_en": "Message received", "desc_zh": "收到群消息时", "desc_en": "When a group message is received", "has_source_message": true, "requires_chat_binding": true},
+			{"type": "member_join", "order": 20, "label_zh": "成员加入", "label_en": "Member joined", "desc_zh": "新成员加入时", "desc_en": "When a member joins", "has_source_message": false, "requires_chat_binding": true},
+			{"type": "member_leave", "order": 30, "label_zh": "成员离开", "label_en": "Member left", "desc_zh": "成员离开时", "desc_en": "When a member leaves", "has_source_message": false, "requires_chat_binding": true},
+			{"type": "scheduled", "order": 40, "label_zh": "定时触发", "label_en": "Scheduled", "desc_zh": "按计划触发", "desc_en": "Triggered on schedule", "has_source_message": false, "requires_chat_binding": true},
+		},
+		"fields": []gin.H{
+			{"value": "text", "label_zh": "消息文本", "label_en": "Message text"},
+			{"value": "caption", "label_zh": "媒体说明", "label_en": "Caption"},
+			{"value": "username", "label_zh": "用户名", "label_en": "Username"},
+			{"value": "user_id", "label_zh": "用户 ID", "label_en": "User ID"},
+			{"value": "first_name", "label_zh": "名字", "label_en": "First name"},
+			{"value": "last_name", "label_zh": "姓氏", "label_en": "Last name"},
+			{"value": "message_type", "label_zh": "消息类型", "label_en": "Message type"},
+		},
+		"operators": []gin.H{
+			{"value": "contains", "label_zh": "包含", "label_en": "Contains", "needs_value": true},
+			{"value": "equals", "label_zh": "等于", "label_en": "Equals", "needs_value": true},
+			{"value": "regex", "label_zh": "正则匹配", "label_en": "Regex", "needs_value": true},
+			{"value": "starts_with", "label_zh": "开头为", "label_en": "Starts with", "needs_value": true},
+			{"value": "ends_with", "label_zh": "结尾为", "label_en": "Ends with", "needs_value": true},
+			{"value": "is_empty", "label_zh": "为空", "label_en": "Is empty", "needs_value": false},
+			{"value": "is_not_empty", "label_zh": "不为空", "label_en": "Is not empty", "needs_value": false},
+		},
+		"actions": []gin.H{
+			action("delete_message", "删除消息", "Delete message"),
+			action("reply", "回复消息", "Reply", param("text", "textarea", "回复内容", "Reply text", true)),
+			action("mute", "禁言用户", "Mute user", param("duration", "text", "时长", "Duration", false)),
+			action("kick", "移出用户", "Kick user"),
+			action("ban", "封禁用户", "Ban user"),
+			action("warn", "警告用户", "Warn user"),
+			action("send_to_chat", "发送到群组", "Send to chat", param("text", "textarea", "消息内容", "Message text", true)),
+			action("forward", "转发消息", "Forward message", param("target_chat", "text", "目标群组", "Target chat", true)),
+			action("webhook", "调用 Webhook", "Call webhook", param("url", "text", "URL", "URL", true), param("body_template", "textarea", "请求体", "Request body", false)),
+		},
+	})
+}

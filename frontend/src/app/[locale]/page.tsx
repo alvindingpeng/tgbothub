@@ -175,7 +175,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
           <div className="relative">
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#F8FAFC] shadow-xl shadow-slate-200/70">
-              <div className="flex items-center justify-between border-b border-slate-200 bg-[#229ED9] px-4 py-3 text-white">
+              <div className="flex items-center justify-between border-b border-slate-200 bg-[#12618C] px-4 py-3 text-white">
                 <div>
                   <div className="text-sm font-semibold">{t('demo.groupName')}</div>
                   <div className="mt-0.5 text-xs text-white/80">{t('demo.memberStatus')}</div>
@@ -190,7 +190,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 {demoMessages.map((msg, i) => {
                   if (msg.type === 'system') {
                     return (
-                      <div key={i} className="text-center text-[11px] text-slate-400">
+                      <div key={i} className="text-center text-[11px] text-slate-600">
                         {msg.text}
                       </div>
                     );
@@ -216,7 +216,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                   );
                 })}
 
-                <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-400">
+                <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-slate-600">
                   <CalendarCheck className="h-3.5 w-3.5 text-emerald-500" />
                   {t('demo.footer')}
                 </div>
@@ -391,7 +391,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
         </div>
 
         <div className="mt-8 grid gap-4 lg:grid-cols-2">
-          <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-[#2563EB]">
                 <Code2 className="h-5 w-5" />
@@ -401,7 +401,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 <p className="text-xs text-slate-500">{t('developer.apiSubtitle')}</p>
               </div>
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-[12.5px] leading-6 text-slate-100">
+            <pre tabIndex={0} className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-[12.5px] leading-6 text-slate-100">
               {API_SNIPPET}
             </pre>
             <ul className="mt-4 space-y-2">
@@ -414,7 +414,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
             </ul>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 text-[#8B5CF6]">
                 <Webhook className="h-5 w-5" />
@@ -424,7 +424,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
                 <p className="text-xs text-slate-500">{t('developer.webhookSubtitle')}</p>
               </div>
             </div>
-            <pre className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-[12.5px] leading-6 text-slate-100">
+            <pre tabIndex={0} className="overflow-x-auto rounded-lg bg-slate-950 p-4 text-[12.5px] leading-6 text-slate-100">
               {WEBHOOK_SNIPPET}
             </pre>
             <ul className="mt-4 space-y-2">
@@ -524,7 +524,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
             <h2 className="mt-3 text-3xl font-bold text-slate-950">{t('diff.heading')}</h2>
             <p className="mt-3 text-sm leading-7 text-slate-600">{t('diff.desc')}</p>
           </div>
-          <div className="mt-8 overflow-x-auto">
+          <div className="mt-8 max-w-full overflow-x-auto" tabIndex={0} aria-label={t('diff.heading')}>
             <table className="w-full min-w-[680px] border-collapse text-sm">
               <thead>
                 <tr>
