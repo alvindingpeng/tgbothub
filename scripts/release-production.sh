@@ -10,7 +10,14 @@ install -m 0755 "$artifact_dir/server" "$release/opt/server"
 install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
 cp -a "$artifact_dir/migrations" "$release/opt/"
 cp -a "$artifact_dir/frontend/." "$release/www/"
-(cd "$release/www" && npm ci --omit=dev --legacy-peer-deps)
+if [ ! -d "$release/www/node_modules" ]; then
+  if [ -n "$previous" ] && cmp -s "$release/www/package-lock.json" "$previous/www/package-lock.json" && [ -d "$previous/www/node_modules" ]; then
+    cp -al "$previous/www/node_modules" "$release/www/node_modules"
+  else
+    echo "artifact does not contain production node_modules and no lock-identical previous runtime exists" >&2
+    exit 1
+  fi
+fi
 (cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && ./server --migrate-only)
 (cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
 canary_pid=$!
