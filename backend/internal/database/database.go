@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,15 @@ var Pool *pgxpool.Pool
 var Redis *redis.Client
 
 var migrationFilename = regexp.MustCompile(`^(\d{3})_.+\.sql$`)
+
+func migrationChecksums(sql []byte) (string, []string) {
+	normalized := bytes.ReplaceAll(sql, []byte("\r\n"), []byte("\n"))
+	canonicalDigest := sha256.Sum256(normalized)
+	canonical := hex.EncodeToString(canonicalDigest[:])
+	legacyCRLF := bytes.ReplaceAll(normalized, []byte("\n"), []byte("\r\n"))
+	legacyDigest := sha256.Sum256(legacyCRLF)
+	return canonical, []string{hex.EncodeToString(legacyDigest[:])}
+}
 
 func validateMigrationFiles(files []string, migrationDir string) error {
 	seen := map[int]string{}
@@ -143,8 +153,7 @@ func Migrate(databaseURL string) error {
 		if err != nil {
 			return fmt.Errorf("读取 %s 失败: %w", filename, err)
 		}
-		digest := sha256.Sum256(sql)
-		checksum := hex.EncodeToString(digest[:])
+		checksum, compatibleChecksums := migrationChecksums(sql)
 		var applied bool
 		var storedChecksum string
 		if err := Pool.QueryRow(context.Background(),
@@ -157,7 +166,16 @@ func Migrate(databaseURL string) error {
 			if storedChecksum == "" {
 				_, _ = Pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum=$2 WHERE filename=$1`, filename, checksum)
 			} else if storedChecksum != checksum {
-				return fmt.Errorf("applied migration %s was modified", filename)
+				compatible := false
+				for _, legacy := range compatibleChecksums {
+					compatible = compatible || storedChecksum == legacy
+				}
+				if !compatible {
+					return fmt.Errorf("applied migration %s was modified", filename)
+				}
+				if _, err := Pool.Exec(context.Background(), `UPDATE schema_migrations SET checksum=$2 WHERE filename=$1`, filename, checksum); err != nil {
+					return fmt.Errorf("normalize migration checksum %s: %w", filename, err)
+				}
 			}
 			continue
 		}

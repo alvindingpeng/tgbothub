@@ -1,11 +1,27 @@
 package database
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"sort"
 	"testing"
 )
+
+func TestMigrationChecksumsNormalizeLineEndings(t *testing.T) {
+	lf := []byte("CREATE TABLE demo (id int);\nSELECT 1;\n")
+	crlf := []byte("CREATE TABLE demo (id int);\r\nSELECT 1;\r\n")
+	lfChecksum, _ := migrationChecksums(lf)
+	crlfChecksum, compatible := migrationChecksums(crlf)
+	if lfChecksum != crlfChecksum {
+		t.Fatalf("line endings changed canonical checksum: %s != %s", lfChecksum, crlfChecksum)
+	}
+	legacy := sha256.Sum256(crlf)
+	if len(compatible) != 1 || compatible[0] != hex.EncodeToString(legacy[:]) {
+		t.Fatalf("legacy CRLF checksum was not preserved: %#v", compatible)
+	}
+}
 
 func migrationFixture(t *testing.T, names ...string) (string, []string) {
 	t.Helper()
