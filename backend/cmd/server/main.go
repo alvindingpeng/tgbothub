@@ -386,6 +386,8 @@ func main() {
 			admin.PUT("/nodes/:id", nodeHandler.Update)
 			admin.DELETE("/nodes/:id", nodeHandler.Delete)
 			admin.GET("/nodes/:id/bots", nodeHandler.Bots)
+			admin.GET("/tasks/dead", nodeHandler.DeadTasks)
+			admin.POST("/tasks/:id/replay", nodeHandler.ReplayTask)
 			admin.POST("/bots/:botId/migrate", nodeHandler.MigrateBot)
 			admin.GET("/migrations/:id", nodeHandler.Migration)
 			admin.POST("/nodes/:id/set-default", nodeHandler.SetDefault)

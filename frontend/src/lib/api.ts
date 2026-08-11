@@ -190,12 +190,12 @@ export const getRuleSchemas = () =>
 export const adminGetNodes = () =>
   api.get('/admin/nodes').then((r) => r.data);
 
-export const adminCreateNode = (name: string, capacity: number, wireguard = false) =>
-  api.post('/admin/nodes', { name, capacity, wireguard }).then((r) => r.data);
+export const adminCreateNode = (name: string, capacity: number, wireguard = false, region = '', labels: Record<string, string> = {}) =>
+  api.post('/admin/nodes', { name, capacity, wireguard, region, labels }).then((r) => r.data);
 
 export const adminUpdateNode = (
   id: string,
-  body: { name?: string; capacity?: number; draining?: boolean; address?: string },
+  body: { name?: string; capacity?: number; draining?: boolean; address?: string; region?: string; labels?: Record<string, string>; scheduling_enabled?: boolean },
 ) => api.put(`/admin/nodes/${id}`, body).then((r) => r.data);
 
 export const adminGetNodeBots = (id: string) =>
@@ -206,6 +206,15 @@ export const adminGetNode = (id: string) =>
 
 export const adminMigrateBot = (botId: string, nodeId: string) =>
   api.post(`/admin/bots/${botId}/migrate`, { node_id: nodeId }).then((r) => r.data);
+
+export const adminScheduleBot = (botId: string, region = '', requiredLabels: Record<string, string> = {}) =>
+  api.post(`/admin/bots/${botId}/migrate`, { region, required_labels: requiredLabels }).then((r) => r.data);
+
+export const adminGetDeadTasks = () =>
+  api.get('/admin/tasks/dead').then((r) => r.data);
+
+export const adminReplayDeadTask = (id: string) =>
+  api.post(`/admin/tasks/${id}/replay`).then((r) => r.data);
 
 export const adminDeleteNode = (id: string) =>
   api.delete(`/admin/nodes/${id}`).then((r) => r.data);

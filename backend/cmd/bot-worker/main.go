@@ -183,7 +183,7 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 				continue
 			}
 			inst.Bot.ProcessUpdate(update)
-			taskqueue.Complete(context.Background(), database.Pool, task.ID)
+			taskqueue.Complete(context.Background(), database.Pool, task)
 		}
 	}
 }

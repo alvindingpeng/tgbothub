@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -16,6 +18,32 @@ import (
 
 var Pool *pgxpool.Pool
 var Redis *redis.Client
+
+var migrationFilename = regexp.MustCompile(`^(\d{3})_.+\.sql$`)
+
+func validateMigrationFiles(files []string, migrationDir string) error {
+	seen := map[int]string{}
+	for _, file := range files {
+		name := filepath.Base(file)
+		match := migrationFilename.FindStringSubmatch(name)
+		if match == nil {
+			return fmt.Errorf("invalid migration filename %s", name)
+		}
+		version, _ := strconv.Atoi(match[1])
+		// Versions before 025 are legacy and include duplicate numbers. New migrations are strict.
+		if version < 25 {
+			continue
+		}
+		if previous, ok := seen[version]; ok {
+			return fmt.Errorf("duplicate migration version %03d: %s and %s", version, previous, name)
+		}
+		seen[version] = name
+		if _, err := os.Stat(filepath.Join(migrationDir, "down", strings.TrimSuffix(name, ".sql")+".down.sql")); err != nil {
+			return fmt.Errorf("migration %s has no down script", name)
+		}
+	}
+	return nil
+}
 
 // Connect 连接 PostgreSQL
 func Connect(databaseURL string) error {
@@ -105,6 +133,9 @@ func Migrate(databaseURL string) error {
 		return fmt.Errorf("读取迁移文件失败: %w", err)
 	}
 	sort.Strings(files)
+	if err := validateMigrationFiles(files, migrationDir); err != nil {
+		return err
+	}
 
 	for _, file := range files {
 		filename := filepath.Base(file)

@@ -18,6 +18,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/opsalerts"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 )
 
 type NodeHandler struct{ engine *botengine.Engine }
@@ -25,28 +26,30 @@ type NodeHandler struct{ engine *botengine.Engine }
 func NewNodeHandler(engine *botengine.Engine) *NodeHandler { return &NodeHandler{engine: engine} }
 
 type nodeHeartbeat struct {
-	NodeID       string  `json:"node_id"`
-	Address      string  `json:"address"`
-	CPUPercent   float32 `json:"cpu_percent"`
-	MemPercent   float32 `json:"mem_percent"`
-	MemUsedMB    int64   `json:"mem_used_mb"`
-	MemTotalMB   int64   `json:"mem_total_mb"`
-	Load1        float32 `json:"load1"`
-	WorkerCount  int     `json:"worker_count"`
-	Version      string  `json:"version"`
-	WGPublicKey  string  `json:"wg_public_key"`
-	WGInternalIP string  `json:"wg_internal_ip"`
-	WGEndpoint   string  `json:"wg_endpoint"`
+	NodeID       string            `json:"node_id"`
+	Address      string            `json:"address"`
+	CPUPercent   float32           `json:"cpu_percent"`
+	MemPercent   float32           `json:"mem_percent"`
+	MemUsedMB    int64             `json:"mem_used_mb"`
+	MemTotalMB   int64             `json:"mem_total_mb"`
+	Load1        float32           `json:"load1"`
+	WorkerCount  int               `json:"worker_count"`
+	Version      string            `json:"version"`
+	WGPublicKey  string            `json:"wg_public_key"`
+	WGInternalIP string            `json:"wg_internal_ip"`
+	WGEndpoint   string            `json:"wg_endpoint"`
+	Region       string            `json:"region"`
+	Labels       map[string]string `json:"labels"`
 }
 
 func (h *NodeHandler) refreshLocal() {
-	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),updated_at=NOW(),worker_count=(SELECT COUNT(*) FROM bots WHERE status='active' AND COALESCE(node_id,'local')='local') WHERE id='local'`)
+	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),lease_expires_at=NOW()+INTERVAL '90 seconds',updated_at=NOW(),worker_count=(SELECT COUNT(*) FROM bots WHERE status='active' AND COALESCE(node_id,'local')='local') WHERE id='local'`)
 	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='offline' WHERE id<>'local' AND last_heartbeat<NOW()-INTERVAL '2 minutes' AND status<>'draining'`)
 }
 
 func (h *NodeHandler) List(c *gin.Context) {
 	h.refreshLocal()
-	rows, err := database.Pool.Query(context.Background(), `SELECT n.id,n.name,n.address,n.status,n.capacity,n.cpu_percent,n.mem_percent,n.mem_used_mb,n.mem_total_mb,n.load1,n.worker_count,n.worker_count,n.worker_count,n.version,n.last_heartbeat,n.created_at,n.is_default,n.order_index,n.wg_enabled,n.wg_public_key,n.wg_internal_ip,n.wg_endpoint FROM nodes n ORDER BY CASE WHEN id='local' THEN 0 ELSE 1 END,is_default DESC,order_index,created_at`)
+	rows, err := database.Pool.Query(context.Background(), `SELECT n.id,n.name,n.address,n.status,n.capacity,n.cpu_percent,n.mem_percent,n.mem_used_mb,n.mem_total_mb,n.load1,n.worker_count,n.worker_count,n.worker_count,n.version,n.last_heartbeat,n.created_at,n.is_default,n.order_index,n.wg_enabled,n.wg_public_key,n.wg_internal_ip,n.wg_endpoint,n.region,n.labels,n.scheduling_enabled,n.drain_started_at,n.lease_expires_at,n.fencing_token FROM nodes n ORDER BY CASE WHEN id='local' THEN 0 ELSE 1 END,is_default DESC,order_index,created_at`)
 	if err != nil {
 		Error(c, 500, "query nodes failed")
 		return
@@ -54,14 +57,16 @@ func (h *NodeHandler) List(c *gin.Context) {
 	defer rows.Close()
 	out := make([]gin.H, 0)
 	for rows.Next() {
-		var id, name, address, status, version, wgKey, wgIP, wgEndpoint string
+		var id, name, address, status, version, wgKey, wgIP, wgEndpoint, region string
+		var labels json.RawMessage
 		var capacity, workers, running, total, order int
 		var cpu, mem, load float32
 		var memUsed, memTotal int64
-		var heartbeat, created *time.Time
-		var def, wg bool
-		if rows.Scan(&id, &name, &address, &status, &capacity, &cpu, &mem, &memUsed, &memTotal, &load, &workers, &running, &total, &version, &heartbeat, &created, &def, &order, &wg, &wgKey, &wgIP, &wgEndpoint) == nil {
-			out = append(out, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": running, "total_workers": total, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint})
+		var heartbeat, created, drainStartedAt, leaseExpiresAt *time.Time
+		var def, wg, schedulingEnabled bool
+		var fencingToken int64
+		if rows.Scan(&id, &name, &address, &status, &capacity, &cpu, &mem, &memUsed, &memTotal, &load, &workers, &running, &total, &version, &heartbeat, &created, &def, &order, &wg, &wgKey, &wgIP, &wgEndpoint, &region, &labels, &schedulingEnabled, &drainStartedAt, &leaseExpiresAt, &fencingToken) == nil {
+			out = append(out, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": running, "total_workers": total, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
 		}
 	}
 	c.JSON(http.StatusOK, out)
@@ -69,7 +74,7 @@ func (h *NodeHandler) List(c *gin.Context) {
 
 func (h *NodeHandler) Get(c *gin.Context) {
 	h.refreshLocal()
-	rows, err := database.Pool.Query(context.Background(), `SELECT id,name,address,status,capacity,cpu_percent,mem_percent,mem_used_mb,mem_total_mb,load1,worker_count,version,last_heartbeat,created_at,is_default,order_index,wg_enabled,wg_public_key,wg_internal_ip,wg_endpoint FROM nodes WHERE id=$1`, c.Param("id"))
+	rows, err := database.Pool.Query(context.Background(), `SELECT id,name,address,status,capacity,cpu_percent,mem_percent,mem_used_mb,mem_total_mb,load1,worker_count,version,last_heartbeat,created_at,is_default,order_index,wg_enabled,wg_public_key,wg_internal_ip,wg_endpoint,region,labels,scheduling_enabled,drain_started_at,lease_expires_at,fencing_token FROM nodes WHERE id=$1`, c.Param("id"))
 	if err != nil {
 		Error(c, 404, "node not found")
 		return
@@ -79,24 +84,28 @@ func (h *NodeHandler) Get(c *gin.Context) {
 		Error(c, 404, "node not found")
 		return
 	}
-	var id, name, address, status, version, wgKey, wgIP, wgEndpoint string
+	var id, name, address, status, version, wgKey, wgIP, wgEndpoint, region string
+	var labels json.RawMessage
 	var capacity, workers, order int
 	var cpu, mem, load float32
 	var memUsed, memTotal int64
-	var heartbeat, created *time.Time
-	var def, wg bool
-	if rows.Scan(&id, &name, &address, &status, &capacity, &cpu, &mem, &memUsed, &memTotal, &load, &workers, &version, &heartbeat, &created, &def, &order, &wg, &wgKey, &wgIP, &wgEndpoint) != nil {
+	var heartbeat, created, drainStartedAt, leaseExpiresAt *time.Time
+	var def, wg, schedulingEnabled bool
+	var fencingToken int64
+	if rows.Scan(&id, &name, &address, &status, &capacity, &cpu, &mem, &memUsed, &memTotal, &load, &workers, &version, &heartbeat, &created, &def, &order, &wg, &wgKey, &wgIP, &wgEndpoint, &region, &labels, &schedulingEnabled, &drainStartedAt, &leaseExpiresAt, &fencingToken) != nil {
 		Error(c, 500, "read node failed")
 		return
 	}
-	c.JSON(200, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": workers, "total_workers": workers, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint})
+	c.JSON(200, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": workers, "total_workers": workers, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
 }
 
 func (h *NodeHandler) Create(c *gin.Context) {
 	var req struct {
-		Name      string `json:"name" binding:"required"`
-		Capacity  int    `json:"capacity"`
-		WireGuard bool   `json:"wireguard"`
+		Name      string            `json:"name" binding:"required"`
+		Capacity  int               `json:"capacity"`
+		WireGuard bool              `json:"wireguard"`
+		Region    string            `json:"region"`
+		Labels    map[string]string `json:"labels"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		Error(c, 400, "invalid node")
@@ -110,7 +119,11 @@ func (h *NodeHandler) Create(c *gin.Context) {
 	_, _ = rand.Read(b)
 	token := hex.EncodeToString(b)
 	sum := sha256.Sum256([]byte(token))
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO nodes(id,name,token_hash,status,capacity,wg_enabled,order_index) VALUES($1,$2,$3,'offline',$4,$5,(SELECT COALESCE(MAX(order_index),-1)+1 FROM nodes WHERE id<>'local'))`, id, req.Name, hex.EncodeToString(sum[:]), req.Capacity, req.WireGuard)
+	if req.Labels == nil {
+		req.Labels = map[string]string{}
+	}
+	labels, _ := json.Marshal(req.Labels)
+	_, err := database.Pool.Exec(context.Background(), `INSERT INTO nodes(id,name,token_hash,status,capacity,wg_enabled,region,labels,order_index) VALUES($1,$2,$3,'offline',$4,$5,$6,$7,(SELECT COALESCE(MAX(order_index),-1)+1 FROM nodes WHERE id<>'local'))`, id, req.Name, hex.EncodeToString(sum[:]), req.Capacity, req.WireGuard, strings.TrimSpace(req.Region), string(labels))
 	if err != nil {
 		Error(c, 500, "create node failed")
 		return
@@ -133,26 +146,38 @@ func (h *NodeHandler) Heartbeat(c *gin.Context) {
 		token = strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 	}
 	sum := sha256.Sum256([]byte(token))
-	tag, err := database.Pool.Exec(context.Background(), `UPDATE nodes SET address=COALESCE(NULLIF($3,''),address),status=CASE WHEN status='draining' THEN status ELSE 'online' END,cpu_percent=$4,mem_percent=$5,mem_used_mb=$6,mem_total_mb=$7,load1=$8,worker_count=$9,version=$10,last_heartbeat=NOW(),updated_at=NOW(),wg_public_key=COALESCE(NULLIF($11,''),wg_public_key),wg_internal_ip=COALESCE(NULLIF($12,''),wg_internal_ip),wg_endpoint=COALESCE(NULLIF($13,''),wg_endpoint) WHERE id=$1 AND token_hash=$2`, id, hex.EncodeToString(sum[:]), req.Address, req.CPUPercent, req.MemPercent, req.MemUsedMB, req.MemTotalMB, req.Load1, req.WorkerCount, req.Version, req.WGPublicKey, req.WGInternalIP, req.WGEndpoint)
-	if err != nil || tag.RowsAffected() != 1 {
+	if req.Labels == nil {
+		req.Labels = map[string]string{}
+	}
+	labels, _ := json.Marshal(req.Labels)
+	var fencingToken int64
+	err := database.Pool.QueryRow(context.Background(), `UPDATE nodes SET address=COALESCE(NULLIF($3,''),address),status=CASE WHEN status='draining' THEN status ELSE 'online' END,cpu_percent=$4,mem_percent=$5,mem_used_mb=$6,mem_total_mb=$7,load1=$8,worker_count=$9,version=$10,last_heartbeat=NOW(),updated_at=NOW(),wg_public_key=COALESCE(NULLIF($11,''),wg_public_key),wg_internal_ip=COALESCE(NULLIF($12,''),wg_internal_ip),wg_endpoint=COALESCE(NULLIF($13,''),wg_endpoint),region=COALESCE(NULLIF($14,''),region),labels=CASE WHEN $15::jsonb='{}'::jsonb THEN labels ELSE $15::jsonb END,fencing_token=CASE WHEN lease_expires_at IS NULL OR lease_expires_at<NOW() THEN fencing_token+1 ELSE fencing_token END,lease_expires_at=NOW()+INTERVAL '90 seconds' WHERE id=$1 AND token_hash=$2 RETURNING fencing_token`, id, hex.EncodeToString(sum[:]), req.Address, req.CPUPercent, req.MemPercent, req.MemUsedMB, req.MemTotalMB, req.Load1, req.WorkerCount, req.Version, req.WGPublicKey, req.WGInternalIP, req.WGEndpoint, strings.TrimSpace(req.Region), string(labels)).Scan(&fencingToken)
+	if err != nil {
 		Error(c, 401, "invalid node token")
 		return
 	}
-	c.JSON(200, gin.H{"ok": true})
+	c.JSON(200, gin.H{"ok": true, "fencing_token": fencingToken, "lease_seconds": 90})
 }
 
 func (h *NodeHandler) Update(c *gin.Context) {
 	var req struct {
-		Name     *string `json:"name"`
-		Address  *string `json:"address"`
-		Capacity *int    `json:"capacity"`
-		Draining *bool   `json:"draining"`
+		Name              *string           `json:"name"`
+		Address           *string           `json:"address"`
+		Capacity          *int              `json:"capacity"`
+		Draining          *bool             `json:"draining"`
+		Region            *string           `json:"region"`
+		Labels            map[string]string `json:"labels"`
+		SchedulingEnabled *bool             `json:"scheduling_enabled"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		Error(c, 400, "invalid node")
 		return
 	}
-	_, err := database.Pool.Exec(context.Background(), `UPDATE nodes SET name=COALESCE($2,name),address=COALESCE($3,address),capacity=COALESCE($4,capacity),status=CASE WHEN $5::boolean IS NULL THEN status WHEN $5 THEN 'draining' ELSE 'online' END,updated_at=NOW() WHERE id=$1`, c.Param("id"), req.Name, req.Address, req.Capacity, req.Draining)
+	if req.Labels == nil {
+		req.Labels = map[string]string{}
+	}
+	labels, _ := json.Marshal(req.Labels)
+	_, err := database.Pool.Exec(context.Background(), `UPDATE nodes SET name=COALESCE($2,name),address=COALESCE($3,address),capacity=COALESCE($4,capacity),status=CASE WHEN $5::boolean IS NULL THEN status WHEN $5 THEN 'draining' ELSE 'online' END,drain_started_at=CASE WHEN $5::boolean IS NULL THEN drain_started_at WHEN $5 THEN NOW() ELSE NULL END,region=COALESCE($6,region),labels=CASE WHEN $7::jsonb='{}'::jsonb THEN labels ELSE $7::jsonb END,scheduling_enabled=COALESCE($8,scheduling_enabled),updated_at=NOW() WHERE id=$1`, c.Param("id"), req.Name, req.Address, req.Capacity, req.Draining, req.Region, string(labels), req.SchedulingEnabled)
 	if err != nil {
 		Error(c, 500, "update node failed")
 		return
@@ -268,14 +293,33 @@ func (h *NodeHandler) RemoveWireGuardPeer(c *gin.Context) {
 
 func (h *NodeHandler) MigrateBot(c *gin.Context) {
 	var req struct {
-		NodeID string `json:"node_id" binding:"required"`
+		NodeID         string            `json:"node_id"`
+		Region         string            `json:"region"`
+		RequiredLabels map[string]string `json:"required_labels"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		Error(c, http.StatusBadRequest, "invalid target node")
 		return
 	}
+	if req.NodeID == "" {
+		labels, _ := json.Marshal(req.RequiredLabels)
+		if len(labels) == 0 || string(labels) == "null" {
+			labels = []byte("{}")
+		}
+		err := database.Pool.QueryRow(c.Request.Context(), `SELECT id FROM nodes
+			WHERE status='online' AND scheduling_enabled AND worker_count<capacity
+			AND (id='local' OR lease_expires_at>NOW())
+			AND cpu_percent<85 AND mem_percent<90
+			AND ($1='' OR region=$1) AND labels @> $2::jsonb
+			ORDER BY (worker_count::double precision/GREATEST(capacity,1))*0.5+(cpu_percent/100.0)*0.3+(mem_percent/100.0)*0.2 ASC,is_default DESC,order_index ASC
+			LIMIT 1`, strings.TrimSpace(req.Region), string(labels)).Scan(&req.NodeID)
+		if err != nil {
+			Error(c, http.StatusConflict, "no healthy node satisfies capacity and placement constraints")
+			return
+		}
+	}
 	var status string
-	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT status FROM nodes WHERE id=$1`, req.NodeID).Scan(&status); err != nil {
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT status FROM nodes WHERE id=$1 AND (id='local' OR lease_expires_at>NOW())`, req.NodeID).Scan(&status); err != nil {
 		Error(c, http.StatusNotFound, "target node not found")
 		return
 	}
@@ -323,8 +367,8 @@ func (h *NodeHandler) MigrateBot(c *gin.Context) {
 		}
 	}
 	_, _ = database.Pool.Exec(context.Background(), `UPDATE bot_migrations SET status='succeeded',completed_at=NOW(),updated_at=NOW() WHERE id=$1`, migrationID)
-	Audit(c, "admin.bot.migrate", "bot", c.Param("botId"), map[string]interface{}{"node_id": req.NodeID})
-	c.JSON(http.StatusAccepted, gin.H{"message": "migration completed", "migration_id": migrationID, "status": "succeeded"})
+	Audit(c, "admin.bot.migrate", "bot", c.Param("botId"), map[string]interface{}{"node_id": req.NodeID, "region": req.Region, "required_labels": req.RequiredLabels})
+	c.JSON(http.StatusAccepted, gin.H{"message": "migration completed", "migration_id": migrationID, "status": "succeeded", "selected_node_id": req.NodeID})
 }
 
 func (h *NodeHandler) Migration(c *gin.Context) {
@@ -380,6 +424,40 @@ func (h *NodeHandler) MonitorAlerts(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"dead_nodes": deadNodes, "down_bots": downBots, "alerts": alerts})
+}
+
+func (h *NodeHandler) DeadTasks(c *gin.Context) {
+	rows, err := database.Pool.Query(c.Request.Context(), `SELECT id,bot_id,kind,payload,attempts,max_attempts,last_error,created_at,updated_at FROM worker_tasks WHERE tenant_id=$1 AND status='dead' ORDER BY updated_at DESC LIMIT 100`, middleware.GetTenantID(c))
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "query dead tasks failed")
+		return
+	}
+	defer rows.Close()
+	items := make([]gin.H, 0)
+	for rows.Next() {
+		var id, botID, kind, lastError string
+		var payload json.RawMessage
+		var attempts, maxAttempts int
+		var createdAt, updatedAt time.Time
+		if rows.Scan(&id, &botID, &kind, &payload, &attempts, &maxAttempts, &lastError, &createdAt, &updatedAt) == nil {
+			items = append(items, gin.H{"id": id, "bot_id": botID, "kind": kind, "payload": payload, "attempts": attempts, "max_attempts": maxAttempts, "last_error": lastError, "created_at": createdAt, "updated_at": updatedAt})
+		}
+	}
+	c.JSON(http.StatusOK, items)
+}
+
+func (h *NodeHandler) ReplayTask(c *gin.Context) {
+	ok, err := taskqueue.ReplayDead(c.Request.Context(), database.Pool, middleware.GetTenantID(c), c.Param("id"))
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "replay task failed")
+		return
+	}
+	if !ok {
+		Error(c, http.StatusConflict, "task is not dead or does not exist")
+		return
+	}
+	Audit(c, "admin.task.replay", "worker_task", c.Param("id"), nil)
+	c.JSON(http.StatusAccepted, gin.H{"id": c.Param("id"), "status": "pending"})
 }
 
 func (h *NodeHandler) TestMonitorAlert(c *gin.Context) {

@@ -48,9 +48,10 @@ jobs:
           JWT_SECRET: ci-only-secret
           ENCRYPTION_KEY: 01234567890123456789012345678901
         run: |
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/029_control_plane_scheduling.down.sql
           psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/028_interaction_deployment_status.down.sql
           psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/027_debug_observability_marketplace.down.sql
           psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/026_team_collaboration.down.sql
           psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/025_commercial_billing.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -c "DELETE FROM schema_migrations WHERE filename IN ('025_commercial_billing.sql','026_team_collaboration.sql','027_debug_observability_marketplace.sql','028_interaction_deployment_status.sql');"
+          psql -h 127.0.0.1 -U tbh -d telegrambothub -c "DELETE FROM schema_migrations WHERE filename IN ('025_commercial_billing.sql','026_team_collaboration.sql','027_debug_observability_marketplace.sql','028_interaction_deployment_status.sql','029_control_plane_scheduling.sql');"
           go run ./cmd/server --migrate-only
