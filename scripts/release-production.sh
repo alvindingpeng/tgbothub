@@ -27,6 +27,14 @@ kill "$canary_pid" 2>/dev/null || true
 test "$ready" = 1
 ln -sfn "$release" "$root/current.new"
 mv -Tf "$root/current.new" "$root/current"
+install -d /etc/systemd/system/telegrambothub-frontend.service.d
+cat >/etc/systemd/system/telegrambothub-frontend.service.d/listen.conf <<'EOF'
+[Service]
+Environment=HOSTNAME=
+ExecStart=
+ExecStart=/usr/bin/npm start -- --hostname 127.0.0.1
+EOF
+systemctl daemon-reload
 systemctl restart telegrambothub telegrambothub-frontend
 sleep 5
 if ! curl -fsS http://127.0.0.1:8080/health >/dev/null; then

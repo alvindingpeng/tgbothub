@@ -423,7 +423,11 @@ func main() {
 
 	// 启动 HTTP 服务（支持优雅关闭）
 	port := cfg.Port
-	srv := &http.Server{Addr: ":" + port, Handler: r}
+	bindAddress := strings.TrimSpace(os.Getenv("TBH_BIND_ADDRESS"))
+	if bindAddress == "" {
+		bindAddress = "127.0.0.1"
+	}
+	srv := &http.Server{Addr: bindAddress + ":" + port, Handler: r}
 	log.Printf("🚀 服务启动中 :%s", port)
 	log.Printf("📊 API 地址: http://localhost:%s/api", port)
 	log.Printf("💡 健康检查: http://localhost:%s/health", port)
