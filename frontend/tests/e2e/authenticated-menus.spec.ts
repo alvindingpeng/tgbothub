@@ -88,3 +88,35 @@ test('automation exposes the Studio validation lab', async ({ page }) => {
   await expect(page.getByText(/Sanitized samples|样本脱敏/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Run regression|运行样本回归/ })).toBeVisible();
 });
+
+test('global command palette supports keyboard search and navigation', async ({ page }) => {
+  await page.goto('/CN/bots');
+  await page.keyboard.press('Control+K');
+  const search = page.getByRole('textbox', { name: /搜索页面和功能|Search pages and features/ });
+  await expect(search).toBeFocused();
+  await search.fill('Studio');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/CN\/automation$/);
+});
+
+test('guided setup uses real account milestones', async ({ page }) => {
+  await page.goto('/CN/bots');
+  await expect(page.getByRole('region', { name: /首次使用引导|Getting started/ })).toBeVisible();
+  await expect(page.getByText('0/5')).toBeVisible();
+});
+
+test('notification centre exposes a complete empty state', async ({ page }) => {
+  await page.goto('/CN/bots');
+  await page.getByRole('button', { name: /^通知|^Notifications/ }).click();
+  await expect(page.getByText(/暂无通知|You are all caught up/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /刷新|Refresh/ })).toBeVisible();
+});
+
+test('mobile shell uses a dismissible navigation drawer', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-chrome', 'mobile-only interaction');
+  await page.goto('/CN/bots');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.locator('aside:visible')).toBeVisible();
+  await page.getByRole('button', { name: 'Close menu', exact: true }).click();
+  await expect(page.locator('aside:visible')).toHaveCount(0);
+});

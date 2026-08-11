@@ -51,7 +51,7 @@ const adminNavSection = {
   items: [{ icon: Shield, key: 'admin', href: '/admin' }],
 } as const;
 
-export default function Sidebar() {
+export default function Sidebar({ className, onNavigate }: { className?: string; onNavigate?: () => void }) {
   const t = useTranslations('nav');
   const pathname = usePathname();
   const router = useRouter();
@@ -90,7 +90,7 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className="w-60 flex-shrink-0 flex flex-col border-r border-border bg-card">
+    <aside className={cn('w-60 flex-shrink-0 flex flex-col border-r border-border bg-card', className)}>
       <div className="h-16 flex items-center gap-2.5 px-5 border-b border-border">
         <div
           className="w-8 h-8 rounded-lg flex items-center justify-center text-white"
@@ -182,6 +182,7 @@ export default function Sidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={onNavigate}
                   className={cn(
                     'flex items-center gap-3 px-5 py-2.5 text-sm nav-item',
                     isActive
@@ -208,6 +209,7 @@ export default function Sidebar() {
                 <Link
                   key={item.href}
                   href={item.href}
+                  onClick={onNavigate}
                   className={cn(
                     'flex items-center gap-3 px-5 py-2.5 text-sm nav-item',
                     isActive

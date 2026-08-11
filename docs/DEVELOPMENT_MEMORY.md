@@ -140,9 +140,10 @@ TelegramBotHub is a multi-tenant Telegram bot control plane: workspace/RBAC, bot
 
 ## Product experience and operations
 
-- [ ] Guided onboarding: bot → group → template → test → publish.
-- [ ] Global search, command palette, favourites, bulk operations and saved filters.
-- [ ] Background task centre and unified in-app/Telegram/email notifications.
+- [x] Guided onboarding driven by real bot, group, automation, event-sample and enabled-state milestones.
+- [ ] Global search, command palette, favourites, bulk operations and saved filters (keyboard command palette shipped; global entity search and saved items remain).
+- [ ] Background task centre and unified in-app/Telegram/email notifications (responsive in-app notification centre shipped; task aggregation and external channels remain).
+- [x] Responsive authenticated shell with a mobile navigation drawer and compact top-bar actions.
 - [ ] Split oversized admin, automation and settings pages by business domain.
 - [ ] Per-tenant/bot/node health score, Telegram rate-limit metrics and backlog latency.
 - [ ] Alert grouping, suppression, escalation, on-call rotation and safe remediation.
