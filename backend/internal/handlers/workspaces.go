@@ -70,7 +70,7 @@ func (h *WorkspaceHandler) Members(c *gin.Context) {
 	if !AuthorizeWorkspace(c, PermissionView) {
 		return
 	}
-	rows, err := database.Pool.Query(context.Background(), `SELECT u.id,u.email,u.name,wm.role,wm.created_at FROM workspace_members wm JOIN users u ON u.id=wm.user_id WHERE wm.tenant_id=$1 ORDER BY wm.created_at`, middleware.GetTenantID(c))
+	rows, err := database.Pool.Query(context.Background(), `SELECT u.id,u.email,u.name,wm.role,COALESCE(wm.can_edit,FALSE),COALESCE(wm.can_publish,FALSE),wm.created_at FROM workspace_members wm JOIN users u ON u.id=wm.user_id WHERE wm.tenant_id=$1 ORDER BY wm.created_at`, middleware.GetTenantID(c))
 	if err != nil {
 		Error(c, 500, "query failed")
 		return
@@ -79,9 +79,10 @@ func (h *WorkspaceHandler) Members(c *gin.Context) {
 	items := make([]gin.H, 0)
 	for rows.Next() {
 		var id, email, name, role string
+		var canEdit, canPublish bool
 		var created time.Time
-		if rows.Scan(&id, &email, &name, &role, &created) == nil {
-			items = append(items, gin.H{"id": id, "email": email, "name": name, "role": role, "created_at": created})
+		if rows.Scan(&id, &email, &name, &role, &canEdit, &canPublish, &created) == nil {
+			items = append(items, gin.H{"id": id, "email": email, "name": name, "role": role, "can_edit": canEdit, "can_publish": canPublish, "created_at": created})
 		}
 	}
 	c.JSON(200, items)
@@ -92,8 +93,10 @@ func (h *WorkspaceHandler) AddMember(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Email string `json:"email" binding:"required,email"`
-		Role  string `json:"role" binding:"required"`
+		Email      string `json:"email" binding:"required,email"`
+		Role       string `json:"role" binding:"required"`
+		CanEdit    *bool  `json:"can_edit"`
+		CanPublish *bool  `json:"can_publish"`
 	}
 	if c.ShouldBindJSON(&req) != nil || !workspaceAllows(req.Role, PermissionView) || req.Role == "owner" {
 		Error(c, 400, "invalid member")
@@ -104,7 +107,14 @@ func (h *WorkspaceHandler) AddMember(c *gin.Context) {
 		Error(c, 404, "user not found")
 		return
 	}
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO workspace_members(tenant_id,user_id,role,invited_by) VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,user_id) DO UPDATE SET role=EXCLUDED.role`, middleware.GetTenantID(c), userID, req.Role, middleware.GetUserID(c))
+	canEdit, canPublish := req.Role == "admin" || req.Role == "operator", req.Role == "admin"
+	if req.CanEdit != nil {
+		canEdit = *req.CanEdit
+	}
+	if req.CanPublish != nil {
+		canPublish = *req.CanPublish
+	}
+	_, err := database.Pool.Exec(context.Background(), `INSERT INTO workspace_members(tenant_id,user_id,role,invited_by,can_edit,can_publish) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(tenant_id,user_id) DO UPDATE SET role=EXCLUDED.role,can_edit=EXCLUDED.can_edit,can_publish=EXCLUDED.can_publish`, middleware.GetTenantID(c), userID, req.Role, middleware.GetUserID(c), canEdit, canPublish)
 	if err != nil {
 		Error(c, 500, "save failed")
 		return

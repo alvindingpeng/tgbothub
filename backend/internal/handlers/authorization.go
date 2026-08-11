@@ -13,6 +13,8 @@ const (
 	PermissionView    = "view"
 	PermissionOperate = "operate"
 	PermissionAdmin   = "admin"
+	PermissionEdit    = "edit"
+	PermissionPublish = "publish"
 )
 
 func workspaceAllows(role, permission string) bool {
@@ -22,6 +24,20 @@ func workspaceAllows(role, permission string) bool {
 }
 
 func AuthorizeWorkspace(c *gin.Context, permission string) bool {
+	if permission == PermissionEdit || permission == PermissionPublish {
+		column := "can_edit"
+		if permission == PermissionPublish {
+			column = "can_publish"
+		}
+		var allowed bool
+		q := `SELECT COALESCE(` + column + `,FALSE) FROM workspace_members WHERE tenant_id=$1 AND user_id=$2`
+		_ = database.Pool.QueryRow(c.Request.Context(), q, middleware.GetTenantID(c), middleware.GetUserID(c)).Scan(&allowed)
+		if middleware.IsAdmin(c) || allowed {
+			return true
+		}
+		Error(c, http.StatusForbidden, "workspace "+permission+" permission denied")
+		return false
+	}
 	if middleware.IsAdmin(c) || workspaceAllows(middleware.GetWorkspaceRole(c), permission) {
 		return true
 	}

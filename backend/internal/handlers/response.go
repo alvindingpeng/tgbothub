@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/telegrambothub/backend/internal/middleware"
 )
 
 // 统一响应封装（P2-8 错误标准化）
@@ -15,12 +16,12 @@ import (
 
 // Error 返回统一错误响应 {"error": msg}。调用方仍需自行 return。
 func Error(c *gin.Context, status int, msg string) {
-	c.JSON(status, gin.H{"error": msg})
+	c.JSON(status, gin.H{"error": msg, "request_id": middleware.RequestID(c)})
 }
 
 // Errorf 格式化并返回统一错误响应。
 func Errorf(c *gin.Context, status int, format string, args ...interface{}) {
-	c.JSON(status, gin.H{"error": fmt.Sprintf(format, args...)})
+	c.JSON(status, gin.H{"error": fmt.Sprintf(format, args...), "request_id": middleware.RequestID(c)})
 }
 
 // OK 返回 200 + 任意数据体（data 通常已是 gin.H / struct）。

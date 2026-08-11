@@ -54,6 +54,16 @@ export const me = () => api.get('/auth/me').then((r) => r.data);
 
 export const logout = () => api.post('/auth/logout').then((r) => r.data);
 
+export const getWorkspaceMembers = () => api.get('/workspace/members').then((r) => r.data);
+export const upsertWorkspaceMember = (data: { email: string; role: string; can_edit: boolean; can_publish: boolean }) => api.post('/workspace/members', data).then((r) => r.data);
+export const removeWorkspaceMember = (id: string) => api.delete(`/workspace/members/${id}`).then((r) => r.data);
+export const getWorkspaceInvites = () => api.get('/workspace/invites').then((r) => r.data);
+export const createWorkspaceInvite = (email: string, role: string) => api.post('/workspace/invites', { email, role }).then((r) => r.data);
+export const revokeWorkspaceInvite = (id: string) => api.delete(`/workspace/invites/${id}`).then((r) => r.data);
+export const getWorkspaceActivity = () => api.get('/workspace/activity').then((r) => r.data);
+export const getNotifications = () => api.get('/notifications').then((r) => r.data);
+export const markNotificationRead = (id: string) => api.put(`/notifications/${id}/read`).then((r) => r.data);
+
 // ============ Dashboard ============
 export const getStats = () => api.get('/dashboard/stats').then((r) => r.data);
 export const getRecentActivity = () => api.get('/dashboard/activity').then((r) => r.data);

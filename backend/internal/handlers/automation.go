@@ -35,7 +35,7 @@ type automationDefinition struct {
 
 func (h *AutomationHandler) CreateDraft(c *gin.Context) {
 	tenantID, ruleID := middleware.GetTenantID(c), c.Param("id")
-	if !AuthorizeWorkspace(c, PermissionOperate) || !AuthorizeRule(c, tenantID, ruleID) {
+	if !AuthorizeWorkspace(c, PermissionEdit) || !AuthorizeRule(c, tenantID, ruleID) {
 		return
 	}
 	var req struct {
@@ -100,7 +100,7 @@ func (h *AutomationHandler) Rollback(c *gin.Context) { h.publishVersion(c, true)
 
 func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 	tenantID, ruleID := middleware.GetTenantID(c), c.Param("id")
-	if !AuthorizeWorkspace(c, PermissionAdmin) || !AuthorizeRule(c, tenantID, ruleID) {
+	if !AuthorizeWorkspace(c, PermissionPublish) || !AuthorizeRule(c, tenantID, ruleID) {
 		return
 	}
 	version, err := strconv.Atoi(c.Param("version"))

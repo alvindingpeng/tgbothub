@@ -40,6 +40,7 @@ const navSections = [
     items: [
       { icon: BarChart3, key: 'analytics', href: '/analytics' },
       { icon: UserIcon, key: 'profile', href: '/profile' },
+	  { icon: Users, key: 'team', href: '/team' },
       { icon: Shield, key: 'settings', href: '/settings' },
     ],
   },
@@ -189,7 +190,7 @@ export default function Sidebar() {
                   )}
                 >
                   <item.icon className="w-[18px] h-[18px]" />
-                  {t(`item.${item.key}`)}
+				  {item.key === 'team' ? '团队协作' : t(`item.${item.key}`)}
                 </Link>
               );
             })}

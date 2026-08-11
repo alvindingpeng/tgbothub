@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -20,6 +21,41 @@ import (
 type CollaborationHandler struct{}
 
 func NewCollaborationHandler() *CollaborationHandler { return &CollaborationHandler{} }
+
+func (h *CollaborationHandler) ListInvites(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionAdmin) {
+		return
+	}
+	rows, err := database.Pool.Query(c.Request.Context(), `SELECT id,email,role,expires_at,accepted_at,created_at FROM workspace_invites WHERE tenant_id=$1 ORDER BY created_at DESC`, middleware.GetTenantID(c))
+	if err != nil {
+		Error(c, 500, "query invites failed")
+		return
+	}
+	defer rows.Close()
+	out := make([]gin.H, 0)
+	for rows.Next() {
+		var id, email, role string
+		var expires, created time.Time
+		var accepted *time.Time
+		if rows.Scan(&id, &email, &role, &expires, &accepted, &created) == nil {
+			out = append(out, gin.H{"id": id, "email": email, "role": role, "expires_at": expires, "accepted_at": accepted, "created_at": created})
+		}
+	}
+	c.JSON(200, out)
+}
+
+func (h *CollaborationHandler) RevokeInvite(c *gin.Context) {
+	if !AuthorizeWorkspace(c, PermissionAdmin) {
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `DELETE FROM workspace_invites WHERE id=$1 AND tenant_id=$2 AND accepted_at IS NULL`, c.Param("id"), middleware.GetTenantID(c))
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, 404, "invite not found")
+		return
+	}
+	Audit(c, "workspace.invite.revoke", "workspace_invite", c.Param("id"), nil)
+	OKMessage(c, "invite revoked")
+}
 
 func randomToken() (string, string) {
 	b := make([]byte, 32)
@@ -96,7 +132,7 @@ func (h *CollaborationHandler) ListComments(c *gin.Context) {
 	if !AuthorizeWorkspace(c, PermissionView) || !AuthorizeRule(c, tenantID, ruleID) {
 		return
 	}
-	rows, err := database.Pool.Query(context.Background(), `SELECT c.id,c.version,c.body,c.resolved,c.author_id,u.name,c.created_at FROM automation_comments c LEFT JOIN users u ON u.id=c.author_id WHERE c.tenant_id=$1 AND c.rule_id=$2 ORDER BY c.created_at`, tenantID, ruleID)
+	rows, err := database.Pool.Query(context.Background(), `SELECT c.id,c.version,c.node_id,c.body,c.resolved,c.author_id,u.name,c.created_at FROM automation_comments c LEFT JOIN users u ON u.id=c.author_id WHERE c.tenant_id=$1 AND c.rule_id=$2 ORDER BY c.created_at`, tenantID, ruleID)
 	if err != nil {
 		Error(c, 500, "query comments failed")
 		return
@@ -105,11 +141,12 @@ func (h *CollaborationHandler) ListComments(c *gin.Context) {
 	out := make([]gin.H, 0)
 	for rows.Next() {
 		var id, body string
+		var nodeID *string
 		var version *int
 		var resolved bool
 		var author, name, created interface{}
-		if rows.Scan(&id, &version, &body, &resolved, &author, &name, &created) == nil {
-			out = append(out, gin.H{"id": id, "version": version, "body": body, "resolved": resolved, "author_id": author, "author_name": name, "created_at": created})
+		if rows.Scan(&id, &version, &nodeID, &body, &resolved, &author, &name, &created) == nil {
+			out = append(out, gin.H{"id": id, "version": version, "node_id": nodeID, "body": body, "resolved": resolved, "author_id": author, "author_name": name, "created_at": created})
 		}
 	}
 	c.JSON(200, out)
@@ -123,13 +160,14 @@ func (h *CollaborationHandler) CreateComment(c *gin.Context) {
 	var req struct {
 		Body    string `json:"body" binding:"required,max=4000"`
 		Version *int   `json:"version"`
+		NodeID  string `json:"node_id"`
 	}
 	if c.ShouldBindJSON(&req) != nil {
 		Error(c, 400, "invalid comment")
 		return
 	}
 	id := uuid.NewString()
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO automation_comments(id,tenant_id,rule_id,version,author_id,body) VALUES($1,$2,$3,$4,$5,$6)`, id, tenantID, ruleID, req.Version, middleware.GetUserID(c), req.Body)
+	_, err := database.Pool.Exec(context.Background(), `INSERT INTO automation_comments(id,tenant_id,rule_id,version,node_id,author_id,body) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7)`, id, tenantID, ruleID, req.Version, req.NodeID, middleware.GetUserID(c), req.Body)
 	if err != nil {
 		Error(c, 500, "create comment failed")
 		return
@@ -152,7 +190,7 @@ func (h *CollaborationHandler) RequestApproval(c *gin.Context) {
 		return
 	}
 	id := uuid.NewString()
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO automation_approvals(id,tenant_id,rule_id,version,requested_by,note) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM automation_versions WHERE rule_id=$3 AND version=$4 AND status='draft') ON CONFLICT(rule_id,version) DO UPDATE SET status='pending',requested_by=EXCLUDED.requested_by,note=EXCLUDED.note,reviewed_by=NULL,reviewed_at=NULL`, id, tenantID, ruleID, req.Version, middleware.GetUserID(c), req.Note)
+	_, err := database.Pool.Exec(context.Background(), `INSERT INTO automation_approvals(id,tenant_id,rule_id,version,requested_by,note) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM automation_versions WHERE rule_id=$3 AND version=$4 AND status='draft') ON CONFLICT(rule_id,version) DO UPDATE SET status='pending',requested_by=EXCLUDED.requested_by,note=EXCLUDED.note,rejection_reason='',submission_count=automation_approvals.submission_count+1,reviewed_by=NULL,reviewed_at=NULL`, id, tenantID, ruleID, req.Version, middleware.GetUserID(c), req.Note)
 	if err != nil {
 		Error(c, 500, "request approval failed")
 		return
@@ -168,12 +206,17 @@ func (h *CollaborationHandler) ReviewApproval(c *gin.Context) {
 	var req struct {
 		Status string `json:"status" binding:"required"`
 		Note   string `json:"note"`
+		Reason string `json:"reason"`
 	}
 	if c.ShouldBindJSON(&req) != nil || (req.Status != "approved" && req.Status != "rejected") {
 		Error(c, 400, "invalid review")
 		return
 	}
-	tag, err := database.Pool.Exec(context.Background(), `UPDATE automation_approvals SET status=$3,note=CASE WHEN $4='' THEN note ELSE $4 END,reviewed_by=$2,reviewed_at=NOW() WHERE id=$1 AND tenant_id=$5 AND status='pending'`, c.Param("approvalId"), middleware.GetUserID(c), req.Status, req.Note, middleware.GetTenantID(c))
+	if req.Status == "rejected" && strings.TrimSpace(req.Reason) == "" {
+		Error(c, 400, "rejection reason required")
+		return
+	}
+	tag, err := database.Pool.Exec(context.Background(), `UPDATE automation_approvals SET status=$3,note=CASE WHEN $4='' THEN note ELSE $4 END,rejection_reason=$5,reviewed_by=$2,reviewed_at=NOW() WHERE id=$1 AND tenant_id=$6 AND status='pending'`, c.Param("approvalId"), middleware.GetUserID(c), req.Status, req.Note, req.Reason, middleware.GetTenantID(c))
 	if err != nil || tag.RowsAffected() != 1 {
 		Error(c, 404, "approval not found")
 		return

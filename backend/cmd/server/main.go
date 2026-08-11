@@ -117,7 +117,10 @@ func main() {
 	if os.Getenv("GIN_MODE") == "release" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	r := gin.Default()
+	r := gin.New()
+	r.Use(gin.Recovery())
+	middleware.MetricsToken = os.Getenv("METRICS_TOKEN")
+	r.Use(middleware.Observability())
 
 	// CORS：优先读取环境变量 CORS_ORIGINS（逗号分隔），未配置时默认允许本地及部署服务器
 	allowedOrigins := []string{"http://localhost:3000", "http://127.0.0.1:3000"}
@@ -143,6 +146,7 @@ func main() {
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "telegrambothub-supervisor"})
 	})
+	r.GET("/metrics", middleware.MetricsHandler(database.Pool))
 
 	// API 路由
 	api := r.Group("/api")
@@ -264,11 +268,20 @@ func main() {
 			authed.GET("/ops/alerts", automationHandler.ListAlerts)
 			authed.GET("/workspace/usage-summary", automationHandler.UsageSummary)
 			authed.POST("/workspace/invites", collaborationHandler.CreateInvite)
+			authed.GET("/workspace/invites", collaborationHandler.ListInvites)
+			authed.DELETE("/workspace/invites/:id", collaborationHandler.RevokeInvite)
 			authed.POST("/workspace/invites/accept", collaborationHandler.AcceptInvite)
 			authed.GET("/automations/:id/comments", collaborationHandler.ListComments)
 			authed.POST("/automations/:id/comments", collaborationHandler.CreateComment)
 			authed.POST("/automations/:id/approvals", collaborationHandler.RequestApproval)
 			authed.PUT("/automation-approvals/:approvalId", collaborationHandler.ReviewApproval)
+			authed.GET("/automation-approvals", collaborationHandler.ListApprovals)
+			authed.POST("/automations/:id/lock", collaborationHandler.AcquireDraftLock)
+			authed.DELETE("/automations/:id/lock", collaborationHandler.ReleaseDraftLock)
+			authed.GET("/automations/:id/editors", collaborationHandler.OnlineEditors)
+			authed.GET("/notifications", collaborationHandler.Notifications)
+			authed.PUT("/notifications/:id/read", collaborationHandler.ReadNotification)
+			authed.GET("/workspace/activity", collaborationHandler.Activity)
 			authed.PUT("/ops/alerts/:id", collaborationHandler.UpdateAlert)
 			authed.PUT("/ops/alerts/:id/mute", collaborationHandler.MuteAlert)
 			authed.POST("/ops/alert-channels", collaborationHandler.CreateAlertChannel)
