@@ -83,7 +83,8 @@ services:
       - ./infra/monitoring/slo-rules.yml:/etc/prometheus/slo-rules.yml:ro
       - prometheus_data:/prometheus
     secrets:
-      - metrics_token
+      - source: metrics_token
+        target: /etc/prometheus/tbh-metrics-token
 
   grafana:
     image: grafana/grafana:12.1.0
