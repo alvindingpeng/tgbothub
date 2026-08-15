@@ -18,9 +18,22 @@ import (
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/outbox"
 )
 
 type InteractionHandler struct{ engine *botengine.Engine }
+
+const interactionSyncEvent = "interaction.commands.sync"
+
+type interactionSyncPayload struct {
+	TenantID        string            `json:"tenant_id"`
+	BotID           string            `json:"bot_id"`
+	ChatID          int64             `json:"chat_id"`
+	Version         int               `json:"version"`
+	PreviousVersion int               `json:"previous_version"`
+	Checksum        string            `json:"checksum"`
+	Commands        []json.RawMessage `json:"commands"`
+}
 
 func NewInteractionHandler(engine *botengine.Engine) *InteractionHandler {
 	return &InteractionHandler{engine: engine}
@@ -259,25 +272,72 @@ func (h *InteractionHandler) Publish(c *gin.Context) {
 		_, err = tx.Exec(context.Background(), `INSERT INTO interaction_configs(tenant_id,bot_id,chat_id,config,checksum,version,updated_by)
 			VALUES($1,$2,$3,$4,$5,1,$6) ON CONFLICT(bot_id,chat_id) DO UPDATE SET config=$4,checksum=$5,version=interaction_configs.version+1,updated_by=$6,updated_at=NOW()`, middleware.GetTenantID(c), botID, chatID, raw, checksum, middleware.GetUserID(c))
 	}
+	if err == nil {
+		err = outbox.Enqueue(context.Background(), tx, middleware.GetTenantID(c), interactionSyncEvent, interactionSyncKey(botID, chatID, version), interactionSyncPayload{
+			TenantID: middleware.GetTenantID(c), BotID: botID, ChatID: chatID, Version: version, PreviousVersion: previousVersion, Checksum: checksum, Commands: req.Config.Commands,
+		})
+	}
 	if err != nil || tx.Commit(context.Background()) != nil {
 		Error(c, http.StatusInternalServerError, "publish interaction failed")
 		return
 	}
 	Audit(c, "interaction.publish", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "version": version})
-	if syncErr := h.syncTelegramCommands(botID, chatID, version, checksum, req.Config.Commands); syncErr != nil {
-		if restoreErr := h.failInteractionDeployment(c.Request.Context(), botID, chatID, version, previousVersion, syncErr); restoreErr != nil {
-			Error(c, http.StatusInternalServerError, "sync failed and previous version could not be restored")
-			return
+	c.JSON(http.StatusAccepted, gin.H{"version": version, "checksum": checksum, "deployment_status": "pending"})
+}
+
+func interactionSyncKey(botID string, chatID int64, version int) string {
+	return fmt.Sprintf("interaction-sync:%s:%d:%d", botID, chatID, version)
+}
+
+func (h *InteractionHandler) HandleOutbox(ctx context.Context, event outbox.Event) error {
+	if event.Kind != interactionSyncEvent {
+		return fmt.Errorf("unsupported outbox event %q", event.Kind)
+	}
+	var payload interactionSyncPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return err
+	}
+	err := h.syncTelegramCommands(payload.BotID, payload.ChatID, payload.Version, payload.Checksum, payload.Commands)
+	if err == nil {
+		return h.completeInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, payload.Version)
+	}
+	_, _ = database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='pending',sync_error=$5 WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, payload.TenantID, payload.BotID, payload.ChatID, payload.Version, err.Error())
+	if event.Attempts >= event.MaxAttempts {
+		if restoreErr := h.failInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, payload.Version, payload.PreviousVersion, err); restoreErr != nil {
+			return fmt.Errorf("%v; restore previous version: %w", err, restoreErr)
 		}
-		Audit(c, "interaction.publish.failed", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "version": version, "error": syncErr.Error()})
-		c.JSON(http.StatusBadGateway, gin.H{"error": "worker or Telegram sync failed; previous version restored", "version": version, "deployment_status": "failed", "sync_error": syncErr.Error()})
+	}
+	return err
+}
+
+func (h *InteractionHandler) Reconcile(ctx context.Context) {
+	rows, err := database.Pool.Query(ctx, `SELECT v.tenant_id,v.bot_id,v.chat_id,v.version,v.checksum,v.config,
+		COALESCE((SELECT MAX(p.version) FROM interaction_versions p WHERE p.bot_id=v.bot_id AND p.chat_id=v.chat_id AND p.version<v.version),0)
+		FROM interaction_versions v WHERE v.status='published' AND v.deployment_status<>'applied'`)
+	if err != nil {
 		return
 	}
-	if err := h.completeInteractionDeployment(c.Request.Context(), botID, chatID, version); err != nil {
-		Error(c, http.StatusInternalServerError, "interaction applied but deployment status could not be recorded")
-		return
+	defer rows.Close()
+	for rows.Next() {
+		var payload interactionSyncPayload
+		var raw []byte
+		if rows.Scan(&payload.TenantID, &payload.BotID, &payload.ChatID, &payload.Version, &payload.Checksum, &raw, &payload.PreviousVersion) != nil {
+			continue
+		}
+		var cfg interactionConfig
+		if json.Unmarshal(raw, &cfg) != nil {
+			continue
+		}
+		payload.Commands = cfg.Commands
+		tx, beginErr := database.Pool.Begin(ctx)
+		if beginErr != nil {
+			continue
+		}
+		enqueueErr := outbox.Enqueue(ctx, tx, payload.TenantID, interactionSyncEvent, interactionSyncKey(payload.BotID, payload.ChatID, payload.Version), payload)
+		if enqueueErr != nil || tx.Commit(ctx) != nil {
+			_ = tx.Rollback(ctx)
+		}
 	}
-	c.JSON(http.StatusOK, gin.H{"version": version, "checksum": checksum, "deployment_status": "applied"})
 }
 
 func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, version int, checksum string, commands []json.RawMessage) error {
@@ -329,20 +389,25 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 	return nil
 }
 
-func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, botID string, chatID int64, version int) error {
-	_, err := database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='applied',worker_applied_at=NOW(),telegram_synced_at=NOW(),sync_error='' WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, version)
+func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, tenantID, botID string, chatID int64, version int) error {
+	_, err := database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='applied',worker_applied_at=NOW(),telegram_synced_at=NOW(),sync_error='' WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, tenantID, botID, chatID, version)
 	return err
 }
 
-func (h *InteractionHandler) failInteractionDeployment(ctx context.Context, botID string, chatID int64, failedVersion, previousVersion int, syncErr error) error {
+func (h *InteractionHandler) failInteractionDeployment(ctx context.Context, tenantID, botID string, chatID int64, failedVersion, previousVersion int, syncErr error) error {
 	tx, err := database.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='superseded',deployment_status='failed',sync_error=$4 WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, failedVersion, syncErr.Error())
+	_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='superseded',deployment_status='failed',sync_error=$5 WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, tenantID, botID, chatID, failedVersion, syncErr.Error())
 	if err == nil && previousVersion > 0 {
-		_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='published' WHERE bot_id=$1 AND chat_id=$2 AND version=$3`, botID, chatID, previousVersion)
+		_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='published' WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, tenantID, botID, chatID, previousVersion)
+	}
+	if err == nil && previousVersion > 0 {
+		_, err = tx.Exec(ctx, `UPDATE interaction_configs c SET config=v.config,checksum=v.checksum,version=c.version+1,updated_at=NOW()
+			FROM interaction_versions v WHERE c.tenant_id=$1 AND c.bot_id=$2 AND c.chat_id=$3
+			AND v.tenant_id=$1 AND v.bot_id=$2 AND v.chat_id=$3 AND v.version=$4`, tenantID, botID, chatID, previousVersion)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -424,26 +489,18 @@ func (h *InteractionHandler) Rollback(c *gin.Context) {
 	if err == nil {
 		_, err = tx.Exec(c.Request.Context(), `INSERT INTO interaction_configs(tenant_id,bot_id,chat_id,config,checksum,version,updated_by) VALUES($1,$2,$3,$4,$5,1,$6) ON CONFLICT(bot_id,chat_id) DO UPDATE SET config=$4,checksum=$5,version=interaction_configs.version+1,updated_by=$6,updated_at=NOW()`, middleware.GetTenantID(c), botID, chatID, raw, checksum, middleware.GetUserID(c))
 	}
+	if err == nil {
+		var restored interactionConfig
+		if err = json.Unmarshal(raw, &restored); err == nil {
+			err = outbox.Enqueue(c.Request.Context(), tx, middleware.GetTenantID(c), interactionSyncEvent, interactionSyncKey(botID, chatID, newVersion), interactionSyncPayload{
+				TenantID: middleware.GetTenantID(c), BotID: botID, ChatID: chatID, Version: newVersion, PreviousVersion: previousVersion, Checksum: checksum, Commands: restored.Commands,
+			})
+		}
+	}
 	if err != nil || tx.Commit(c.Request.Context()) != nil {
 		Error(c, http.StatusInternalServerError, "rollback interaction failed")
 		return
 	}
-	var restored interactionConfig
-	_ = json.Unmarshal(raw, &restored)
-	syncErr := h.syncTelegramCommands(botID, chatID, newVersion, checksum, restored.Commands)
-	if syncErr != nil {
-		if restoreErr := h.failInteractionDeployment(c.Request.Context(), botID, chatID, newVersion, previousVersion, syncErr); restoreErr != nil {
-			Error(c, http.StatusInternalServerError, "sync failed and previous version could not be restored")
-			return
-		}
-		Audit(c, "interaction.rollback.failed", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "source_version": req.Version, "version": newVersion, "error": syncErr.Error()})
-		c.JSON(http.StatusBadGateway, gin.H{"error": "worker or Telegram sync failed; previous version restored", "version": newVersion, "deployment_status": "failed", "sync_error": syncErr.Error()})
-		return
-	}
-	if err := h.completeInteractionDeployment(c.Request.Context(), botID, chatID, newVersion); err != nil {
-		Error(c, http.StatusInternalServerError, "interaction applied but deployment status could not be recorded")
-		return
-	}
 	Audit(c, "interaction.rollback", "chat", strconv.FormatInt(chatID, 10), map[string]any{"bot_id": botID, "source_version": req.Version, "version": newVersion})
-	c.JSON(http.StatusOK, gin.H{"version": newVersion, "checksum": checksum, "deployment_status": "applied"})
+	c.JSON(http.StatusAccepted, gin.H{"version": newVersion, "checksum": checksum, "deployment_status": "pending"})
 }

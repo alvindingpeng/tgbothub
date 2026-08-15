@@ -1,0 +1,89 @@
+package outbox
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Event struct {
+	ID          string
+	Kind        string
+	Payload     json.RawMessage
+	Attempts    int
+	MaxAttempts int
+}
+
+func Enqueue(ctx context.Context, tx pgx.Tx, tenantID, kind, key string, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload)
+		VALUES($1,$2,$3,$4) ON CONFLICT(idempotency_key) DO NOTHING`, tenantID, kind, key, raw)
+	return err
+}
+
+type Handler func(context.Context, Event) error
+
+func Start(db *pgxpool.Pool, handler Handler, reconcile func(context.Context)) context.CancelFunc {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		delivery := time.NewTicker(time.Second)
+		audit := time.NewTicker(30 * time.Second)
+		defer delivery.Stop()
+		defer audit.Stop()
+		reconcile(ctx)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-delivery.C:
+				deliverOne(ctx, db, handler)
+			case <-audit.C:
+				reconcile(ctx)
+			}
+		}
+	}()
+	return cancel
+}
+
+func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(ctx)
+	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status='pending',locked_at=NULL
+		WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
+	var event Event
+	err = tx.QueryRow(ctx, `SELECT id,kind,payload,attempts+1,max_attempts FROM outbox_events
+		WHERE status='pending' AND available_at<=NOW() ORDER BY created_at
+		FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&event.ID, &event.Kind, &event.Payload, &event.Attempts, &event.MaxAttempts)
+	if err != nil {
+		return
+	}
+	if _, err = tx.Exec(ctx, `UPDATE outbox_events SET status='running',attempts=attempts+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1`, event.ID); err != nil || tx.Commit(ctx) != nil {
+		return
+	}
+	if err = handler(ctx, event); err == nil {
+		_, _ = db.Exec(ctx, `UPDATE outbox_events SET status='succeeded',locked_at=NULL,last_error='',updated_at=NOW() WHERE id=$1`, event.ID)
+		return
+	}
+	status := "pending"
+	if event.Attempts >= event.MaxAttempts {
+		status = "dead"
+	}
+	delay := time.Duration(1<<min(event.Attempts-1, 8)) * time.Second
+	_, _ = db.Exec(ctx, `UPDATE outbox_events SET status=$2,available_at=$3,locked_at=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, event.ID, status, time.Now().Add(delay), err.Error())
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

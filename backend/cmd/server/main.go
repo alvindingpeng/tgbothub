@@ -19,6 +19,7 @@ import (
 	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/observability"
+	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
@@ -116,6 +117,9 @@ func main() {
 	}
 	supervisorURL := "http://127.0.0.1:" + cfg.Port
 	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
+	interactionHandler := handlers.NewInteractionHandler(engine)
+	stopOutbox := outbox.Start(database.Pool, interactionHandler.HandleOutbox, interactionHandler.Reconcile)
+	defer stopOutbox()
 	middleware.RegisterWorkerMetrics(func() []middleware.WorkerMetric {
 		statuses := engine.ListProcessStatus()
 		metrics := make([]middleware.WorkerMetric, 0, len(statuses))
@@ -242,7 +246,6 @@ func main() {
 
 			// Commands (命令管理 + 按钮面板)
 			cmdHandler := handlers.NewCommandHandler(registry, engine)
-			interactionHandler := handlers.NewInteractionHandler(engine)
 			authed.GET("/bots/:id/chats/:chatId/commands", cmdHandler.GetCommands)
 			authed.PUT("/bots/:id/chats/:chatId/commands", cmdHandler.UpdateCommands)
 			authed.POST("/bots/:id/chats/:chatId/commands/sync", cmdHandler.SyncCommands)
