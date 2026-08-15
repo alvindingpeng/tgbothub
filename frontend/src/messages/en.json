@@ -265,6 +265,12 @@
         "webhook_secret": {
           "label": "Webhook Signing Secret",
           "hint": "Stripe webhook signing secret (whsec_xxx)."
+        },
+        "success_url": {
+          "label": "Success redirect URL"
+        },
+        "cancel_url": {
+          "label": "Cancellation redirect URL"
         }
       },
       "paypal": {

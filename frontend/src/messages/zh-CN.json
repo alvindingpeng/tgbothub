@@ -265,6 +265,12 @@
         "webhook_secret": {
           "label": "Webhook Signing Secret",
           "hint": "Stripe Webhook 签名密钥（whsec_xxx）。"
+        },
+        "success_url": {
+          "label": "支付成功跳转地址"
+        },
+        "cancel_url": {
+          "label": "取消支付跳转地址"
         }
       },
       "paypal": {

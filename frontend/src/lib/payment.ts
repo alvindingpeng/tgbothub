@@ -47,7 +47,9 @@ export const PAYMENT_PROVIDERS: PaymentProvider[] = [
     fields: [
       { key: 'api_key', secret: true, required: true, placeholder: 'sk_live_xxx', hint: true },
       { key: 'publishable_key', placeholder: 'pk_live_xxx', hint: true },
-      { key: 'webhook_secret', secret: true, hint: true },
+      { key: 'webhook_secret', secret: true, required: true, hint: true },
+      { key: 'success_url', required: true, placeholder: 'https://telegrambothub.com/upgrade?payment=success' },
+      { key: 'cancel_url', required: true, placeholder: 'https://telegrambothub.com/upgrade?payment=cancelled' },
     ],
   },
   {

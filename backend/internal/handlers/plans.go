@@ -259,6 +259,10 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 		Error(c, http.StatusBadRequest, "等级无效")
 		return
 	}
+	if req.Channel != "stripe" && req.Channel != "creditcard" {
+		Error(c, http.StatusBadRequest, "该支付渠道尚未接入真实收银台")
+		return
+	}
 
 	var enabled bool
 	err := database.Pool.QueryRow(context.Background(),
@@ -296,7 +300,7 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 
 	checkoutURL := ""
 	if req.Channel == "stripe" || req.Channel == "creditcard" {
-		checkoutURL, err = h.createStripeCheckout(c.Request.Context(), order.ID, req.Plan, req.Period, amount, "CNY")
+		checkoutURL, err = h.createStripeCheckout(c.Request.Context(), req.Channel, order.ID, req.Plan, req.Period, amount, "CNY")
 		if err != nil {
 			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE orders SET status='failed',updated_at=NOW() WHERE id=$1`, order.ID)
 			Error(c, http.StatusBadGateway, "create payment checkout failed")
@@ -306,9 +310,9 @@ func (h *PlanHandler) CreateOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": order.ID, "user_id": order.UserID, "plan": order.Plan, "period": order.Period, "amount": order.Amount, "currency": order.Currency, "channel": order.Channel, "status": order.Status, "created_at": order.CreatedAt, "checkout_url": checkoutURL})
 }
 
-func (h *PlanHandler) createStripeCheckout(ctx context.Context, orderID, plan, period string, amount float64, currency string) (string, error) {
+func (h *PlanHandler) createStripeCheckout(ctx context.Context, channel, orderID, plan, period string, amount float64, currency string) (string, error) {
 	var cfgBytes []byte
-	if err := database.Pool.QueryRow(ctx, `SELECT config FROM payment_configs WHERE channel IN('stripe','creditcard') AND enabled=TRUE ORDER BY channel='stripe' DESC LIMIT 1`).Scan(&cfgBytes); err != nil {
+	if err := database.Pool.QueryRow(ctx, `SELECT config FROM payment_configs WHERE channel=$1 AND enabled=TRUE`, channel).Scan(&cfgBytes); err != nil {
 		return "", err
 	}
 	var cfg map[string]interface{}
@@ -316,6 +320,9 @@ func (h *PlanHandler) createStripeCheckout(ctx context.Context, orderID, plan, p
 		return "", fmt.Errorf("invalid stripe config")
 	}
 	secretKey, _ := cfg["secret_key"].(string)
+	if secretKey == "" {
+		secretKey, _ = cfg["api_key"].(string)
+	}
 	successURL, _ := cfg["success_url"].(string)
 	cancelURL, _ := cfg["cancel_url"].(string)
 	if secretKey == "" || successURL == "" || cancelURL == "" {
