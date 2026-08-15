@@ -52,6 +52,7 @@ func RuleSchemas(c *gin.Context) {
 			action("send_to_chat", "发送到群组", "Send to chat", param("text", "textarea", "消息内容", "Message text", true)),
 			action("forward", "转发消息", "Forward message", param("target_chat", "text", "目标群组", "Target chat", true)),
 			action("webhook", "调用 Webhook", "Call webhook", param("url", "text", "URL", "URL", true), param("body_template", "textarea", "请求体", "Request body", false)),
+			action("call_subflow", "调用子流程", "Call subflow", param("subflow_name", "text", "子流程名称", "Subflow name", true), param("version", "number", "锁定版本", "Locked version", true)),
 		},
 	})
 }

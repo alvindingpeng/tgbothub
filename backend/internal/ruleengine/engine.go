@@ -145,10 +145,31 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	if !consumeExecutionQuota(ctx, e.DB, rule.TenantID) {
 		return []string{"quota exceeded"}
 	}
-	var results []string
+	return e.executeActionTree(ctx, rule.TenantID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
+}
 
-	for _, action := range rule.Actions {
-		result, err := e.executeAction(action, msg, rule.Trigger.Type)
+func (e *Engine) executeActionTree(ctx context.Context, tenantID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) []string {
+	if depth > 8 {
+		return []string{"❌ call_subflow: maximum subflow depth exceeded"}
+	}
+	var results []string
+	for _, action := range actions {
+		if action.Type == "call_subflow" {
+			nested, key, err := e.loadSubflow(ctx, tenantID, action)
+			if err != nil {
+				results = append(results, fmt.Sprintf("❌ call_subflow: %v", err))
+				continue
+			}
+			if active[key] {
+				results = append(results, fmt.Sprintf("❌ call_subflow: cycle detected at %s", key))
+				continue
+			}
+			active[key] = true
+			results = append(results, e.executeActionTree(ctx, tenantID, triggerType, nested, msg, depth+1, active)...)
+			delete(active, key)
+			continue
+		}
+		result, err := e.executeAction(action, msg, triggerType)
 		if err != nil {
 			results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, err))
 		} else {
@@ -157,6 +178,49 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	}
 
 	return results
+}
+
+func (e *Engine) loadSubflow(ctx context.Context, tenantID string, action Action) ([]Action, string, error) {
+	version := getIntConfig(action.Config, "version", 0)
+	if version <= 0 {
+		return nil, "", fmt.Errorf("version is required and must be locked")
+	}
+	id := getStringConfig(action.Config, "subflow_id", "")
+	name := getStringConfig(action.Config, "subflow_name", "")
+	if id == "" && name == "" {
+		return nil, "", fmt.Errorf("subflow_id or subflow_name is required")
+	}
+	if e.DB == nil || tenantID == "" {
+		return nil, "", fmt.Errorf("subflow store unavailable")
+	}
+	var raw []byte
+	var checksum string
+	var err error
+	if id != "" {
+		err = e.DB.QueryRow(ctx, `SELECT actions,checksum FROM automation_subflows WHERE tenant_id=$1 AND id=$2 AND version=$3`, tenantID, id, version).Scan(&raw, &checksum)
+	} else {
+		err = e.DB.QueryRow(ctx, `SELECT actions,checksum FROM automation_subflows WHERE tenant_id=$1 AND name=$2 AND version=$3`, tenantID, name, version).Scan(&raw, &checksum)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("locked subflow not found")
+	}
+	var actions []Action
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return nil, "", fmt.Errorf("invalid subflow actions: %w", err)
+	}
+	canonical, err := json.Marshal(actions)
+	if err != nil {
+		return nil, "", fmt.Errorf("canonicalize subflow actions: %w", err)
+	}
+	digest := sha256.Sum256(canonical)
+	if !strings.EqualFold(checksum, hex.EncodeToString(digest[:])) {
+		return nil, "", fmt.Errorf("subflow checksum mismatch")
+	}
+	key := id
+	if key == "" {
+		key = name
+	}
+	return actions, fmt.Sprintf("%s@%d", key, version), nil
 }
 
 func consumeExecutionQuota(ctx context.Context, db *pgxpool.Pool, tenantID string) bool {

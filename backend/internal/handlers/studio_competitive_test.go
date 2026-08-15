@@ -36,3 +36,14 @@ func TestSimulationStepsAreDeterministic(t *testing.T) {
 		t.Fatalf("steps differ: %#v %#v", a, b)
 	}
 }
+
+func TestAnalyzeAutomationRequiresLockedSubflowReference(t *testing.T) {
+	issues := analyzeAutomation(automationDefinition{Actions: []ruleengine.Action{{Type: "call_subflow", Config: map[string]interface{}{}}}})
+	codes := map[interface{}]bool{}
+	for _, issue := range issues {
+		codes[issue["code"]] = true
+	}
+	if !codes["subflow_version_required"] || !codes["subflow_reference_required"] {
+		t.Fatalf("missing subflow issues: %#v", issues)
+	}
+}

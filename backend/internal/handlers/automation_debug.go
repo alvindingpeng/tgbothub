@@ -32,6 +32,17 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 		if strings.TrimSpace(a.Type) == "" {
 			issues = append(issues, gin.H{"severity": "error", "code": "missing_action_type", "node_id": id})
 		}
+		if a.Type == "call_subflow" {
+			version, _ := a.Config["version"].(float64)
+			name, _ := a.Config["subflow_name"].(string)
+			subflowID, _ := a.Config["subflow_id"].(string)
+			if version <= 0 {
+				issues = append(issues, gin.H{"severity": "error", "code": "subflow_version_required", "node_id": id})
+			}
+			if strings.TrimSpace(name) == "" && strings.TrimSpace(subflowID) == "" {
+				issues = append(issues, gin.H{"severity": "error", "code": "subflow_reference_required", "node_id": id})
+			}
+		}
 		if a.Type == "if" {
 			then, _ := a.Config["then"].([]interface{})
 			els, _ := a.Config["else"].([]interface{})

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 )
@@ -41,6 +42,7 @@ type BotProcess struct {
 	RestartCount  int
 	PID           int
 	WorkerPort    int
+	LeaseToken    int64
 	EncToken      string // 保留用于重启
 	stopChan      chan struct{}
 	done          chan struct{}
@@ -51,19 +53,36 @@ type ProcessManager struct {
 	processes     map[string]*BotProcess
 	workerBin     string
 	supervisorURL string
+	nodeID        string
+	ownerID       string
+	leases        botLeaseStore
 	mu            sync.RWMutex
+	startMu       sync.Mutex
 }
 
 func NewProcessManager(workerBin, supervisorURL string) *ProcessManager {
+	nodeID := os.Getenv("TBH_NODE_ID")
+	if nodeID == "" {
+		nodeID = "local"
+	}
+	var leases botLeaseStore
+	if database.Pool != nil {
+		leases = postgresBotLeaseStore{db: database.Pool}
+	}
 	return &ProcessManager{
 		processes:     make(map[string]*BotProcess),
 		workerBin:     workerBin,
 		supervisorURL: supervisorURL,
+		nodeID:        nodeID,
+		ownerID:       nodeID + ":" + uuid.NewString(),
+		leases:        leases,
 	}
 }
 
 // StartBot 启动 Bot 子进程
 func (pm *ProcessManager) StartBot(botID, encToken string) error {
+	pm.startMu.Lock()
+	defer pm.startMu.Unlock()
 	pm.mu.Lock()
 	// 已存在则先停止
 	if existing, ok := pm.processes[botID]; ok {
@@ -73,6 +92,15 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		delete(pm.processes, botID)
 	}
 	pm.mu.Unlock()
+
+	var leaseToken int64
+	if pm.leases != nil {
+		var err error
+		leaseToken, err = pm.leases.Acquire(context.Background(), botID, pm.nodeID, pm.ownerID, botLeaseTTL)
+		if err != nil {
+			return fmt.Errorf("acquire bot runtime lease: %w", err)
+		}
+	}
 
 	// 从环境变量获取连接信息（supervisor 自己也读同样的 .env）
 	dbURL := os.Getenv("DATABASE_URL")
@@ -85,12 +113,13 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 	encKey := os.Getenv("ENCRYPTION_KEY")
 
 	proc := &BotProcess{
-		BotID:     botID,
-		EncToken:  encToken,
-		Status:    StatusStarting,
-		StartedAt: time.Now(),
-		stopChan:  make(chan struct{}),
-		done:      make(chan struct{}),
+		BotID:      botID,
+		EncToken:   encToken,
+		Status:     StatusStarting,
+		LeaseToken: leaseToken,
+		StartedAt:  time.Now(),
+		stopChan:   make(chan struct{}),
+		done:       make(chan struct{}),
 	}
 
 	workerArgs := []string{"-bot-id", botID}
@@ -109,6 +138,8 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		"TBH_REDIS_ADDR="+redisAddr,
 		"TBH_ENCRYPTION_KEY="+encKey,
 		"TBH_SUPERVISOR_URL="+pm.supervisorURL,
+		"TBH_BOT_LEASE_OWNER="+pm.ownerID,
+		"TBH_BOT_LEASE_TOKEN="+strconv.FormatInt(leaseToken, 10),
 	)
 
 	// Webhook 模式：若配置了 BOT_WEBHOOK_DOMAIN，则通知 worker 不走 Long Polling，
@@ -126,6 +157,9 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 	cmd.Stderr = os.Stderr
 
 	if err := cmd.Start(); err != nil {
+		if pm.leases != nil {
+			_ = pm.leases.Release(context.Background(), botID, pm.ownerID, leaseToken)
+		}
 		return fmt.Errorf("启动 worker 进程失败: %w", err)
 	}
 
@@ -238,6 +272,9 @@ func (pm *ProcessManager) stopProcess(proc *BotProcess) {
 			proc.Cmd.Process.Kill()
 			<-proc.done
 		}
+	}
+	if pm.leases != nil && proc.LeaseToken > 0 {
+		_ = pm.leases.Release(context.Background(), proc.BotID, pm.ownerID, proc.LeaseToken)
 	}
 }
 
@@ -412,10 +449,7 @@ func (pm *ProcessManager) StartAll() error {
 }
 
 func (pm *ProcessManager) reconcileAssignments() {
-	nodeID := os.Getenv("TBH_NODE_ID")
-	if nodeID == "" {
-		nodeID = "local"
-	}
+	nodeID := pm.nodeID
 	rows, err := database.Pool.Query(context.Background(), `SELECT id,token_enc FROM bots WHERE status='active' AND COALESCE(node_id,'local')=$1`, nodeID)
 	if err != nil {
 		return
@@ -437,6 +471,14 @@ func (pm *ProcessManager) reconcileAssignments() {
 	for _, id := range running {
 		if _, ok := assigned[id]; !ok {
 			pm.StopBot(id)
+			continue
+		}
+		pm.mu.RLock()
+		proc := pm.processes[id]
+		pm.mu.RUnlock()
+		if pm.leases != nil && proc != nil && pm.leases.Renew(context.Background(), id, pm.ownerID, proc.LeaseToken, botLeaseTTL) != nil {
+			log.Printf("bot lease lost bot=%s node=%s token=%d", id, nodeID, proc.LeaseToken)
+			pm.StopBot(id)
 		}
 	}
 	for id, token := range assigned {
@@ -451,11 +493,17 @@ func (pm *ProcessManager) reconcileAssignments() {
 // StopAll 停止所有子进程
 func (pm *ProcessManager) StopAll() {
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
-	for id, proc := range pm.processes {
-		pm.stopProcess(proc)
-		delete(pm.processes, id)
+	processes := make([]*BotProcess, 0, len(pm.processes))
+	for _, proc := range pm.processes {
+		processes = append(processes, proc)
 	}
+	pm.mu.Unlock()
+	for _, proc := range processes {
+		pm.stopProcess(proc)
+	}
+	pm.mu.Lock()
+	pm.processes = make(map[string]*BotProcess)
+	pm.mu.Unlock()
 }
 
 // IPCChatByID 通过 Worker IPC 解析群组

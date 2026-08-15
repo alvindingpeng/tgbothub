@@ -130,6 +130,7 @@ func main() {
 
 	// 8. 启动心跳
 	go startHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort)
+	go monitorBotLease(botID)
 	stopQueue := make(chan struct{})
 	go startTaskQueue(botID, inst, stopQueue)
 
@@ -158,6 +159,35 @@ func main() {
 	log.Printf("🤖 Bot worker %s 已启动 (Long Polling) username: @%s", botID, tb.Me.Username)
 	tb.Start()
 	log.Printf("🛑 Bot worker %s polling 已停止", botID)
+}
+
+func monitorBotLease(botID string) {
+	ownerID := os.Getenv("TBH_BOT_LEASE_OWNER")
+	token, err := strconv.ParseInt(os.Getenv("TBH_BOT_LEASE_TOKEN"), 10, 64)
+	if ownerID == "" || err != nil || token <= 0 {
+		return
+	}
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	failures := 0
+	for range ticker.C {
+		var valid bool
+		err = database.Pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM bot_runtime_leases WHERE bot_id=$1 AND owner_id=$2 AND fencing_token=$3 AND expires_at>NOW())`, botID, ownerID, token).Scan(&valid)
+		if err != nil {
+			failures++
+			if failures < 3 {
+				continue
+			}
+		} else if valid {
+			failures = 0
+			continue
+		}
+		log.Printf("bot runtime lease lost bot=%s token=%d; stopping fenced worker", botID, token)
+		if process, findErr := os.FindProcess(os.Getpid()); findErr == nil {
+			_ = process.Signal(syscall.SIGTERM)
+		}
+		return
+	}
 }
 
 func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}) {
