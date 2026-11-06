@@ -7,15 +7,16 @@ import api, { listBots } from '@/lib/api';
 import { Check, ChevronDown, Rocket, X } from 'lucide-react';
 
 type Step = { href: string; zh: string; en: string; done: boolean };
+type BotSummary = { chat_count?: number };
 export default function GuidedSetup() {
   const locale = useLocale(); const zh = locale === 'zh-CN';
   const [steps, setSteps] = useState<Step[]>([]); const [open, setOpen] = useState(true); const [dismissed, setDismissed] = useState(true);
   useEffect(() => {
     setDismissed(localStorage.getItem('tbh:onboarding-dismissed') === '1');
-    Promise.allSettled([listBots(), api.get('/groups').then(r => r.data), api.get('/rules').then(r => r.data), api.get('/automation-event-samples').then(r => r.data)]).then(([bots, groups, rules, samples]) => {
+    Promise.allSettled([listBots(), api.get('/rules').then(r => r.data), api.get('/automation-event-samples').then(r => r.data)]).then(([bots, rules, samples]) => {
       const value = <T,>(item: PromiseSettledResult<T>) => item.status === 'fulfilled' && Array.isArray(item.value) ? item.value : [];
-      const b = value(bots), g = value(groups), r = value(rules) as Array<{ enabled?: boolean }>, s = value(samples);
-      setSteps([{ href:'/bots',zh:'连接机器人',en:'Connect a bot',done:b.length>0 },{ href:'/groups',zh:'绑定群组',en:'Bind a group',done:g.length>0 },{ href:'/automation',zh:'创建自动化',en:'Create an automation',done:r.length>0 },{ href:'/automation',zh:'保存测试样本',en:'Save a test sample',done:s.length>0 },{ href:'/automation',zh:'启用并发布',en:'Enable and publish',done:r.some(x=>x.enabled) }]);
+      const b = value(bots) as BotSummary[], r = value(rules) as Array<{ enabled?: boolean }>, s = value(samples);
+      setSteps([{ href:'/bots',zh:'连接机器人',en:'Connect a bot',done:b.length>0 },{ href:'/groups',zh:'绑定群组',en:'Bind a group',done:b.some(bot=>Number(bot.chat_count)>0) },{ href:'/automation',zh:'创建自动化',en:'Create an automation',done:r.length>0 },{ href:'/automation',zh:'保存测试样本',en:'Save a test sample',done:s.length>0 },{ href:'/automation',zh:'启用并发布',en:'Enable and publish',done:r.some(x=>x.enabled) }]);
     });
   }, []);
   if (dismissed || !steps.length || steps.every(s => s.done)) return null;
