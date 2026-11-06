@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { useLocalized } from '@/lib/useLocalized';
 import type { SkillDef, SkillInstance, ConfigField } from '@/lib/types';
 import RichContentEditor from '@/components/RichContentEditor';
+import CommerceManager from '@/components/commerce/CommerceManager';
 import {
   ShieldCheck,
   Filter,
@@ -31,6 +32,7 @@ import {
   Bot,
   X,
   CalendarCheck,
+  ShoppingCart,
 } from 'lucide-react';
 
 // ── Icon mapping ──
@@ -50,6 +52,7 @@ const iconMap: Record<string, React.ElementType> = {
   'file-text': FileText,
   'eye': Eye,
   'calendar-check': CalendarCheck,
+  'shopping-cart': ShoppingCart,
 };
 
 const iconColors: Record<string, { bg: string; color: string }> = {
@@ -515,6 +518,7 @@ export default function SkillConfigPage() {
                         </div>
                       </div>
                     )}
+                    {def.id === 'commerce' && isEnabled && <CommerceManager botId={botId} chatId={chatId} />}
                   </div>
                 )}
               </div>

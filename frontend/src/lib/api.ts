@@ -101,6 +101,17 @@ export const updateSkillConfig = (
 ) =>
   api.put(`/bots/${botId}/chats/${chatId}/skills/${skillId}/config`, config).then((r) => r.data);
 
+const commerceBase = (botId: string, chatId: string) => `/bots/${botId}/chats/${chatId}/commerce`;
+export const getCommerceStore = (botId: string, chatId: string) => api.get(`${commerceBase(botId, chatId)}/store`).then(r => r.data);
+export const updateCommerceStore = (botId: string, chatId: string, data: {name:string;currency:string;enabled:boolean}) => api.put(`${commerceBase(botId, chatId)}/store`, data).then(r => r.data);
+export const getCommerceCategories = (botId: string, chatId: string) => api.get(`${commerceBase(botId, chatId)}/categories`).then(r => r.data);
+export const createCommerceCategory = (botId: string, chatId: string, name: string) => api.post(`${commerceBase(botId, chatId)}/categories`, {name}).then(r => r.data);
+export const getCommerceProducts = (botId: string, chatId: string) => api.get(`${commerceBase(botId, chatId)}/products`).then(r => r.data);
+export const createCommerceProduct = (botId: string, chatId: string, data: Record<string, unknown>) => api.post(`${commerceBase(botId, chatId)}/products`, data).then(r => r.data);
+export const updateCommerceProductStatus = (botId: string, chatId: string, productId: string, status: 'published'|'archived') => api.put(`${commerceBase(botId, chatId)}/products/${productId}/status`, {status}).then(r => r.data);
+export const addCommerceInventory = (botId: string, chatId: string, productId: string, items: string[]) => api.post(`${commerceBase(botId, chatId)}/products/${productId}/inventory`, {items}).then(r => r.data);
+export const getCommerceOrders = (botId: string, chatId: string) => api.get(`${commerceBase(botId, chatId)}/orders`).then(r => r.data);
+
 // ============ Profile ============
 export const changePassword = (oldPassword: string, newPassword: string) =>
   api.put('/profile/password', { old_password: oldPassword, new_password: newPassword }).then((r) => r.data);

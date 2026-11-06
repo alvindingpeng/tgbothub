@@ -102,6 +102,7 @@ func main() {
 		&skills.VoiceTranscribe{},
 		&skills.MediaSaver{},
 		&skills.Checkin{},
+		&skills.Commerce{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {
@@ -270,6 +271,7 @@ func main() {
 			automationHandler := handlers.NewAutomationHandler()
 			collaborationHandler := handlers.NewCollaborationHandler()
 			marketplaceHandler := handlers.NewMarketplaceHandler()
+			commerceHandler := handlers.NewCommerceHandler()
 			authed.GET("/rules", ruleHandler.ListRules)
 			authed.POST("/rules", ruleHandler.CreateRule)
 			authed.PUT("/rules/:id", ruleHandler.UpdateRule)
@@ -329,6 +331,15 @@ func main() {
 			authed.PUT("/marketplace/packages/:id/rating", marketplaceHandler.Rate)
 			authed.POST("/marketplace/packages/:id/sales", marketplaceHandler.RecordSale)
 			authed.GET("/marketplace/earnings", marketplaceHandler.Earnings)
+			authed.GET("/bots/:id/chats/:chatId/commerce/store", commerceHandler.Store)
+			authed.PUT("/bots/:id/chats/:chatId/commerce/store", commerceHandler.UpdateStore)
+			authed.GET("/bots/:id/chats/:chatId/commerce/categories", commerceHandler.Categories)
+			authed.POST("/bots/:id/chats/:chatId/commerce/categories", commerceHandler.CreateCategory)
+			authed.GET("/bots/:id/chats/:chatId/commerce/products", commerceHandler.Products)
+			authed.POST("/bots/:id/chats/:chatId/commerce/products", commerceHandler.CreateProduct)
+			authed.PUT("/bots/:id/chats/:chatId/commerce/products/:productId/status", commerceHandler.UpdateProductStatus)
+			authed.POST("/bots/:id/chats/:chatId/commerce/products/:productId/inventory", commerceHandler.AddInventory)
+			authed.GET("/bots/:id/chats/:chatId/commerce/orders", commerceHandler.Orders)
 			authed.PUT("/marketplace/packages/:id/review", marketplaceHandler.Review)
 			authed.POST("/marketplace/packages/:id/revoke", marketplaceHandler.Revoke)
 			authed.GET("/marketplace/packages/review", marketplaceHandler.ListReview)
@@ -364,6 +375,7 @@ func main() {
 		api.GET("/plans", planHandler.GetPlans)
 		api.GET("/payment/configs", planHandler.GetPaymentConfigs)
 		api.POST("/payment/callback/:channel", planHandler.PaymentCallback)
+		api.POST("/commerce/payment/callback/stripe", handlers.NewCommerceHandler().StripeCallback)
 
 		// Public API（API Key 鉴权，R7 开放 API）
 		publicHandler := handlers.NewPublicAPIHandler(registry)

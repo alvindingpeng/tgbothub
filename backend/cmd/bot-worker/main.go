@@ -86,6 +86,7 @@ func main() {
 		&skills.VoiceTranscribe{},
 		&skills.MediaSaver{},
 		&skills.Checkin{},
+		&skills.Commerce{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {

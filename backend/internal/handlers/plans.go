@@ -436,6 +436,28 @@ func (h *PlanHandler) stripeCallback(c *gin.Context, channel string, body []byte
 		return
 	}
 	digest := sha256.Sum256(body)
+	if commerceOrderID := event.Data.Object.Metadata["commerce_order_id"]; commerceOrderID != "" {
+		var commerceEventID string
+		err = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO commerce_payment_events(provider,event_id,event_type,payload_sha256) VALUES('stripe',$1,$2,$3) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, event.Type, hex.EncodeToString(digest[:])).Scan(&commerceEventID)
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"received": true, "duplicate": true})
+			return
+		}
+		if event.Type != "checkout.session.completed" || event.Data.Object.PaymentStatus != "paid" {
+			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='ignored',processed_at=NOW() WHERE id=$1`, commerceEventID)
+			c.JSON(http.StatusOK, gin.H{"received": true})
+			return
+		}
+		_, err = NewCommerceHandler().service.MarkPaid(c.Request.Context(), commerceOrderID, channel, event.Data.Object.PaymentIntent, event.Data.Object.AmountTotal, event.Data.Object.Currency)
+		if err != nil {
+			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='failed',error=$2,processed_at=NOW() WHERE id=$1`, commerceEventID, err.Error())
+			Error(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='processed',order_id=$2,processed_at=NOW() WHERE id=$1`, commerceEventID, commerceOrderID)
+		c.JSON(http.StatusOK, gin.H{"received": true})
+		return
+	}
 	var paymentEventID string
 	err = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO payment_events(provider,event_id,event_type,payload_sha256) VALUES('stripe',$1,$2,$3) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, event.Type, hex.EncodeToString(digest[:])).Scan(&paymentEventID)
 	if err != nil {
