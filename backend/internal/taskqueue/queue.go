@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -24,6 +25,14 @@ type Task struct {
 func Enqueue(ctx context.Context, db *pgxpool.Pool, botID, kind string, payload []byte) error {
 	key := fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+":"), payload...)))
 	_, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key)
+		SELECT tenant_id,id,$2,$3,$4 FROM bots WHERE id=$1
+		ON CONFLICT (bot_id,kind,idempotency_key) WHERE idempotency_key<>'' AND status IN ('pending','running') DO NOTHING`, botID, kind, payload, key)
+	return err
+}
+
+func EnqueueTx(ctx context.Context, tx pgx.Tx, botID, kind string, payload []byte) error {
+	key := fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+":"), payload...)))
+	_, err := tx.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key)
 		SELECT tenant_id,id,$2,$3,$4 FROM bots WHERE id=$1
 		ON CONFLICT (bot_id,kind,idempotency_key) WHERE idempotency_key<>'' AND status IN ('pending','running') DO NOTHING`, botID, kind, payload, key)
 	return err

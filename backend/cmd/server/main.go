@@ -103,6 +103,7 @@ func main() {
 		&skills.MediaSaver{},
 		&skills.Checkin{},
 		&skills.Commerce{},
+		&skills.TwoWayInbox{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {
@@ -272,6 +273,7 @@ func main() {
 			collaborationHandler := handlers.NewCollaborationHandler()
 			marketplaceHandler := handlers.NewMarketplaceHandler()
 			commerceHandler := handlers.NewCommerceHandler()
+			twoWayHandler := &handlers.TwoWayHandler{}
 			authed.GET("/rules", ruleHandler.ListRules)
 			authed.POST("/rules", ruleHandler.CreateRule)
 			authed.PUT("/rules/:id", ruleHandler.UpdateRule)
@@ -340,6 +342,11 @@ func main() {
 			authed.PUT("/bots/:id/chats/:chatId/commerce/products/:productId/status", commerceHandler.UpdateProductStatus)
 			authed.POST("/bots/:id/chats/:chatId/commerce/products/:productId/inventory", commerceHandler.AddInventory)
 			authed.GET("/bots/:id/chats/:chatId/commerce/orders", commerceHandler.Orders)
+			authed.GET("/bots/:id/two-way-inbox", twoWayHandler.Get)
+			authed.PUT("/bots/:id/two-way-inbox", twoWayHandler.Update)
+			authed.GET("/bots/:id/two-way-inbox/conversations", twoWayHandler.Conversations)
+			authed.POST("/bots/:id/two-way-inbox/blocked", twoWayHandler.Block)
+			authed.DELETE("/bots/:id/two-way-inbox/blocked/:userId", twoWayHandler.Unblock)
 			authed.PUT("/marketplace/packages/:id/review", marketplaceHandler.Review)
 			authed.POST("/marketplace/packages/:id/revoke", marketplaceHandler.Revoke)
 			authed.GET("/marketplace/packages/review", marketplaceHandler.ListReview)

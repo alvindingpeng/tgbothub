@@ -9,6 +9,7 @@ import { getBotChats, listBots, addChat, getBotProcessStatus, restartBot } from 
 import type { BotWithStats, Chat, ProcessStatus } from '@/lib/types';
 import { Link } from '@/i18n/navigation';
 import { ArrowLeft, Plus, X, Settings, Terminal, RefreshCw, Activity, LayoutGrid } from 'lucide-react';
+import TwoWayInboxManager from '@/components/twoway/TwoWayInboxManager';
 
 export default function BotDetailPage() {
   const tr = useTranslations('botDetail');
@@ -209,6 +210,8 @@ export default function BotDetailPage() {
             </div>
           </div>
         )}
+
+        <TwoWayInboxManager botId={botId} />
 
         {/* Chat list */}
         <div>

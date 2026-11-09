@@ -13,6 +13,7 @@ import (
 	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/ruleengine"
 	"github.com/telegrambothub/backend/internal/skills"
+	"github.com/telegrambothub/backend/internal/twoway"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -55,6 +56,12 @@ func (i *Instance) RegisterHandlers() {
 		go i.processMessage(c.Message())
 		return nil
 	})
+	for _, endpoint := range []string{telebot.OnAudio, telebot.OnVideoNote, telebot.OnContact, telebot.OnLocation} {
+		i.Bot.Handle(endpoint, func(c telebot.Context) error {
+			go i.processMessage(c.Message())
+			return nil
+		})
+	}
 	// 入群
 	i.Bot.Handle(telebot.OnUserJoined, func(c telebot.Context) error {
 		go i.processUserJoin(c.Message())
@@ -194,6 +201,15 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 		return
 	}
 	log.Printf("📨 收到消息 chat_id=%d type=%s text=%q", msg.Chat.ID, msg.Chat.Type, msg.Text)
+	if msg.Chat.Type == telebot.ChatPrivate {
+		handled, err := twoway.ProcessPrivateMessage(context.Background(), database.Pool, i.ID, i.Bot, msg)
+		if err != nil {
+			log.Printf("⚠️ 双向私聊消息入队失败 bot_id=%s chat_id=%d: %v", i.ID, msg.Chat.ID, err)
+		}
+		if handled {
+			return
+		}
+	}
 	// 仅处理群组和超级群组
 	if msg.Chat.Type != "group" && msg.Chat.Type != "supergroup" {
 		return

@@ -20,6 +20,7 @@ import (
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/skills"
 	"github.com/telegrambothub/backend/internal/taskqueue"
+	"github.com/telegrambothub/backend/internal/twoway"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -87,6 +88,7 @@ func main() {
 		&skills.MediaSaver{},
 		&skills.Checkin{},
 		&skills.Commerce{},
+		&skills.TwoWayInbox{},
 	}
 	for _, s := range skillsToRegister {
 		if err := registry.Register(s); err != nil {
@@ -204,16 +206,24 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 			if err != nil {
 				continue
 			}
-			if task.Kind != "telegram_update" {
-				taskqueue.Fail(context.Background(), database.Pool, task, fmt.Errorf("unsupported task kind %s", task.Kind))
-				continue
+			switch task.Kind {
+			case "telegram_update":
+				var update telebot.Update
+				if err = json.Unmarshal(task.Payload, &update); err == nil {
+					inst.Bot.ProcessUpdate(update)
+				}
+			case twoway.TaskKind:
+				var payload twoway.CopyTask
+				if err = json.Unmarshal(task.Payload, &payload); err == nil {
+					err = twoway.Deliver(context.Background(), database.Pool, inst.Bot, payload)
+				}
+			default:
+				err = fmt.Errorf("unsupported task kind %s", task.Kind)
 			}
-			var update telebot.Update
-			if err = json.Unmarshal(task.Payload, &update); err != nil {
+			if err != nil {
 				taskqueue.Fail(context.Background(), database.Pool, task, err)
 				continue
 			}
-			inst.Bot.ProcessUpdate(update)
 			taskqueue.Complete(context.Background(), database.Pool, task)
 		}
 	}
