@@ -2,7 +2,15 @@
 set -euo pipefail
 release_id="${1:?usage: $0 <release-id> <artifact-dir>}"
 artifact_dir="${2:?usage: $0 <release-id> <artifact-dir>}"
-root=/mnt/data/tbh
+root="${TBH_ROOT:-/opt/telegrambothub}"
+if [ ! -d "$root" ]; then
+  root=/mnt/data/tbh
+fi
+if [ -r /opt/telegrambothub/shared/.env ]; then
+  env_file=/opt/telegrambothub/shared/.env
+else
+  env_file="$root/opt/.env"
+fi
 release="$root/releases/$release_id"
 previous="$(readlink -f "$root/current" 2>/dev/null || true)"
 install -d "$release/opt" "$release/www"
@@ -18,8 +26,8 @@ if [ ! -d "$release/www/node_modules" ]; then
     exit 1
   fi
 fi
-(cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && ./server --migrate-only)
-(cd "$release/opt" && set -a && . "$root/opt/.env" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
+(cd "$release/opt" && set -a && . "$env_file" && set +a && ./server --migrate-only)
+(cd "$release/opt" && set -a && . "$env_file" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
 canary_pid=$!
 ready=0
 for _ in $(seq 1 20); do if curl -fsS http://127.0.0.1:18080/health >/dev/null; then ready=1; break; fi; sleep 1; done

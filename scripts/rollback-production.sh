@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=/mnt/data/tbh
+root="${TBH_ROOT:-/opt/telegrambothub}"
+if [ ! -d "$root" ]; then
+  root=/mnt/data/tbh
+fi
 current="$(readlink -f "$root/current")"
 previous="$(cat "$current/previous-release")"
 test -d "$previous"
