@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useRouter } from '@/i18n/navigation';
 import { useTranslations, useLocale } from 'next-intl';
 import AppShell from '@/components/layout/AppShell';
-import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminUpdatePlanPrices, adminDeleteUser, adminGetSkills, adminUpdateSkill, adminUpdateSkillCommand, adminUpdateSkillI18n, adminGetNodes, adminCreateNode, adminUpdateNode, adminDeleteNode, adminGetNodeBots, adminGetNode, adminMigrateBot, adminGetWireGuard, adminGetNodeWireGuard, adminAddNodePeer, adminRemoveNodePeer, adminSetDefaultNode, adminReorderNodes, adminGetMonitorAlerts, adminTestMonitorAlert, me } from '@/lib/api';
+import { adminGetUsers, adminUpdateRole, adminUpdatePlan, adminGetStats, adminGetHealth, adminGetAuditLogs, adminGetSettings, adminUpdateSettings, adminGetBots, adminGetOrders, adminGetPaymentConfigs, adminUpdatePaymentConfig, getPlans, adminUpdatePlanFeatures, adminUpdatePlanPrices, adminDeleteUser, adminGetSkills, adminUpdateSkill, adminUpdateSkillCommand, adminUpdateSkillI18n, adminGetNodes, adminCreateNode, adminUpdateNode, adminDeleteNode, adminGetNodeBots, adminGetNode, adminMigrateBot, adminGetMigration, adminGetWireGuard, adminGetNodeWireGuard, adminAddNodePeer, adminRemoveNodePeer, adminSetDefaultNode, adminReorderNodes, adminRotateNodeToken, adminGetMonitorAlerts, adminTestMonitorAlert, me } from '@/lib/api';
 import type { AdminUserItem, AdminStats, AdminHealth, PlanInfo, PaymentConfig, User, SkillDef, AuditLogItem, CommandMeta, AdminNodeItem, WireGuardStatus, WireGuardPeerStatus, WireGuardClientConfig } from '@/lib/types';
 import { PAYMENT_PROVIDERS, type PaymentProvider } from '@/lib/payment';
 import { Users, Bot, MessageSquare, Settings, Shield, Crown, Search, CreditCard, ShoppingCart, History, Activity, ArrowLeft, Zap, Package, ShieldCheck, Filter, AlertTriangle, BarChart3, Bell, Lock, FileText, Eye, EyeOff, Info, Waves, Hand, Terminal, Save, CalendarCheck, Server, Copy, CheckCircle2, Loader2, RefreshCw, ArrowRight, Globe, X } from 'lucide-react';
@@ -575,8 +575,21 @@ export default function AdminPage() {
   const doMigrate = async (botId: string, targetNodeId: string) => {
     setMigrateMsg(''); setMigrateErr(false);
     try {
-      await adminMigrateBot(botId, targetNodeId);
+      const dispatched = await adminMigrateBot(botId, targetNodeId);
       setMigrateErr(false); setMigrateMsg(tr('msg.migrateDispatched'));
+      // Remote handoff is asynchronous. Confirm its terminal state instead of
+      // reporting success from the initial 202 response.
+      if (dispatched?.migration_id) {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const migration = await adminGetMigration(dispatched.migration_id);
+          if (migration.status === 'succeeded' || migration.status === 'failed') {
+            setMigrateErr(migration.status === 'failed');
+            setMigrateMsg(migration.status === 'succeeded' ? tr('msg.migrateSuccess') : migration.error || tr('msg.migrateFailed'));
+            break;
+          }
+        }
+      }
       if (migrateNode) {
         const onNode = await adminGetNodeBots(migrateNode.id);
         setMigrateOnNode(onNode || []);
@@ -593,6 +606,13 @@ export default function AdminPage() {
   const handleDeleteNode = async (n: AdminNodeItem) => {
     if (!confirm(tr('msg.revokeConfirm', { name: n.name }))) return;
 	try { await adminDeleteNode(n.id); fetchData(); } catch { toast(tr('msg.revokeFailed'),{kind:'error'}); }
+  };
+  const handleRotateNodeToken = async (n: AdminNodeItem) => {
+    if (!confirm(tr('msg.rotateTokenConfirm', { name: n.name }))) return;
+    try {
+      const result = await adminRotateNodeToken(n.id);
+      window.prompt(tr('msg.rotateTokenReady', { token: '' }), result.token);
+    } catch { toast(tr('msg.rotateTokenFailed'), { kind: 'error' }); }
   };
   // 部署顺序编排：设置默认子节点
   const handleSetDefaultNode = async (n: AdminNodeItem) => {
@@ -1094,12 +1114,14 @@ export default function AdminPage() {
                             <div className="flex flex-col items-start gap-1">
                               <span className={cn('text-xs px-2 py-0.5 rounded-full',
                                 n.status === 'online' ? 'bg-success/10 text-success' :
-                                n.status === 'draining' ? 'bg-warning/10 text-warning' : 'bg-danger/10 text-danger')}>
-                                {n.status === 'online' ? tr('nodes.statusAgentOnline') : n.status === 'draining' ? tr('nodes.statusDraining') : tr('nodes.statusAgentOffline')}
+                                n.status === 'offline' ? 'bg-danger/10 text-danger' : 'bg-warning/10 text-warning')}>
+                                {n.status === 'online' ? tr('nodes.statusAgentOnline') :
+                                 n.status === 'offline' ? tr('nodes.statusAgentOffline') :
+                                 n.status === 'draining' ? tr('nodes.statusDraining') : n.status}
                               </span>
                               {n.wg_enabled && (
                                 <span className={cn('text-[11px] px-2 py-0.5 rounded-full', wgConnected ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning')}>
-                                  {wgConnected ? tr('nodes.statusWGConnected') : tr('nodes.statusWGStale')}
+                                  {n.wg_connected || wgConnected ? tr('nodes.statusWGConnected') : tr('nodes.statusWGStale')}
                                 </span>
                               )}
                             </div>
@@ -1133,6 +1155,7 @@ export default function AdminPage() {
                           <td className="px-4 py-3 text-xs font-mono text-text-muted">{n.version || '-'}</td>
                           <td className="px-4 py-3 text-xs">
                             <span className={stale ? 'text-danger' : 'text-text-muted'}>{tr('nodes.agentHeartbeat')}{timeAgo(n.last_heartbeat)}{stale ? tr('nodes.lost') : ''}</span>
+                            {typeof n.heartbeat_age_sec === 'number' && <span className="ml-2 text-[10px] text-text-muted">{n.heartbeat_age_sec}s</span>}
                           </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap gap-3">
@@ -1143,6 +1166,7 @@ export default function AdminPage() {
                                   <button onClick={() => openEdit(n)} className="text-xs text-accent hover:underline">{tr('nodes.edit')}</button>
                                   <button onClick={() => toggleDetail(n)} className="text-xs text-text-secondary hover:underline">{expanded === n.id ? tr('nodes.collapse') : tr('nodes.detail')}</button>
                                   <button onClick={() => handleDrainNode(n)} className="text-xs text-warning hover:underline">{n.status === 'draining' ? tr('nodes.resume') : tr('nodes.drain')}</button>
+                                  <button onClick={() => handleRotateNodeToken(n)} className="text-xs text-warning hover:underline">{tr('nodes.rotateToken')}</button>
                                   <button onClick={() => handleDeleteNode(n)} className="text-xs text-danger hover:underline">{tr('nodes.revoke')}</button>
                                 </>
                               ) : <span className="text-xs text-text-muted">{tr('nodes.controlPlane')}</span>}

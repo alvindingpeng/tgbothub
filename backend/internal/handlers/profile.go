@@ -51,14 +51,28 @@ func (h *ProfileHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE users SET password_hash=$2, updated_at=NOW() WHERE id=$1`,
-		userID, string(newHash))
+	tx, err := database.Pool.Begin(context.Background())
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "更新失败")
 		return
 	}
-
+	defer tx.Rollback(context.Background())
+	if _, err = tx.Exec(context.Background(),
+		`UPDATE users SET password_hash=$2, token_version=COALESCE(token_version,0)+1, updated_at=NOW() WHERE id=$1`,
+		userID, string(newHash)); err != nil {
+		Error(c, http.StatusInternalServerError, "更新失败")
+		return
+	}
+	if _, err = tx.Exec(context.Background(),
+		`UPDATE auth_sessions SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		Error(c, http.StatusInternalServerError, "撤销会话失败")
+		return
+	}
+	if err = tx.Commit(context.Background()); err != nil {
+		Error(c, http.StatusInternalServerError, "更新失败")
+		return
+	}
+	middleware.ClearAuthCookie(c)
 	OKMessage(c, "密码已修改")
 }
 

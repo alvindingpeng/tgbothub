@@ -89,7 +89,7 @@ func (h *WorkspaceHandler) Members(c *gin.Context) {
 }
 
 func (h *WorkspaceHandler) AddMember(c *gin.Context) {
-	if !AuthorizeWorkspace(c, PermissionAdmin) {
+	if !requireWorkspaceOwner(c) {
 		return
 	}
 	var req struct {
@@ -103,8 +103,18 @@ func (h *WorkspaceHandler) AddMember(c *gin.Context) {
 		return
 	}
 	var userID string
+	var currentMemberRole string
 	if database.Pool.QueryRow(context.Background(), `SELECT id FROM users WHERE lower(email)=lower($1)`, req.Email).Scan(&userID) != nil {
 		Error(c, 404, "user not found")
+		return
+	}
+	_ = database.Pool.QueryRow(context.Background(), `SELECT role FROM workspace_members WHERE tenant_id=$1 AND user_id=$2`, middleware.GetTenantID(c), middleware.GetUserID(c)).Scan(&currentMemberRole)
+	if !middleware.IsAdmin(c) && currentMemberRole != "owner" {
+		Error(c, 403, "workspace owner permission required")
+		return
+	}
+	if req.Role == "owner" {
+		Error(c, 400, "use ownership transfer to assign owner")
 		return
 	}
 	canEdit, canPublish := req.Role == "admin" || req.Role == "operator", req.Role == "admin"
@@ -124,7 +134,7 @@ func (h *WorkspaceHandler) AddMember(c *gin.Context) {
 }
 
 func (h *WorkspaceHandler) RemoveMember(c *gin.Context) {
-	if !AuthorizeWorkspace(c, PermissionAdmin) {
+	if !requireWorkspaceOwner(c) {
 		return
 	}
 	userID := c.Param("userId")

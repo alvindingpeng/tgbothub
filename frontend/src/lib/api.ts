@@ -234,6 +234,9 @@ export const adminDeleteNode = (id: string) =>
 export const adminSetDefaultNode = (id: string) =>
   api.post(`/admin/nodes/${id}/set-default`).then((r) => r.data);
 
+export const adminRotateNodeToken = (id: string) =>
+  api.post(`/admin/nodes/${id}/token/rotate`).then((r) => r.data);
+
 export const adminReorderNodes = (ids: string[]) =>
   api.post('/admin/node-order', { ids }).then((r) => r.data);
 
@@ -255,6 +258,9 @@ export const adminRemoveNodePeer = (id: string) =>
 // ============ 监控与告警 ============
 export const adminGetMonitorAlerts = () =>
   api.get('/admin/monitor/alerts').then((r) => r.data);
+
+export const adminGetMigration = (id: string) =>
+  api.get(`/admin/migrations/${id}`).then((r) => r.data);
 
 export const adminTestMonitorAlert = () =>
   api.post('/admin/monitor/test').then((r) => r.data);

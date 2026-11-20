@@ -9,3 +9,6 @@ mv -Tf "$root/current.new" "$root/current"
 systemctl restart telegrambothub telegrambothub-frontend
 sleep 5
 curl -fsS http://127.0.0.1:8080/health >/dev/null
+curl -fsS -o /dev/null http://127.0.0.1:3000/zh-CN
+test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/zh-CN/admin)" != "500"
+test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me)" = "401"

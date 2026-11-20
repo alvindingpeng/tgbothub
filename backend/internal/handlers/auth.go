@@ -101,7 +101,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	// 生成 JWT（含 role）
-	token, err := middleware.GenerateToken(user.ID, user.Email, user.Role)
+	token, err := middleware.GenerateSessionToken(user.ID, user.Email, user.Role, c.ClientIP(), c.GetHeader("User-Agent"))
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "生成 token 失败")
 		return
@@ -143,7 +143,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	// 生成 JWT（含 role）
-	token, err := middleware.GenerateToken(user.ID, user.Email, user.Role)
+	token, err := middleware.GenerateSessionToken(user.ID, user.Email, user.Role, c.ClientIP(), c.GetHeader("User-Agent"))
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "生成 token 失败")
 		return
@@ -174,8 +174,14 @@ func allowLoginAttempt(c *gin.Context, email string) bool {
 	return ipCount <= int64(ipLimit) && emailCount <= int64(emailLimit)
 }
 
-// Logout 清除当前浏览器会话
+// Logout revokes the server-side session before clearing the browser cookie.
 func (h *AuthHandler) Logout(c *gin.Context) {
+	if sessionID, err := middleware.RevokeCurrentSession(c); err != nil {
+		Error(c, http.StatusInternalServerError, "failed to revoke session")
+		return
+	} else if sessionID != "" {
+		Audit(c, "auth.session.revoke", "session", sessionID, nil)
+	}
 	middleware.ClearAuthCookie(c)
 	OKMessage(c, "已退出")
 }

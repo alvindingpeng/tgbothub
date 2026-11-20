@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -140,6 +141,10 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		"TBH_SUPERVISOR_URL="+pm.supervisorURL,
 		"TBH_BOT_LEASE_OWNER="+pm.ownerID,
 		"TBH_BOT_LEASE_TOKEN="+strconv.FormatInt(leaseToken, 10),
+		"TBH_NODE_TOKEN="+os.Getenv("TBH_NODE_TOKEN"),
+		"TBH_NODE_ID="+pm.nodeID,
+		"TBH_NODE_ADDRESS="+autoDetectNodeAddress(),
+		"TBH_RUNTIME_VERSION="+os.Getenv("TBH_RUNTIME_VERSION"),
 	)
 
 	// Webhook 模式：若配置了 BOT_WEBHOOK_DOMAIN，则通知 worker 不走 Long Polling，
@@ -412,12 +417,15 @@ func (pm *ProcessManager) MonitorLoop() {
 
 // StartAll 启动所有活跃的 Bot
 func (pm *ProcessManager) StartAll() error {
-	nodeID := os.Getenv("TBH_NODE_ID")
-	if nodeID == "" {
-		nodeID = "local"
-	}
-	rows, err := database.Pool.Query(context.Background(),
-		`SELECT id, token_enc FROM bots WHERE status='active' AND COALESCE(node_id,'local')=$1`, nodeID)
+	rows, err := database.Pool.Query(context.Background(), `
+		SELECT b.id,b.token_enc FROM bots b
+		WHERE b.status='active' AND COALESCE(b.node_id,'local')=$1
+		AND NOT EXISTS(
+			SELECT 1 FROM node_migrations m
+			WHERE m.bot_id=b.id AND m.source_node_id=$1
+			AND m.status IN ('pending','starting_target','running')
+			AND m.expires_at>NOW()
+		)`, pm.nodeID)
 	if err != nil {
 		return fmt.Errorf("查询 bots 失败: %w", err)
 	}
@@ -450,15 +458,31 @@ func (pm *ProcessManager) StartAll() error {
 
 func (pm *ProcessManager) reconcileAssignments() {
 	nodeID := pm.nodeID
-	rows, err := database.Pool.Query(context.Background(), `SELECT id,token_enc FROM bots WHERE status='active' AND COALESCE(node_id,'local')=$1`, nodeID)
+	rows, err := database.Pool.Query(context.Background(), `SELECT b.id,b.token_enc,
+		EXISTS(SELECT 1 FROM node_migrations m WHERE m.bot_id=b.id AND m.target_node_id=$1
+			AND m.status IN ('pending','starting_target','running') AND m.expires_at>NOW()) AS target_handoff,
+		EXISTS(SELECT 1 FROM node_migrations m WHERE m.bot_id=b.id AND m.source_node_id=$1
+			AND m.status IN ('pending','starting_target','running') AND m.expires_at>NOW()) AS source_handoff
+		FROM bots b WHERE b.status='active' AND (COALESCE(b.node_id,'local')=$1 OR
+		EXISTS(SELECT 1 FROM node_migrations m WHERE m.bot_id=b.id AND m.target_node_id=$1
+			AND m.status IN ('pending','starting_target','running') AND m.expires_at>NOW()) OR
+		EXISTS(SELECT 1 FROM node_migrations m WHERE m.bot_id=b.id AND m.source_node_id=$1
+			AND m.status IN ('pending','starting_target','running') AND m.expires_at>NOW()))`, nodeID)
 	if err != nil {
 		return
 	}
 	assigned := map[string]string{}
+	handoffs := map[string]bool{}
+	sourceHandoffs := map[string]bool{}
 	for rows.Next() {
 		var id, token string
-		if rows.Scan(&id, &token) == nil {
-			assigned[id] = token
+		var targetHandoff, sourceHandoff bool
+		if rows.Scan(&id, &token, &targetHandoff, &sourceHandoff) == nil {
+			if !sourceHandoff {
+				assigned[id] = token
+			}
+			handoffs[id] = targetHandoff
+			sourceHandoffs[id] = sourceHandoff
 		}
 	}
 	rows.Close()
@@ -469,7 +493,7 @@ func (pm *ProcessManager) reconcileAssignments() {
 	}
 	pm.mu.RUnlock()
 	for _, id := range running {
-		if _, ok := assigned[id]; !ok {
+		if _, ok := assigned[id]; !ok || sourceHandoffs[id] {
 			pm.StopBot(id)
 			continue
 		}
@@ -485,8 +509,47 @@ func (pm *ProcessManager) reconcileAssignments() {
 		if !pm.IsOnline(id) {
 			if err := pm.StartBot(id, token); err != nil {
 				log.Printf("assignment start failed bot=%s node=%s: %v", id, nodeID, err)
+				continue
+			}
+			if handoffs[id] && !sourceHandoffs[id] {
+				go pm.acknowledgeAssignment(id)
 			}
 		}
+	}
+}
+
+// acknowledgeAssignment tells the control plane that a remote migration is
+// safe to finalize only after this node holds the bot runtime lease.
+func (pm *ProcessManager) acknowledgeAssignment(botID string) {
+	var migrationID string
+	if database.Pool.QueryRow(context.Background(), `SELECT id FROM node_migrations
+		WHERE bot_id=$1 AND target_node_id=$2 AND status='starting_target'
+		AND expires_at>NOW() ORDER BY created_at DESC LIMIT 1`, botID, pm.nodeID).Scan(&migrationID) != nil {
+		return
+	}
+	if pm.nodeID == "local" {
+		if err := FinalizeMigrationForNode(context.Background(), database.Pool, migrationID, pm.nodeID); err != nil {
+			log.Printf("local migration acknowledgement failed bot=%s migration=%s: %v", botID, migrationID, err)
+		}
+		return
+	}
+	nodeToken := os.Getenv("TBH_NODE_TOKEN")
+	if nodeToken == "" || pm.supervisorURL == "" {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(pm.supervisorURL, "/")+"/api/internal/node-migrations/"+migrationID+"/ack", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("X-Node-Token", nodeToken)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		log.Printf("migration acknowledgement failed bot=%s migration=%s: %v", botID, migrationID, err)
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		log.Printf("migration acknowledgement rejected bot=%s migration=%s status=%d", botID, migrationID, resp.StatusCode)
 	}
 }
 
@@ -630,6 +693,31 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return v
+}
+
+// The control plane needs a reachable address for diagnostics. Operators can
+// set TBH_NODE_ADDRESS; otherwise the WG interface is preferred when present.
+func autoDetectNodeAddress() string {
+	if address := strings.TrimSpace(os.Getenv("TBH_NODE_ADDRESS")); address != "" {
+		return address
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range interfaces {
+		if iface.Name != "wg0" || iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err == nil && len(addrs) > 0 {
+			host, _, err := net.ParseCIDR(addrs[0].String())
+			if err == nil {
+				return host.String()
+			}
+		}
+	}
+	return ""
 }
 
 func workerHealthy(port int) bool {

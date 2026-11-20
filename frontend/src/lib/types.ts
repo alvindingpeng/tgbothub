@@ -298,7 +298,12 @@ export interface AdminNodeItem {
   id: string;
   name: string;
   address: string;
-  status: 'online' | 'offline' | 'draining';
+  status: 'online' | 'offline' | 'draining' | 'degraded' | 'wg_connected_only';
+  lifecycle_status?: 'online' | 'offline' | 'draining';
+  wg_connected?: boolean;
+  wg_last_handshake?: string | null;
+  heartbeat_age_sec?: number;
+  schedulable?: boolean;
   capacity: number;
   cpu_percent: number;
   mem_percent: number;

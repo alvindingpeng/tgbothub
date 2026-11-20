@@ -21,6 +21,14 @@ type HeartbeatRequest struct {
 	WorkerPort    int    `json:"worker_port"`
 }
 
+// NodeHeartbeatSnapshot is sent by a remote execution worker. Resource
+// sampling is expanded by the node agent, not by one Bot process.
+type NodeHeartbeatSnapshot struct {
+	NodeID  string `json:"node_id"`
+	Address string `json:"address"`
+	Version string `json:"version"`
+}
+
 // ProcessStatusInfo 进程状态信息（返回给前端）
 type ProcessStatusInfo struct {
 	BotID         string `json:"bot_id"`

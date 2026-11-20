@@ -53,7 +53,11 @@ func main() {
 	// 连接 Redis
 	log.Println("📦 连接 Redis...")
 	if err := database.ConnectRedis(cfg.RedisAddr()); err != nil {
-		log.Fatalf(" ? Redis 连接失败: %v", err)
+		if len(os.Args) > 1 && os.Args[1] == "--migrate-only" {
+			log.Printf("⚠️ Redis 不可用，仅执行数据库迁移: %v", err)
+		} else {
+			log.Fatalf(" ? Redis 连接失败: %v", err)
+		}
 	}
 	log.Println(" ? Redis 已连 ?")
 
@@ -144,6 +148,9 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	if err := r.SetTrustedProxies([]string{"127.0.0.1", "::1"}); err != nil {
+		log.Fatalf("configure trusted proxies: %v", err)
+	}
 	r.Use(gin.Recovery())
 	middleware.MetricsToken = os.Getenv("METRICS_TOKEN")
 	r.Use(middleware.Observability())
@@ -194,14 +201,17 @@ func main() {
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		})
 		nodeHandler := handlers.NewNodeHandler(engine)
+		// These endpoints reject public proxy traffic inside the handlers; only
+		// loopback and WireGuard peers with a node token are accepted.
 		api.POST("/internal/nodes/register", nodeHandler.Register)
+		api.POST("/internal/node-bootstrap", nodeHandler.Bootstrap)
 		api.POST("/internal/nodes/:id/heartbeat", nodeHandler.Heartbeat)
+		api.POST("/internal/node-migrations/:id/ack", nodeHandler.AcknowledgeMigration)
 
 		// 认证（无需 token ?
 		authHandler := handlers.NewAuthHandler()
 		api.POST("/auth/register", authHandler.Register)
 		api.POST("/auth/login", authHandler.Login)
-		api.POST("/auth/logout", authHandler.Logout)
 
 		// Handlers（在 authed group 外定义，以便 webhook 也能访问 ?
 		botHandler := handlers.NewBotHandler(engine)
@@ -212,6 +222,7 @@ func main() {
 		authed.Use(middleware.AuthMiddleware(), handlers.AuditMiddleware())
 		{
 			authed.GET("/auth/me", authHandler.Me)
+			authed.POST("/auth/logout", authHandler.Logout)
 			authed.POST("/client-errors", handlers.ClientError)
 
 			workspaceHandler := handlers.NewWorkspaceHandler()
@@ -417,6 +428,7 @@ func main() {
 			admin.PUT("/nodes/:id", nodeHandler.Update)
 			admin.DELETE("/nodes/:id", nodeHandler.Delete)
 			admin.GET("/nodes/:id/bots", nodeHandler.Bots)
+			admin.POST("/nodes/:id/token/rotate", nodeHandler.RotateToken)
 			admin.GET("/tasks/dead", nodeHandler.DeadTasks)
 			admin.POST("/tasks/:id/replay", nodeHandler.ReplayTask)
 			admin.POST("/bots/:botId/migrate", nodeHandler.MigrateBot)

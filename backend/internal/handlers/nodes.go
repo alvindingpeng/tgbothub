@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -23,7 +25,11 @@ import (
 
 type NodeHandler struct{ engine *botengine.Engine }
 
-func NewNodeHandler(engine *botengine.Engine) *NodeHandler { return &NodeHandler{engine: engine} }
+func NewNodeHandler(engine *botengine.Engine) *NodeHandler {
+	h := &NodeHandler{engine: engine}
+	go h.monitorMigrations()
+	return h
+}
 
 type nodeHeartbeat struct {
 	NodeID       string            `json:"node_id"`
@@ -42,13 +48,124 @@ type nodeHeartbeat struct {
 	Labels       map[string]string `json:"labels"`
 }
 
+func nodeRegistrationClientIP(c *gin.Context) string {
+	// The HTTP server trusts only loopback as a reverse proxy. Gin therefore
+	// accepts forwarding headers only from nginx and cannot be spoofed by a
+	// direct client.
+	return strings.TrimSpace(c.ClientIP())
+}
+
+func nodeControlPlaneIP(ip string) bool {
+	parsed := net.ParseIP(ip)
+	if parsed != nil && parsed.IsLoopback() {
+		return true
+	}
+	if !strings.HasPrefix(ip, "10.66.") {
+		return false
+	}
+	host, _, err := net.ParseCIDR(ip + "/32")
+	return err == nil && strings.HasPrefix(host.String(), "10.66.")
+}
+
+// nodeRuntimeStatus derives one operator-facing status from two transports:
+// process heartbeat and WireGuard reachability. The raw status remains
+// available as lifecycle_status for backwards compatibility.
+func nodeRuntimeStatus(lifecycle string, wgEnabled bool, heartbeat, lease, handshake *time.Time, now time.Time) (string, int64, bool) {
+	if lifecycle == "draining" {
+		return "draining", heartbeatAge(heartbeat, now), false
+	}
+	heartbeatFresh := heartbeat != nil && now.Sub(*heartbeat) <= 2*time.Minute
+	leaseFresh := lease != nil && !now.After(*lease)
+	handshakeFresh := handshake != nil && now.Sub(*handshake) <= 3*time.Minute
+	switch {
+	case heartbeatFresh && lease != nil && now.After(*lease):
+		// A fresh heartbeat accompanied by a stale lease means the process can
+		// answer but the scheduler cannot safely assign new work.
+		return "degraded", heartbeatAge(heartbeat, now), false
+	case heartbeatFresh && leaseFresh:
+		if !wgEnabled || handshakeFresh {
+			return "online", heartbeatAge(heartbeat, now), true
+		}
+		return "degraded", heartbeatAge(heartbeat, now), true
+	case heartbeatFresh:
+		return "degraded", heartbeatAge(heartbeat, now), false
+	case handshakeFresh:
+		return "wg_connected_only", heartbeatAge(heartbeat, now), false
+	default:
+		return "offline", heartbeatAge(heartbeat, now), false
+	}
+}
+
+func heartbeatAge(heartbeat *time.Time, now time.Time) int64 {
+	if heartbeat == nil {
+		return -1
+	}
+	return int64(now.Sub(*heartbeat).Seconds())
+}
+
+func nodeWireGuardHandshake(publicKey string, now time.Time) *time.Time {
+	if publicKey == "" {
+		return nil
+	}
+	snapshot, err := readWireGuardSnapshot(wireGuardDumpPath, now)
+	if err != nil {
+		return nil
+	}
+	peer, ok := snapshot.Peers[publicKey]
+	if !ok || peer.HandshakeSec <= 0 {
+		return nil
+	}
+	t := now.Add(-time.Duration(peer.HandshakeSec) * time.Second)
+	return &t
+}
+
 func (h *NodeHandler) refreshLocal() {
 	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),lease_expires_at=NOW()+INTERVAL '90 seconds',updated_at=NOW(),worker_count=(SELECT COUNT(*) FROM bots WHERE status='active' AND COALESCE(node_id,'local')='local') WHERE id='local'`)
 	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='offline' WHERE id<>'local' AND last_heartbeat<NOW()-INTERVAL '2 minutes' AND status<>'draining'`)
 }
 
+func (h *NodeHandler) monitorMigrations() {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		h.sweepExpiredMigrations(context.Background())
+	}
+}
+
+// sweepExpiredMigrations leaves the source assignment in place when the target
+// does not acknowledge before the handoff deadline.
+func (h *NodeHandler) sweepExpiredMigrations(ctx context.Context) {
+	rows, err := database.Pool.Query(ctx, `SELECT id,bot_id,source_node_id,target_node_id
+		FROM node_migrations
+		WHERE status IN ('pending','starting_target','running') AND expires_at<=NOW()
+		ORDER BY created_at`)
+	if err != nil {
+		return
+	}
+	var expired []struct{ id, botID, source, target string }
+	for rows.Next() {
+		var item struct{ id, botID, source, target string }
+		if rows.Scan(&item.id, &item.botID, &item.source, &item.target) == nil {
+			expired = append(expired, item)
+		}
+	}
+	rows.Close()
+	for _, item := range expired {
+		tag, err := database.Pool.Exec(ctx, `UPDATE node_migrations SET status='failed',
+			error='target acknowledgement timed out',completed_at=NOW(),updated_at=NOW()
+			WHERE id=$1 AND status IN ('pending','starting_target','running')`, item.id)
+		if err != nil || tag.RowsAffected() != 1 {
+			continue
+		}
+		if item.target == "local" && h.engine != nil {
+			h.engine.StopBot(item.botID)
+		}
+	}
+}
+
 func (h *NodeHandler) List(c *gin.Context) {
 	h.refreshLocal()
+	now := time.Now()
 	rows, err := database.Pool.Query(context.Background(), `SELECT n.id,n.name,n.address,n.status,n.capacity,n.cpu_percent,n.mem_percent,n.mem_used_mb,n.mem_total_mb,n.load1,n.worker_count,n.worker_count,n.worker_count,n.version,n.last_heartbeat,n.created_at,n.is_default,n.order_index,n.wg_enabled,n.wg_public_key,n.wg_internal_ip,n.wg_endpoint,n.region,n.labels,n.scheduling_enabled,n.drain_started_at,n.lease_expires_at,n.fencing_token FROM nodes n ORDER BY CASE WHEN id='local' THEN 0 ELSE 1 END,is_default DESC,order_index,created_at`)
 	if err != nil {
 		Error(c, 500, "query nodes failed")
@@ -66,7 +183,9 @@ func (h *NodeHandler) List(c *gin.Context) {
 		var def, wg, schedulingEnabled bool
 		var fencingToken int64
 		if rows.Scan(&id, &name, &address, &status, &capacity, &cpu, &mem, &memUsed, &memTotal, &load, &workers, &running, &total, &version, &heartbeat, &created, &def, &order, &wg, &wgKey, &wgIP, &wgEndpoint, &region, &labels, &schedulingEnabled, &drainStartedAt, &leaseExpiresAt, &fencingToken) == nil {
-			out = append(out, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": running, "total_workers": total, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
+			handshake := nodeWireGuardHandshake(wgKey, now)
+			derived, age, schedulable := nodeRuntimeStatus(status, wg, heartbeat, leaseExpiresAt, handshake, now)
+			out = append(out, gin.H{"id": id, "name": name, "address": address, "status": derived, "lifecycle_status": status, "wg_connected": handshake != nil && now.Sub(*handshake) <= 3*time.Minute, "wg_last_handshake": handshake, "heartbeat_age_sec": age, "schedulable": schedulable, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": running, "total_workers": total, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
 		}
 	}
 	c.JSON(http.StatusOK, out)
@@ -74,6 +193,7 @@ func (h *NodeHandler) List(c *gin.Context) {
 
 func (h *NodeHandler) Get(c *gin.Context) {
 	h.refreshLocal()
+	now := time.Now()
 	rows, err := database.Pool.Query(context.Background(), `SELECT id,name,address,status,capacity,cpu_percent,mem_percent,mem_used_mb,mem_total_mb,load1,worker_count,version,last_heartbeat,created_at,is_default,order_index,wg_enabled,wg_public_key,wg_internal_ip,wg_endpoint,region,labels,scheduling_enabled,drain_started_at,lease_expires_at,fencing_token FROM nodes WHERE id=$1`, c.Param("id"))
 	if err != nil {
 		Error(c, 404, "node not found")
@@ -96,7 +216,9 @@ func (h *NodeHandler) Get(c *gin.Context) {
 		Error(c, 500, "read node failed")
 		return
 	}
-	c.JSON(200, gin.H{"id": id, "name": name, "address": address, "status": status, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": workers, "total_workers": workers, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
+	handshake := nodeWireGuardHandshake(wgKey, now)
+	derived, age, schedulable := nodeRuntimeStatus(status, wg, heartbeat, leaseExpiresAt, handshake, now)
+	c.JSON(200, gin.H{"id": id, "name": name, "address": address, "status": derived, "lifecycle_status": status, "wg_connected": handshake != nil && now.Sub(*handshake) <= 3*time.Minute, "wg_last_handshake": handshake, "heartbeat_age_sec": age, "schedulable": schedulable, "capacity": capacity, "cpu_percent": cpu, "mem_percent": mem, "mem_used_mb": memUsed, "mem_total_mb": memTotal, "load1": load, "worker_count": workers, "running_workers": workers, "total_workers": workers, "version": version, "last_heartbeat": heartbeat, "created_at": created, "is_default": def, "order_index": order, "wg_enabled": wg, "wg_public_key": wgKey, "wg_internal_ip": wgIP, "wg_endpoint": wgEndpoint, "region": region, "labels": labels, "scheduling_enabled": schedulingEnabled, "drain_started_at": drainStartedAt, "lease_expires_at": leaseExpiresAt, "fencing_token": fencingToken})
 }
 
 func (h *NodeHandler) Create(c *gin.Context) {
@@ -128,7 +250,74 @@ func (h *NodeHandler) Create(c *gin.Context) {
 		Error(c, 500, "create node failed")
 		return
 	}
-	c.JSON(201, gin.H{"token": token, "node": gin.H{"id": id, "name": req.Name, "status": "offline", "capacity": req.Capacity, "wg_enabled": req.WireGuard}})
+	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET token_issued_at=NOW() WHERE id=$1`, id)
+	c.JSON(201, gin.H{"token": token, "expires_at": time.Now().Add(nodeBootstrapTTL), "node": gin.H{"id": id, "name": req.Name, "status": "offline", "capacity": req.Capacity, "wg_enabled": req.WireGuard}})
+}
+
+func (h *NodeHandler) RotateToken(c *gin.Context) {
+	id := c.Param("id")
+	if id == "local" {
+		Error(c, http.StatusBadRequest, "local node has no bootstrap token")
+		return
+	}
+	var exists bool
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=$1)`, id).Scan(&exists); err != nil || !exists {
+		Error(c, http.StatusNotFound, "node not found")
+		return
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		Error(c, http.StatusInternalServerError, "token generation failed")
+		return
+	}
+	token := hex.EncodeToString(b)
+	if _, err := database.Pool.Exec(c.Request.Context(), `UPDATE nodes SET token_hash=$2,token_issued_at=NOW(),updated_at=NOW() WHERE id=$1`, id, nodeTokenHash(token)); err != nil {
+		Error(c, http.StatusInternalServerError, "rotate node token failed")
+		return
+	}
+	Audit(c, "admin.node.token.rotate", "node", id, nil)
+	c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": time.Now().Add(nodeBootstrapTTL), "node_id": id})
+}
+
+func (h *NodeHandler) Bootstrap(c *gin.Context) {
+	ip := strings.TrimSpace(c.ClientIP())
+	if !nodeControlPlaneIP(ip) {
+		Error(c, http.StatusForbidden, "node bootstrap requires control-plane network access")
+		return
+	}
+	var req struct {
+		BootstrapToken string `json:"bootstrap_token" binding:"required"`
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		Error(c, http.StatusBadRequest, "invalid bootstrap request")
+		return
+	}
+	rawToken, err := hex.DecodeString(req.BootstrapToken)
+	if err != nil || len(rawToken) != 32 {
+		Error(c, http.StatusUnauthorized, "invalid bootstrap token")
+		return
+	}
+	hash := nodeTokenHash(req.BootstrapToken)
+	var id string
+	if err := database.Pool.QueryRow(c.Request.Context(), `UPDATE nodes SET token_issued_at=NULL,updated_at=NOW()
+		WHERE id<>'local' AND token_hash=$1 AND token_issued_at>NOW()-INTERVAL '15 minutes'
+		RETURNING id`, hash).Scan(&id); err != nil {
+		Error(c, http.StatusUnauthorized, "invalid or expired bootstrap token")
+		return
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		Error(c, http.StatusInternalServerError, "node token generation failed")
+		return
+	}
+	agentToken := hex.EncodeToString(b)
+	if _, err := database.Pool.Exec(c.Request.Context(), `UPDATE nodes SET token_hash=$2,updated_at=NOW()
+		WHERE id=$1`, id, nodeTokenHash(agentToken)); err != nil {
+		Error(c, http.StatusInternalServerError, "activate node token failed")
+		return
+	}
+	Audit(c, "node.bootstrap.consume", "node", id, nil)
+	c.JSON(http.StatusOK, gin.H{"node_id": id, "node_token": agentToken})
 }
 
 func (h *NodeHandler) Heartbeat(c *gin.Context) {
@@ -319,7 +508,8 @@ func (h *NodeHandler) MigrateBot(c *gin.Context) {
 		}
 	}
 	var status string
-	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT status FROM nodes WHERE id=$1 AND (id='local' OR lease_expires_at>NOW())`, req.NodeID).Scan(&status); err != nil {
+	var targetFencingToken int64
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT status,fencing_token FROM nodes WHERE id=$1 AND (id='local' OR lease_expires_at>NOW())`, req.NodeID).Scan(&status, &targetFencingToken); err != nil {
 		Error(c, http.StatusNotFound, "target node not found")
 		return
 	}
@@ -327,48 +517,41 @@ func (h *NodeHandler) MigrateBot(c *gin.Context) {
 		Error(c, http.StatusConflict, "target node is unavailable")
 		return
 	}
-	tx, err := database.Pool.Begin(c.Request.Context())
-	if err != nil {
-		Error(c, http.StatusInternalServerError, "migration failed")
+	var targetLeaseFresh bool
+	_ = database.Pool.QueryRow(c.Request.Context(), `SELECT id='local' OR lease_expires_at>NOW() FROM nodes WHERE id=$1`, req.NodeID).Scan(&targetLeaseFresh)
+	if !targetLeaseFresh {
+		Error(c, http.StatusConflict, "target node heartbeat lease is stale")
 		return
 	}
-	defer tx.Rollback(c.Request.Context())
-	var sourceNode, token string
-	if err = tx.QueryRow(c.Request.Context(), `SELECT COALESCE(node_id,'local'),token_enc FROM bots WHERE id=$1 FOR UPDATE`, c.Param("botId")).Scan(&sourceNode, &token); err != nil {
-		Error(c, http.StatusNotFound, "bot not found")
-		return
-	}
-	if sourceNode == req.NodeID {
-		Error(c, http.StatusConflict, "bot is already assigned to target node")
-		return
-	}
-	migrationID := uuid.NewString()
-	if _, err = tx.Exec(c.Request.Context(), `INSERT INTO bot_migrations(id,bot_id,source_node_id,target_node_id,status,created_by) VALUES($1,$2,$3,$4,'starting_target',$5)`, migrationID, c.Param("botId"), sourceNode, req.NodeID, middleware.GetUserID(c)); err != nil {
+	var activeMigration bool
+	_ = database.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS(SELECT 1 FROM node_migrations WHERE bot_id=$1
+		AND status IN('pending','starting_target','running'))`, c.Param("botId")).Scan(&activeMigration)
+	if activeMigration {
 		Error(c, http.StatusConflict, "bot already has an active migration")
 		return
 	}
-	if _, err = tx.Exec(c.Request.Context(), `UPDATE bots SET node_id=$2,updated_at=NOW() WHERE id=$1`, c.Param("botId"), req.NodeID); err != nil {
-		Error(c, http.StatusInternalServerError, "migration failed")
+	var sourceNode, token, migrationID string
+	if err := database.Pool.QueryRow(c.Request.Context(), `
+		WITH candidate AS (
+			SELECT COALESCE(node_id,'local') AS node_id,id AS bot_id
+			FROM bots WHERE id=$1
+		), handoff AS (
+			INSERT INTO node_migrations(id,bot_id,source_node_id,target_node_id,target_fencing_token,status,expires_at)
+			SELECT $2,id,node_id,$3,$4,'starting_target',NOW()+INTERVAL '2 minutes'
+			FROM candidate WHERE node_id<>$3
+			RETURNING id,bot_id
+		)
+		SELECT c.node_id,b.token_enc,h.id
+		FROM candidate c JOIN bots b ON b.id=c.bot_id
+		LEFT JOIN handoff h ON h.bot_id=c.bot_id`, c.Param("botId"), uuid.NewString(), req.NodeID, targetFencingToken).Scan(&sourceNode, &token, &migrationID); err != nil {
+		Error(c, http.StatusConflict, "bot not found or already assigned to target node")
 		return
 	}
-	if err = tx.Commit(c.Request.Context()); err != nil {
-		Error(c, http.StatusInternalServerError, "migration failed")
-		return
-	}
-	if sourceNode == "local" {
-		h.engine.StopBot(c.Param("botId"))
-	}
-	if req.NodeID == "local" {
-		if err = h.engine.StartBot(c.Param("botId"), token); err != nil {
-			_, _ = database.Pool.Exec(context.Background(), `UPDATE bots SET node_id=$2,updated_at=NOW() WHERE id=$1`, c.Param("botId"), sourceNode)
-			_, _ = database.Pool.Exec(context.Background(), `UPDATE bot_migrations SET status='failed',error=$2,completed_at=NOW(),updated_at=NOW() WHERE id=$1`, migrationID, err.Error())
-			Error(c, http.StatusBadGateway, "target worker failed to start")
-			return
-		}
-	}
-	_, _ = database.Pool.Exec(context.Background(), `UPDATE bot_migrations SET status='succeeded',completed_at=NOW(),updated_at=NOW() WHERE id=$1`, migrationID)
-	Audit(c, "admin.bot.migrate", "bot", c.Param("botId"), map[string]interface{}{"node_id": req.NodeID, "region": req.Region, "required_labels": req.RequiredLabels})
-	c.JSON(http.StatusAccepted, gin.H{"message": "migration completed", "migration_id": migrationID, "status": "succeeded", "selected_node_id": req.NodeID})
+
+	// The source and target process managers execute the same handoff state
+	// machine; ownership changes only after the target acquires the lease.
+	Audit(c, "admin.bot.migrate", "bot", c.Param("botId"), map[string]interface{}{"migration_id": migrationID, "node_id": req.NodeID, "region": req.Region, "required_labels": req.RequiredLabels})
+	c.JSON(http.StatusAccepted, gin.H{"message": "migration dispatched", "migration_id": migrationID, "status": "starting_target", "selected_node_id": req.NodeID})
 }
 
 func (h *NodeHandler) Migration(c *gin.Context) {
@@ -377,10 +560,14 @@ func (h *NodeHandler) Migration(c *gin.Context) {
 		CreatedAt, UpdatedAt                                 time.Time
 		CompletedAt                                          *time.Time
 	}
-	err := database.Pool.QueryRow(c.Request.Context(), `SELECT id,bot_id,source_node_id,target_node_id,status,error,created_at,updated_at,completed_at FROM bot_migrations WHERE id=$1`, c.Param("id")).Scan(&out.ID, &out.BotID, &out.SourceNodeID, &out.TargetNodeID, &out.Status, &out.Error, &out.CreatedAt, &out.UpdatedAt, &out.CompletedAt)
+	err := database.Pool.QueryRow(c.Request.Context(), `SELECT id,bot_id,source_node_id,target_node_id,status,error,created_at,updated_at,completed_at FROM node_migrations WHERE id=$1`, c.Param("id")).Scan(&out.ID, &out.BotID, &out.SourceNodeID, &out.TargetNodeID, &out.Status, &out.Error, &out.CreatedAt, &out.UpdatedAt, &out.CompletedAt)
 	if err != nil {
-		Error(c, http.StatusNotFound, "migration not found")
-		return
+		// Keep historical records visible after the runtime migration store was introduced.
+		err = database.Pool.QueryRow(c.Request.Context(), `SELECT id,bot_id,COALESCE(source_node_id,'local'),target_node_id,status,error,created_at,updated_at,completed_at FROM bot_migrations WHERE id=$1`, c.Param("id")).Scan(&out.ID, &out.BotID, &out.SourceNodeID, &out.TargetNodeID, &out.Status, &out.Error, &out.CreatedAt, &out.UpdatedAt, &out.CompletedAt)
+		if err != nil {
+			Error(c, http.StatusNotFound, "migration not found")
+			return
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -511,13 +698,22 @@ func (h *NodeHandler) Register(c *gin.Context) {
 			}
 		}
 	}
+	// Gin trusts forwarding headers only from loopback nginx, so a public
+	// caller cannot spoof the WireGuard source address.
+	clientIP := nodeRegistrationClientIP(c)
+	if !nodeControlPlaneIP(clientIP) {
+		Error(c, http.StatusForbidden, "node registration requires control-plane network access")
+		return
+	}
 	sum := sha256.Sum256([]byte(token))
 	var id, name string
 	var wg bool
 	var wgIP string
-	err := database.Pool.QueryRow(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),updated_at=NOW() WHERE token_hash=$1 RETURNING id,name,wg_enabled,wg_internal_ip`, hex.EncodeToString(sum[:])).Scan(&id, &name, &wg, &wgIP)
+	err := database.Pool.QueryRow(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),updated_at=NOW()
+		WHERE token_hash=$1
+		RETURNING id,name,wg_enabled,wg_internal_ip`, hex.EncodeToString(sum[:])).Scan(&id, &name, &wg, &wgIP)
 	if err != nil {
-		Error(c, 401, "invalid registration token")
+		Error(c, 401, "invalid or expired bootstrap token")
 		return
 	}
 	wgConfig := gin.H{"enabled": false}
@@ -533,23 +729,57 @@ func (h *NodeHandler) Register(c *gin.Context) {
 			"control_plane_ip": "10.66.0.1", "allowed_ips": "10.66.0.0/24",
 		}
 	}
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbHost := os.Getenv("DB_HOST")
-		if dbHost == "" || dbHost == "localhost" || dbHost == "127.0.0.1" {
-			dbHost = "10.66.0.1"
-		}
-		dbURL = fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
-			os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"), dbHost,
-			os.Getenv("DB_PORT"), os.Getenv("DB_NAME"))
-	}
-	redisHost := os.Getenv("REDIS_HOST")
-	if redisHost == "" || redisHost == "localhost" || redisHost == "127.0.0.1" {
-		redisHost = "10.66.0.1"
-	}
+	// Never disclose the control-plane database credential or global
+	// encryption key. Each node runtime receives only its own short bootstrap
+	// identity and transport configuration.
+	bootstrapToken := make([]byte, 32)
+	_, _ = rand.Read(bootstrapToken)
+	_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE nodes SET token_hash=$2,token_issued_at=NOW(),updated_at=NOW() WHERE id=$1`,
+		id, nodeTokenHash(hex.EncodeToString(bootstrapToken)))
 	c.JSON(200, gin.H{
 		"id": id, "node_id": id, "name": name, "wireguard": wgConfig, "wg_internal_ip": wgIP,
-		"db_url": dbURL, "redis_addr": redisHost + ":" + os.Getenv("REDIS_PORT"),
-		"encryption_key": os.Getenv("ENCRYPTION_KEY"), "supervisor_url": os.Getenv("PUBLIC_URL"),
+		"bootstrap_token": hex.EncodeToString(bootstrapToken), "database_access": "node-scoped",
+		"control_plane_endpoint": strings.TrimRight(os.Getenv("PUBLIC_URL"), "/") + "/api/internal/nodes/" + id + "/heartbeat",
 	})
 }
+
+// Hash exactly the token sent by agents, rather than the decoded bytes.
+func nodeTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (h *NodeHandler) AcknowledgeMigration(c *gin.Context) {
+	accessToken := c.GetHeader("X-Node-Token")
+	if accessToken == "" {
+		Error(c, http.StatusUnauthorized, "node token required")
+		return
+	}
+	hash := nodeTokenHash(accessToken)
+	var targetID string
+	err := database.Pool.QueryRow(c.Request.Context(), `SELECT id FROM nodes WHERE token_hash=$1`, hash).Scan(&targetID)
+	if err != nil {
+		Error(c, http.StatusUnauthorized, "invalid node token")
+		return
+	}
+	err = botengine.FinalizeMigrationForNode(c.Request.Context(), database.Pool, c.Param("id"), targetID)
+	switch {
+	case errors.Is(err, botengine.ErrMigrationNotFound):
+		Error(c, http.StatusNotFound, "migration acknowledgement not found")
+	case errors.Is(err, botengine.ErrMigrationStale):
+		Error(c, http.StatusConflict, "migration acknowledgement is stale")
+	case errors.Is(err, botengine.ErrMigrationLease):
+		Error(c, http.StatusConflict, "target bot runtime lease is not healthy")
+	case errors.Is(err, botengine.ErrMigrationChanged):
+		Error(c, http.StatusConflict, "bot assignment changed during migration")
+	case err != nil:
+		Error(c, http.StatusInternalServerError, "acknowledge migration failed")
+	default:
+		Audit(c, "node.migration.acknowledge", "bot_migration", c.Param("id"), map[string]interface{}{"node_id": targetID})
+		c.JSON(http.StatusOK, gin.H{"migration_id": c.Param("id"), "status": "succeeded"})
+	}
+}
+
+// Node registration tokens are one-time bootstrap credentials. They are
+// intentionally short-lived and must be explicitly rotated for an existing node.
+const nodeBootstrapTTL = 15 * time.Minute

@@ -2,7 +2,12 @@ package middleware
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,15 +27,112 @@ func InitJWT(secret string) {
 
 // GenerateToken 生成 JWT（含 role）
 func GenerateToken(userID, email, role string) (string, error) {
+	return GenerateSessionToken(userID, email, role, "", "")
+}
+
+// GenerateSessionToken binds the JWT to a revocable server-side session.
+func GenerateSessionToken(userID, email, role, clientIP, userAgent string) (string, error) {
+	sessionID, jti, tokenVersion, err := issueSession(userID, clientIP, userAgent)
+	if err != nil {
+		return "", err
+	}
 	claims := jwt.MapClaims{
 		"user_id": userID,
 		"email":   email,
 		"role":    role,
+		"sid":     sessionID,
+		"jti":     jti,
+		"tv":      tokenVersion,
 		"exp":     time.Now().Add(72 * time.Hour).Unix(),
 		"iat":     time.Now().Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(jwtSecret)
+}
+
+func issueSession(userID, clientIP, userAgent string) (string, string, int64, error) {
+	jtiBytes := make([]byte, 24)
+	if _, err := rand.Read(jtiBytes); err != nil {
+		return "", "", 0, err
+	}
+	jti := base64.RawURLEncoding.EncodeToString(jtiBytes)
+	var sessionID string
+	var tokenVersion int64
+	err := database.Pool.QueryRow(context.Background(), `WITH u AS (
+		SELECT token_version FROM users WHERE id=$1
+	), s AS (
+		INSERT INTO auth_sessions(user_id,token_hash,user_agent,client_ip,expires_at)
+		SELECT id,$2,$3,$4,NOW()+INTERVAL '72 hours' FROM u RETURNING id
+	) SELECT s.id,u.token_version FROM s JOIN u ON TRUE`, userID, tokenHash(jti), truncateHeader(userAgent, 300), truncateHeader(clientIP, 64)).Scan(&sessionID, &tokenVersion)
+	return sessionID, jti, tokenVersion, err
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func truncateHeader(v string, max int) string {
+	if len(v) > max {
+		return v[:max]
+	}
+	return v
+}
+
+func validateSession(claims jwt.MapClaims) bool {
+	sessionID, sidOK := claims["sid"].(string)
+	jti, jtiOK := claims["jti"].(string)
+	userID, userOK := claims["user_id"].(string)
+	rawVersion, versionOK := claims["tv"].(float64)
+	if !sidOK || !jtiOK || !userOK || !versionOK || sessionID == "" || jti == "" {
+		return false
+	}
+	var valid bool
+	err := database.Pool.QueryRow(context.Background(), `SELECT EXISTS(
+		SELECT 1 FROM auth_sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.id=$1 AND s.user_id=$2 AND s.token_hash=$3
+		AND s.revoked_at IS NULL AND s.expires_at>NOW()
+		AND s.created_at <= NOW()
+		AND u.token_version=$4
+	)`, sessionID, userID, tokenHash(jti), int64(rawVersion)).Scan(&valid)
+	return err == nil && valid
+}
+
+// RevokeCurrentSession invalidates the session backing a presented JWT and
+// returns the session id so the caller can audit it.
+func RevokeCurrentSession(c *gin.Context) (string, error) {
+	tokenString := requestToken(c)
+	if tokenString == "" {
+		return "", nil
+	}
+	claims, err := ParseToken(tokenString)
+	if err != nil {
+		return "", err
+	}
+	sessionID, _ := claims["sid"].(string)
+	if sessionID == "" {
+		return "", nil
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE auth_sessions SET revoked_at=NOW()
+		WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL`, sessionID, GetUserID(c))
+	if err != nil {
+		return sessionID, err
+	}
+	if tag.RowsAffected() != 1 {
+		return sessionID, nil
+	}
+	return sessionID, nil
+}
+
+func requestToken(c *gin.Context) string {
+	if cookie, err := c.Cookie(AuthCookieName); err == nil && cookie != "" {
+		return cookie
+	}
+	parts := strings.SplitN(c.GetHeader("Authorization"), " ", 2)
+	if len(parts) == 2 && parts[0] == "Bearer" {
+		return parts[1]
+	}
+	return ""
 }
 
 func SetAuthCookie(c *gin.Context, token string) {
@@ -114,6 +216,28 @@ func AuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		writeRequest := c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions
+		bucket, max, window := "read", 600, time.Minute
+		if writeRequest {
+			bucket, max = "write", 120
+		}
+		if decision := AllowAPILimit(c.Request.Context(), database.Redis, "user:"+userID, bucket, max, window); !decision.Allowed {
+			c.Header("Retry-After", formatRetryAfter(decision.RetryAfter))
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "request rate limit exceeded", "request_id": RequestID(c)})
+			c.Abort()
+			return
+		}
+		if decision := AllowAPILimit(c.Request.Context(), database.Redis, "ip:"+c.ClientIP(), bucket, max*2, window); !decision.Allowed {
+			c.Header("Retry-After", formatRetryAfter(decision.RetryAfter))
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "request rate limit exceeded", "request_id": RequestID(c)})
+			c.Abort()
+			return
+		}
+		if !validateSession(claims) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "session revoked or expired"})
+			c.Abort()
+			return
+		}
 		email, ok := claims["email"].(string)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "认证信息无效"})
@@ -153,6 +277,14 @@ func AuthMiddleware() gin.HandlerFunc {
 		c.Set("workspace_role", workspaceRole)
 		c.Next()
 	}
+}
+
+func formatRetryAfter(d time.Duration) string {
+	seconds := int(d.Seconds() + 0.999)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return strconv.Itoa(seconds)
 }
 
 func GetTenantID(c *gin.Context) string {

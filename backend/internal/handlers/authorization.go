@@ -19,7 +19,7 @@ const (
 
 func workspaceAllows(role, permission string) bool {
 	rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3, "owner": 4}
-	required := map[string]int{PermissionView: 1, PermissionOperate: 2, PermissionAdmin: 3}
+	required := map[string]int{PermissionView: 1, PermissionOperate: 2, PermissionEdit: 2, PermissionPublish: 3, PermissionAdmin: 3}
 	return rank[role] >= required[permission]
 }
 
@@ -42,6 +42,14 @@ func AuthorizeWorkspace(c *gin.Context, permission string) bool {
 		return true
 	}
 	Error(c, http.StatusForbidden, "workspace permission denied")
+	return false
+}
+
+func requireWorkspaceOwner(c *gin.Context) bool {
+	if middleware.IsAdmin(c) || middleware.GetWorkspaceRole(c) == "owner" {
+		return true
+	}
+	Error(c, http.StatusForbidden, "workspace owner permission required")
 	return false
 }
 

@@ -133,6 +133,7 @@ func main() {
 
 	// 8. 启动心跳
 	go startHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort)
+	go startNodeHeartbeat(supervisorURL, os.Getenv("TBH_NODE_ID"), os.Getenv("TBH_NODE_TOKEN"))
 	go monitorBotLease(botID)
 	stopQueue := make(chan struct{})
 	go startTaskQueue(botID, inst, stopQueue)
@@ -373,6 +374,48 @@ func sendHeartbeat(supervisorURL, botID string, pid, workerPort int, status stri
 		return
 	}
 	resp.Body.Close()
+}
+
+// startNodeHeartbeat keeps the execution node's control-plane lease fresh.
+// Lease records belong to the process manager, so worker PIDs are only
+// telemetry and never authoritative ownership.
+func startNodeHeartbeat(supervisorURL, nodeID, nodeToken string) {
+	if nodeID == "" {
+		nodeID = "local"
+	}
+	if nodeToken == "" {
+		// Local control-plane workers are leased by the supervisor itself.
+		if nodeID != "local" {
+			log.Printf("node heartbeat disabled: TBH_NODE_TOKEN is not configured")
+		}
+		return
+	}
+	interval, err := time.ParseDuration(os.Getenv("TBH_NODE_HEARTBEAT_INTERVAL"))
+	if err != nil || interval < 10*time.Second {
+		interval = 30 * time.Second
+	}
+	post := func() {
+		payload := botengine.NodeHeartbeatSnapshot{NodeID: nodeID, Address: os.Getenv("TBH_NODE_ADDRESS"), Version: os.Getenv("TBH_RUNTIME_VERSION")}
+		body, _ := json.Marshal(payload)
+		req, err := http.NewRequest(http.MethodPost, strings.TrimRight(supervisorURL, "/")+"/api/internal/nodes/"+nodeID+"/heartbeat", bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		req.Header.Set("X-Node-Token", nodeToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err != nil {
+			log.Printf("node heartbeat failed node=%s: %v", nodeID, err)
+			return
+		}
+		resp.Body.Close()
+	}
+	post()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		post()
+	}
 }
 
 // 避免未使用导入

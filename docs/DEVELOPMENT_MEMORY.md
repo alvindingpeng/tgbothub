@@ -1,6 +1,6 @@
 # TelegramBotHub development memory
 
-Last updated: 2026-08-11
+Last updated: 2026-11-20
 
 This file is the durable product and engineering backlog for future sessions. It records decisions and remaining work; completed items should be marked instead of deleted.
 
@@ -134,12 +134,48 @@ This section is the authoritative end-of-day record. “Completed” means commi
 
 ### Recommended next sequence
 
-1. Reconcile the uncommitted Worker changes, then implement live subflow execution and bot-runtime fencing.
-2. Build the Transactional Outbox and full control-plane reconciliation loop.
-3. Complete database-backed isolation, race and idempotency test suites.
-4. Deploy and verify commit `565112c` through the immutable canary/rollback workflow when explicitly requested.
-5. Integrate one real payment provider and complete metering/quota reconciliation.
-6. Finish operational alerting and enterprise identity before opening the public plugin marketplace.
+1. Finish the remote execution plane: add a standalone node agent that can claim node-scoped assignments, start/stop Bot Workers with fenced leases, report node health independent of Bot processes, and give operators a real, artifact-backed installation path.
+2. Reconcile the uncommitted Worker changes, then implement live subflow execution.
+3. Build the Transactional Outbox and full control-plane reconciliation loop.
+4. Complete database-backed isolation, race and idempotency test suites.
+5. Deploy and verify the current security/node-runtime changes through the immutable canary/rollback workflow.
+6. Integrate one real payment provider and complete metering/quota reconciliation.
+7. Finish operational alerting and enterprise identity before opening the public plugin marketplace.
+
+## 2026-11-20 security and node handoff checkpoint
+
+This checkpoint records local implementation and validation. It is not a production deployment record.
+
+### Implemented in the working tree
+
+- Revocable JWT sessions with server-side `sid`/`jti` state, `users.token_version`, logout revocation and password-change global session invalidation.
+- User/IP API rate limiting with a process-local fallback when Redis is unavailable.
+- One-time node Bootstrap Tokens, node token rotation, a single SHA-256 token representation and no control-plane database/Redis/encryption-secret disclosure during registration.
+- Trusted-proxy restriction to loopback, node registration restricted to loopback/WG source addresses, and bot-worker node heartbeats.
+- One node runtime status derivation for heartbeat + lease + WireGuard handshake, exposed as `online`, `degraded`, `wg_connected_only`, `offline` or `draining`.
+- Bot-runtime leases/fencing, `node_migrations`, target fencing and source/target handoff orchestration.
+- Migration ownership now changes only after the target holds a live lease, with a transaction that checks migration expiry, target fencing, source assignment and lease ownership.
+- Real PostgreSQL integration tests cover source lease blocking, target acquisition, atomic ownership transfer and stale fencing behavior.
+
+### Verified locally
+
+- `go build ./...`, `go vet ./internal/botengine ./internal/handlers ./internal/middleware`.
+- `go test ./internal/botengine ./internal/handlers ./internal/middleware` passed.
+- `npx tsc --noEmit` and `npm run build` passed in the frontend.
+- Real PostgreSQL migration upgrade/down/upgrade and outbox/lease/migration tests passed.
+- The known full-suite exception remains `TestRenderHTMLToPNG`, which requires a Chromium runtime that is absent from this Windows environment.
+
+### Remaining node/control-plane work
+
+- [ ] Implement a standalone node agent binary and package it into immutable release artifacts.
+- [ ] Add a real `/setup-node.sh` installer that downloads a signed/versioned node agent, configures database/Redis/encryption access safely, installs systemd and completes WireGuard enrollment.
+- [ ] Implement node-scoped work claiming so a remote node can start a bot during migration before any other bot on that node exists.
+- [ ] Test a real two-node migration, drain/evacuation, target crash, source crash, lease expiry and fencing-token rotation.
+- [ ] Confirm reverse-proxy behavior for WG `10.66.*` source addresses in production.
+- [ ] Resume the source bot after migration expiry unless the target has already become authoritative.
+- [ ] Treat WG-enabled nodes with expired handshakes as unschedulable if operational testing confirms that policy.
+- [ ] Complete pending security release work: rotate exposed credentials/tokens, disable simulated-payment upgrades by default, expose no public 3000/8080 ports and create an immutable production release/tag after canary validation.
+- [x] Extend release and rollback gates to verify the Chinese public homepage, a non-5xx Admin page response and the unauthenticated API boundary, not only backend `/health`.
 
 ## Current product direction
 
@@ -178,8 +214,11 @@ TelegramBotHub is a multi-tenant Telegram bot control plane: workspace/RBAC, bot
 - [x] Stable idempotency keys for retryable Worker tasks.
 - [x] Retry policy, dead-letter state, replay API and audit events for Worker tasks.
 - [x] Task leases/fencing tokens prevent an expired Worker from completing a reclaimed task.
-- [ ] Bot-runtime leases and fencing tokens prevent two nodes from owning the same Bot.
-- [ ] Node drain/maintenance mode and safe bot reassignment.
+- [x] Bot-runtime leases and fencing tokens prevent two nodes from owning the same Bot.
+- [x] Node migration state remains source-owned until the target acquires a fenced runtime lease.
+- [ ] Standalone node agent and node-scoped assignment delivery before a target has any Bot process.
+- [x] Node drain/maintenance mode and safe bot reassignment.
+- [ ] Resume the source Bot when migration times out and safely stop the target if it had acquired a lease before the cutover.
 - [x] Scheduling by region, node capacity and required labels.
 - [ ] Add tenant service-tier scheduling weights and affinity preferences.
 - [ ] Workers retain and report their last known applied configuration when the control plane is unavailable.
