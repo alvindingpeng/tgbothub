@@ -10,7 +10,7 @@ install -d "$release/opt" "$release/www"
 install -m 0755 "$artifact_dir/server" "$release/opt/server"
 install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
 cp -a "$artifact_dir/migrations" "$release/opt/"
-unzip -oq "$frontend_zip" -d "$release/www"
+python3 -m zipfile -e "$frontend_zip" "$release/www"
 if [ ! -d "$release/www/node_modules" ]; then
   if cmp -s "$release/www/package-lock.json" "$previous/www/package-lock.json" && [ -d "$previous/www/node_modules" ]; then
     cp -al "$previous/www/node_modules" "$release/www/node_modules"
@@ -20,4 +20,8 @@ if [ ! -d "$release/www/node_modules" ]; then
 fi
 test -x "$release/opt/server"
 test -s "$release/www/.next/BUILD_ID"
+install -d -o telegrambothub -g telegrambothub "$release/www/.next/cache"
+chown -R telegrambothub:telegrambothub "$release"
+chmod -R u+rwX,g+rX "$release"
+chmod 0755 "$release/opt/server" "$release/opt/bot-worker"
 echo "$release"

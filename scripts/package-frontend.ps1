@@ -6,6 +6,7 @@ $frontend = Join-Path $root "frontend"
 $stage = Join-Path $root "dist\frontend-$ReleaseId"
 $archive = Join-Path $root "dist\tbh-frontend-$ReleaseId.zip"
 
+if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item (Join-Path $frontend "package.json"), (Join-Path $frontend "package-lock.json"),
           (Join-Path $frontend "next.config.js"), (Join-Path $frontend "postcss.config.js"),
@@ -15,8 +16,7 @@ Copy-Item (Join-Path $frontend "public"), (Join-Path $frontend "src"), (Join-Pat
 
 $next = Join-Path $stage ".next"
 New-Item -ItemType Directory -Force -Path $next | Out-Null
-Copy-Item (Join-Path $frontend ".next\BUILD_ID"), (Join-Path $frontend ".next\prerender-manifest.json"),
-          (Join-Path $frontend ".next\routes-manifest.json") -Destination $next
+Get-ChildItem (Join-Path $frontend ".next") -File | Copy-Item -Destination $next
 foreach ($dir in @("build", "server", "static", "types", "diagnostics")) {
   Copy-Item (Join-Path $frontend ".next\$dir") -Destination $next -Recurse
 }

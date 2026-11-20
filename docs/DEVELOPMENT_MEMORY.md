@@ -177,6 +177,18 @@ This checkpoint records local implementation and validation. It is not a product
 - [ ] Complete pending security release work: rotate exposed credentials/tokens, disable simulated-payment upgrades by default, expose no public 3000/8080 ports and create an immutable production release/tag after canary validation.
 - [x] Extend release and rollback gates to verify the Chinese public homepage, a non-5xx Admin page response and the unauthenticated API boundary, not only backend `/health`.
 
+## 2026-11-20 production release checkpoint
+
+- Production is `/opt/telegrambothub/releases/18f78a0-20261120`, pointing at code commit `18f78a0`. The previous release for rollback is `/opt/telegrambothub/releases/c2963fc-20261106`.
+- Added a public pre-enrollment Bootstrap path guarded by a one-time 15-minute token and per-IP rate limit; WireGuard is no longer a chicken-and-egg prerequisite for a new node.
+- Expired migration handoffs now invalidate the unacknowledged target runtime lease so a remote worker cannot keep running after the source retains ownership.
+- Added reproducible frontend and migration packaging, release preparation, canary, activation, and production verification scripts under `scripts/`.
+- Production migrations `035_two_way_inbox.sql` and `036_security_and_node_runtime.sql` are applied. The only active Bot remains `active`.
+- Public Chinese/English pages and Admin return 200; unauthenticated `/api/auth/me` returns 401. Ports 3000 and 8080 remain loopback-only.
+- The activation gate demonstrated automatic rollback twice while the release layout, cache permissions, and immutable Next manifests were repaired. The final activation passed.
+- Frontend installation reported 6 dependency audit findings (1 moderate, 4 high, 1 critical); no automatic `npm audit fix` was applied during the production window. Review and pin the affected packages separately.
+- The standalone Node Agent and artifact-backed `/setup-node.sh` installer remain incomplete. Do not present the node installation wizard as functional until a signed Agent artifact, node-scoped credentials, WireGuard enrollment, and a real two-node migration drill are delivered.
+
 ## Current product direction
 
 TelegramBotHub is a multi-tenant Telegram bot control plane: workspace/RBAC, bot and group management, modular skills, Trigger–Condition–Action automation, Studio command/menu publishing, worker isolation, node management, billing, observability, and a governed plugin marketplace.
