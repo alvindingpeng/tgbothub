@@ -89,6 +89,34 @@ func TestRegisterResponseCannotExposeControlPlaneSecrets(t *testing.T) {
 	}
 }
 
+func TestBootstrapAttemptsTokenValidationBeforeWireGuardEnrollment(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/internal/node-bootstrap", strings.NewReader(`{"bootstrap_token":"bad"}`))
+	c.Request.RemoteAddr = "203.0.113.10:1234"
+
+	h := &NodeHandler{}
+	h.Bootstrap(c)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("public one-time token must reach validation, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBootstrapRejectsInvalidClientAddress(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/internal/node-bootstrap", strings.NewReader(`{"bootstrap_token":"bad"}`))
+	c.Request.RemoteAddr = "not-an-ip:1234"
+
+	h := &NodeHandler{}
+	h.Bootstrap(c)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("invalid client address status=%d, want 403", rec.Code)
+	}
+}
+
 func TestNodeTokenHashMatchesWireFormat(t *testing.T) {
 	token := strings.Repeat("a", 64)
 	sum := sha256.Sum256([]byte(token))

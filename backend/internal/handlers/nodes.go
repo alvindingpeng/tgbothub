@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -159,6 +160,11 @@ func (h *NodeHandler) sweepExpiredMigrations(ctx context.Context) {
 		}
 		if item.target == "local" && h.engine != nil {
 			h.engine.StopBot(item.botID)
+		} else {
+			// An unacknowledged remote target must lose its runtime lease so
+			// its own worker stops even if this process cannot kill it directly.
+			_, _ = database.Pool.Exec(ctx, `UPDATE bot_runtime_leases SET expires_at=NOW()
+				WHERE bot_id=$1 AND node_id=$2`, item.botID, item.target)
 		}
 	}
 }
@@ -281,8 +287,15 @@ func (h *NodeHandler) RotateToken(c *gin.Context) {
 
 func (h *NodeHandler) Bootstrap(c *gin.Context) {
 	ip := strings.TrimSpace(c.ClientIP())
-	if !nodeControlPlaneIP(ip) {
-		Error(c, http.StatusForbidden, "node bootstrap requires control-plane network access")
+	// A new node cannot reach the WireGuard address before enrollment. The
+	// one-time, 15-minute bootstrap token is the authorization boundary here.
+	if net.ParseIP(ip) == nil {
+		Error(c, http.StatusForbidden, "valid client address required")
+		return
+	}
+	if decision := middleware.AllowAPILimit(c.Request.Context(), database.Redis, "node-bootstrap:"+ip, "request", 10, time.Minute); !decision.Allowed {
+		c.Header("Retry-After", strconv.Itoa(int(decision.RetryAfter.Seconds())))
+		Error(c, http.StatusTooManyRequests, "node bootstrap rate limit exceeded")
 		return
 	}
 	var req struct {
