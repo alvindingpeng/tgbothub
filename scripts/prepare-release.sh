@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+release_id="${1:?usage: $0 <release-id> <artifact-dir> <frontend-zip>}"
+artifact_dir="${2:?usage: $0 <release-id> <artifact-dir> <frontend-zip>}"
+frontend_zip="${3:?usage: $0 <release-id> <artifact-dir> <frontend-zip>}"
+root="${TBH_ROOT:-/opt/telegrambothub}"
+release="$root/releases/$release_id"
+previous="$(readlink -f "$root/current")"
+install -d "$release/opt" "$release/www"
+install -m 0755 "$artifact_dir/server" "$release/opt/server"
+install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
+cp -a "$artifact_dir/migrations" "$release/opt/"
+unzip -oq "$frontend_zip" -d "$release/www"
+if [ ! -d "$release/www/node_modules" ]; then
+  if cmp -s "$release/www/package-lock.json" "$previous/www/package-lock.json" && [ -d "$previous/www/node_modules" ]; then
+    cp -al "$previous/www/node_modules" "$release/www/node_modules"
+  else
+    (cd "$release/www" && npm ci --ignore-scripts=false)
+  fi
+fi
+test -x "$release/opt/server"
+test -s "$release/www/.next/BUILD_ID"
+echo "$release"
