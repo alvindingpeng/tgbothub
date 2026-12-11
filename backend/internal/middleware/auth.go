@@ -59,7 +59,7 @@ func issueSession(userID, clientIP, userAgent string) (string, string, int64, er
 	var sessionID string
 	var tokenVersion int64
 	err := database.Pool.QueryRow(context.Background(), `WITH u AS (
-		SELECT token_version FROM users WHERE id=$1
+		SELECT id, token_version FROM users WHERE id=$1
 	), s AS (
 		INSERT INTO auth_sessions(user_id,token_hash,user_agent,client_ip,expires_at)
 		SELECT id,$2,$3,$4,NOW()+INTERVAL '72 hours' FROM u RETURNING id
