@@ -87,13 +87,13 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 		return nil
 	}
 
-	if ctx.Bot == nil || cb.Sender == nil {
+	if ctx.Bot == nil || ctx.Redis == nil || cb.Sender == nil || cb.Message == nil || cb.Message.Chat == nil {
 		return nil
 	}
 
-	// 解析回调数据: rules_accept:chatID:userID
+	// 解析回调数据: rules_accept:chatID:userID:joinToken
 	parts := strings.Split(cb.Data, ":")
-	if len(parts) < 3 {
+	if len(parts) != 4 {
 		return nil
 	}
 	chatID, err1 := strconv.ParseInt(parts[1], 10, 64)
@@ -103,14 +103,14 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	}
 
 	// 校验点击者就是被要求确认的用户（防止他人代点）
-	if cb.Sender.ID != expectedUserID {
+	if cb.Sender.ID != expectedUserID || cb.Message.Chat.ID != chatID {
 		return nil
 	}
 
 	// 标记已确认：清除待确认状态（让超时踢人定时器失效）
-	key := fmt.Sprintf("rules:accept:%d:%d", chatID, expectedUserID)
-	if ctx.Redis != nil {
-		ctx.Redis.Del(context.Background(), key)
+	key := rulesPendingKey(ctx.BotID, chatID, expectedUserID)
+	if removed, err := ctx.Redis.Eval(context.Background(), claimRulesPending, []string{key}, parts[3]).Int(); err != nil || removed != 1 {
+		return err
 	}
 
 	// 删除确认消息并提示已确认
@@ -122,8 +122,14 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	return nil
 }
 
+func rulesPendingKey(botID string, chatID, userID int64) string {
+	return fmt.Sprintf("rules:accept:%s:%d:%d", botID, chatID, userID)
+}
+
+const claimRulesPending = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`
+
 func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
-	if msg.Chat == nil || msg.Sender == nil || ctx.Bot == nil {
+	if msg.Chat == nil || msg.UserJoined == nil || ctx.Bot == nil {
 		return nil
 	}
 
@@ -135,9 +141,12 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 
 	// 获取群规内容
 	rulesText := s.getRulesText(ctx)
-	displayName := GetUserDisplayName(msg.Sender)
+	displayName := GetUserDisplayName(msg.UserJoined)
 
 	forceAccept, _ := ctx.Config["force_accept"].(bool)
+	forceAccept = forceAccept && ctx.Redis != nil
+	token := strconv.FormatInt(time.Now().UnixNano(), 36)
+	callbackData := fmt.Sprintf("rules_accept:%d:%d:%s", msg.Chat.ID, msg.UserJoined.ID, token)
 	acceptButtonText := "我已阅读并同意群规 ✅"
 	if bt, ok := ctx.Config["accept_button_text"].(string); ok && bt != "" {
 		acceptButtonText = bt
@@ -157,10 +166,10 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 		}
 		if forceAccept {
 			inlineKeys := [][]telebot.InlineButton{
-				{{Unique: fmt.Sprintf("rules_accept:%d:%d", msg.Chat.ID, msg.Sender.ID), Text: acceptButtonText}},
+				{{Data: callbackData, Text: acceptButtonText}},
 			}
 			if _, e := ctx.Bot.Send(msg.Chat, "请点击下方按钮确认已阅读群规 ✅", &telebot.SendOptions{ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: inlineKeys}}); e != nil {
-				ctx.Logger("error", "rules", fmt.Sprintf("发送确认按钮失败: %v", e))
+				return e
 			}
 		}
 	} else {
@@ -168,7 +177,7 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 		var inlineKeys [][]telebot.InlineButton
 		if forceAccept {
 			inlineKeys = [][]telebot.InlineButton{
-				{{Unique: fmt.Sprintf("rules_accept:%d:%d", msg.Chat.ID, msg.Sender.ID), Text: acceptButtonText}},
+				{{Data: callbackData, Text: acceptButtonText}},
 			}
 		}
 		sentMsg, err = ctx.Bot.Send(msg.Chat, welcomeText, &telebot.SendOptions{
@@ -187,24 +196,19 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 			acceptTimeout = int(at)
 		}
 		linkWarn, _ := ctx.Config["link_warn_system"].(bool)
-		key := fmt.Sprintf("rules:accept:%d:%d", msg.Chat.ID, msg.Sender.ID)
-		if ctx.Redis != nil {
-			ctx.Redis.Set(context.Background(), key, "1", time.Duration(acceptTimeout)*time.Minute)
+		key := rulesPendingKey(ctx.BotID, msg.Chat.ID, msg.UserJoined.ID)
+		delay := time.Duration(acceptTimeout) * time.Minute
+		if err := ctx.Redis.Set(context.Background(), key, token, delay+time.Minute).Err(); err != nil {
+			return err
 		}
 		chat := msg.Chat
-		user := msg.Sender
+		user := msg.UserJoined
 		bot := ctx.Bot
 		go func() {
-			time.AfterFunc(time.Duration(acceptTimeout)*time.Minute, func() {
-				confirmed := true
-				if ctx.Redis != nil {
-					if n, rerr := ctx.Redis.Exists(context.Background(), key).Result(); rerr == nil && n == 0 {
-						confirmed = false
-					} else if rerr == nil {
-						ctx.Redis.Del(context.Background(), key)
-					}
-				}
-				if confirmed {
+			time.AfterFunc(delay, func() {
+				// Claim only this join's pending confirmation; absence means no action.
+				claimed, err := ctx.Redis.Eval(context.Background(), claimRulesPending, []string{key}, token).Int()
+				if err != nil || claimed != 1 {
 					return
 				}
 				// 超时未确认 → 踢出群组（封禁后立刻解封实现“踢人”效果）

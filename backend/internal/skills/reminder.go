@@ -124,6 +124,7 @@ func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
 	prefix := getStringConfig(ctx.Config, "reminder_prefix", "⏰ 提醒")
 
 	var sentIDs []int64
+	var sentMembers []string
 	for _, member := range results {
 		var entry ReminderEntry
 		if err := json.Unmarshal([]byte(member), &entry); err != nil {
@@ -141,9 +142,16 @@ func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
 			remindTime,
 		)
 
-		if ctx.Bot != nil {
-			_, _ = ctx.Bot.Send(chat, msgText, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+		if ctx.Bot == nil || entry.ID <= 0 {
+			return
 		}
+		if !deliver(ctx, "reminder", fmt.Sprint(entry.ID), entry.RemindAt, func() error {
+			_, err := ctx.Bot.Send(chat, msgText, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+			return err
+		}) {
+			continue
+		}
+		sentMembers = append(sentMembers, member)
 
 		if entry.ID > 0 {
 			sentIDs = append(sentIDs, entry.ID)
@@ -152,7 +160,9 @@ func (s *Reminder) checkAndSendDue(ctx SkillContext, chat *telebot.Chat) {
 	}
 
 	// 移除已发送的提醒（Redis 索引 + 数据库）
-	ctx.Redis.ZRemRangeByScore(cctx, key, "-inf", fmt.Sprintf("%d", int(now)))
+	if len(sentMembers) > 0 {
+		ctx.Redis.ZRem(cctx, key, sentMembers)
+	}
 	s.deleteFromDB(ctx, sentIDs)
 }
 
@@ -506,7 +516,7 @@ func formatDuration(d time.Duration) string {
 var rMu sync.Mutex
 
 // TickSendDue 由独立调度器调用：扫描本 bot 所有 chat 中到期的提醒并主动发送。
-func (s *Reminder) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+func (s *Reminder) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string), config scheduledSkillConfig) {
 	if db == nil || rdb == nil || bot == nil {
 		return
 	}
@@ -532,11 +542,11 @@ func (s *Reminder) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client
 		return
 	}
 
-	cfg := map[string]interface{}{
-		"reminder_prefix": "⏰ 提醒",
-		"max_reminders":   20,
-	}
 	for _, cid := range chatIDs {
+		cfg, allowed := config("reminder", cid)
+		if !allowed {
+			continue
+		}
 		sk := SkillContext{
 			BotID:  botID,
 			ChatID: cid,

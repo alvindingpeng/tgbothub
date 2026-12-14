@@ -76,6 +76,9 @@ func (h *SkillHandler) GetInstances(c *gin.Context) {
 		if configJSON != nil {
 			_ = json.Unmarshal(configJSON, &si.Config)
 		}
+		if skills.HasAPIKey(si.SkillID) {
+			delete(si.Config, "api_key")
+		}
 		instances = append(instances, si)
 	}
 
@@ -101,7 +104,8 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 	}
 
 	// 验证技能存在
-	if _, ok := h.registry.Get(skillID); !ok {
+	skill, ok := h.registry.Get(skillID)
+	if !ok {
 		Error(c, http.StatusNotFound, "技能不存在")
 		return
 	}
@@ -116,7 +120,8 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		return
 	}
 	if req.Enabled {
-		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "free")
+		manifest := skill.Manifest()
+		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, defaultSkillMinPlan(manifest.Tier))
 		userPlan := userPlanForBot(botID)
 		if !planAllows(userPlan, minPlan) {
 			Error(c, http.StatusForbidden, "当前会员等级不能启用该技能")
@@ -124,6 +129,12 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		}
 	}
 
+	if skills.HasAPIKey(skillID) {
+		if err := skills.EncryptAPIKeyConfig(req.Config); err != nil {
+			Error(c, http.StatusBadRequest, "无法保存技能凭据")
+			return
+		}
+	}
 	configJSON, _ := json.Marshal(req.Config)
 
 	var si models.SkillInstance
@@ -131,12 +142,12 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
 		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = $4, enabled = $5, updated_at = NOW()
+		 DO UPDATE SET enabled = $5, updated_at = NOW()
 		 RETURNING id, bot_id, chat_id, skill_id, config, enabled, created_at`,
 		botID, chatID, skillID, configJSON, req.Enabled).
 		Scan(&si.ID, &si.BotID, &si.ChatID, &si.SkillID, &configJSON, &si.Enabled, &si.CreatedAt)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "操作失败: " + err.Error()})
+		Error(c, http.StatusInternalServerError, "操作失败")
 		return
 	}
 
@@ -144,6 +155,9 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		_ = json.Unmarshal(configJSON, &si.Config)
 	}
 
+	if skills.HasAPIKey(si.SkillID) {
+		delete(si.Config, "api_key")
+	}
 	c.JSON(http.StatusOK, si)
 }
 
@@ -168,10 +182,23 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 		return
 	}
 
+	if req == nil {
+		Error(c, http.StatusBadRequest, "参数无效")
+		return
+	}
+	if skills.HasAPIKey(skillID) {
+		if err := skills.EncryptAPIKeyConfig(req); err != nil {
+			Error(c, http.StatusBadRequest, "无法保存技能凭据")
+			return
+		}
+	}
 	configJSON, _ := json.Marshal(req)
 
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $4, updated_at = NOW()
+	tag, err := database.Pool.Exec(context.Background(),
+		`UPDATE skill_instances SET config = CASE
+		    WHEN $3 IN ('ai-assistant', 'voice-transcribe') AND config ? 'api_key' AND NOT ($4::jsonb ? 'api_key')
+		    THEN $4::jsonb || jsonb_build_object('api_key', config->'api_key')
+		    ELSE $4::jsonb END, updated_at = NOW()
 		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = $3`,
 		botID, chatID, skillID, configJSON)
 	if err != nil {
@@ -179,6 +206,10 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 		return
 	}
 
+	if tag.RowsAffected() == 0 {
+		Error(c, http.StatusNotFound, "技能实例不存在")
+		return
+	}
 	Audit(c, "skill.config.update", "skill_instance", skillID, map[string]interface{}{"bot_id": botID, "chat_id": chatID})
 	OKMessage(c, "配置已更新")
 }

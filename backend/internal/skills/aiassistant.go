@@ -101,7 +101,7 @@ func (s *AIAssistant) Commands() []SkillCommand {
 // ============ 消息处理 ============
 
 func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
-	apiKey := getStringConfig(ctx.Config, "api_key", "")
+	apiKey := readAPIKey(ctx.Config)
 	if apiKey == "" {
 		return nil // 未配置 API Key，静默跳过
 	}
@@ -221,7 +221,7 @@ func (s *AIAssistant) handleStatus(c telebot.Context) error {
 	ctx := c.Get("skill_ctx")
 	skillCtx, _ := ctx.(SkillContext)
 
-	apiKey := getStringConfig(skillCtx.Config, "api_key", "")
+	apiKey := readAPIKey(skillCtx.Config)
 	model := getStringConfig(skillCtx.Config, "model", "gpt-4o-mini")
 
 	entitled := entitledAIModel(skillCtx)
@@ -293,7 +293,7 @@ type chatCompletionResponse struct {
 }
 
 func (s *AIAssistant) callOpenAI(ctx SkillContext, messages []map[string]string) (string, error) {
-	apiKey := getStringConfig(ctx.Config, "api_key", "")
+	apiKey := readAPIKey(ctx.Config)
 	apiBase := getStringConfig(ctx.Config, "api_base", "https://api.openai.com/v1")
 	model := getStringConfig(ctx.Config, "model", "gpt-4o-mini")
 	// 按会员权益钳制模型（配置超出档位时自动降级）

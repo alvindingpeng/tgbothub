@@ -63,9 +63,7 @@ func (s *VoiceTranscribe) Commands() []SkillCommand {
 		{Name: "vt_toggle", Description: "开关自动转录 on/off", AdminOnly: true, Handler: s.handleToggle,
 			Usage:    "/vt_toggle <on|off>",
 			Examples: []string{"/vt_toggle on"}},
-		{Name: "vt_set", Description: "设置 API Key", AdminOnly: true, Handler: s.handleSetKey,
-			Usage:    "/vt_set <API Key>",
-			Examples: []string{"/vt_set sk-xxxxxxxx"}},
+		{Name: "vt_set", Description: "在控制台设置 API Key", AdminOnly: true, Handler: s.handleSetKey},
 	}
 }
 
@@ -83,7 +81,7 @@ func (s *VoiceTranscribe) HandleMessage(ctx SkillContext, msg *telebot.Message) 
 	}
 
 	// 检查 API Key 是否已配置
-	apiKey := getStringConfig(ctx.Config, "api_key", "")
+	apiKey := readAPIKey(ctx.Config)
 	if apiKey == "" {
 		return nil
 	}
@@ -160,7 +158,7 @@ type whisperResponse struct {
 // transcribe 调用 Whisper API 进行语音转录
 func (s *VoiceTranscribe) transcribe(config map[string]interface{}, filePath string) (string, error) {
 	apiURL := getStringConfig(config, "api_url", "https://api.openai.com/v1/audio/transcriptions")
-	apiKey := getStringConfig(config, "api_key", "")
+	apiKey := readAPIKey(config)
 	model := getStringConfig(config, "model", "whisper-1")
 	language := getStringConfig(config, "language", "zh")
 
@@ -244,7 +242,7 @@ func (s *VoiceTranscribe) handleStatus(c telebot.Context) error {
 	autoTranscribe := getBoolConfig(skillCtx.Config, "auto_transcribe", true)
 	model := getStringConfig(skillCtx.Config, "model", "whisper-1")
 	language := getStringConfig(skillCtx.Config, "language", "zh")
-	apiKey := getStringConfig(skillCtx.Config, "api_key", "")
+	apiKey := readAPIKey(skillCtx.Config)
 
 	keyStatus := "❌ 未配置"
 	if apiKey != "" {
@@ -297,23 +295,7 @@ func (s *VoiceTranscribe) handleSetKey(c telebot.Context) error {
 		return c.Reply("⚠️ 仅管理员可使用此命令")
 	}
 
-	args := strings.Fields(msg.Text)
-	if len(args) < 2 {
-		return c.Reply("用法: /vt_set <API Key>")
-	}
-
-	key := args[1]
-	if err := s.updateConfig(c, "api_key", key); err != nil {
-		return c.Reply("⚠️ 更新失败，请稍后重试")
-	}
-
-	// 不回显完整 key，防止泄露
-	masked := key
-	if len(masked) > 8 {
-		masked = masked[:4] + "..." + masked[len(masked)-4:]
-	}
-
-	return c.Reply(fmt.Sprintf("✅ API Key 已设置: %s", masked))
+	return c.Reply("请在控制台的技能配置中设置 API Key，不要将密钥发送到 Telegram。")
 }
 
 // ============ 配置辅助 ============

@@ -152,30 +152,17 @@ func (s *ScheduledMessages) checkAndSendDue(ctx SkillContext, chat *telebot.Chat
 			continue
 		}
 
-		// 每日发送配额校验（按 bot 维度）
-		if !s.dailyQuotaAllowed(ctx) {
-			// 超配额：跳过发送，但推进 next_run 避免反复重试刷屏
-			if tasks[i].TimeType == "once" {
-				tasks[i].NextRun = time.Now().Add(24 * time.Hour).Unix()
-			} else if nx := s.calcNextRun(tasks[i].TimeType, tasks[i].TimeValue, ctx.Config); nx > 0 {
-				tasks[i].NextRun = nx
-			} else {
-				tasks[i].NextRun = 0
-				toDelete = append(toDelete, tasks[i])
+		if ctx.Bot == nil || !deliver(ctx, "scheduled-messages", tasks[i].ID, tasks[i].NextRun, func() error {
+			if !s.dailyQuotaAllowed(ctx) {
+				return errDailyQuota
 			}
-			changed = true
-			ctx.Logger("daily_quota_exceeded", "scheduled-messages",
-				fmt.Sprintf("今日定期发送配额已用尽，跳过: %s", tasks[i].Text))
-			continue
-		}
-
-		// 发送消息：富文本模式开启时按结构化富媒体发送，否则纯文本
-		if ctx.Bot != nil {
 			if CommandRichTextEnabled(ctx.DB, "scheduled-messages", "sched_send") {
-				_ = SendRichMedia(ctx, chat, tasks[i].Text, nil)
-			} else {
-				_, _ = ctx.Bot.Send(chat, tasks[i].Text)
+				return SendRichMedia(ctx, chat, tasks[i].Text, nil)
 			}
+			_, err := ctx.Bot.Send(chat, tasks[i].Text)
+			return err
+		}) {
+			continue
 		}
 
 		// 更新下次运行时间或标记删除
@@ -861,19 +848,10 @@ func getSkillCtx(c telebot.Context) SkillContext {
 // 对全量重写 (DELETE+INSERT) 产生竞态导致任务丢失。
 var schedMu sync.Mutex
 
-// defaultSchedulerConfig 调度器使用的默认配置。timezone 用于 daily/weekly 的
-// 下次运行时间计算。各群组的自定义 timezone 暂以默认值处理。
-func defaultSchedulerConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"timezone":      "Asia/Shanghai",
-		"max_scheduled": 10,
-	}
-}
-
 // TickSendDue 由独立调度器调用：扫描本 bot 所有 chat 中到期的定时消息并主动发送。
 // 不再依赖"消息到达"才触发，保证不活跃群组也能按时送达。发送/持久化逻辑复用
 // checkAndSendDue，确保调度器与消息 handler 行为完全一致。
-func (s *ScheduledMessages) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+func (s *ScheduledMessages) TickSendDue(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string), config scheduledSkillConfig) {
 	if db == nil || bot == nil {
 		return
 	}
@@ -902,8 +880,11 @@ func (s *ScheduledMessages) TickSendDue(botID string, db *pgxpool.Pool, rdb *red
 		return
 	}
 
-	cfg := defaultSchedulerConfig()
 	for _, cid := range chatIDs {
+		cfg, allowed := config("scheduled-messages", cid)
+		if !allowed {
+			continue
+		}
 		// 复用既有发送/持久化逻辑：用临时 SkillContext 包裹该 chat
 		sk := SkillContext{
 			BotID:  botID,

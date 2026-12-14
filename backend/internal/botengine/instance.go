@@ -127,6 +127,9 @@ func (i *Instance) registerSkillCommands() {
 			log.Printf("🔧 命令 /%s 被调用 chat_id=%d bot_id=%s admin_only=%v", cmdName, msg.Chat.ID, botID, adminOnly)
 			if msg != nil && msg.Chat != nil {
 				isGroup := msg.Chat.Type == telebot.ChatGroup || msg.Chat.Type == telebot.ChatSuperGroup
+				if !i.platformAllowsSkill(skillID) {
+					return c.Reply("⚠️ 该技能当前不可用。")
+				}
 
 				// 1. 校验技能是否在本群启用（仅群组场景强制；未启用则不执行）
 				var cfgBytes []byte
@@ -139,9 +142,13 @@ func (i *Instance) registerSkillCommands() {
 						return c.Reply("⚠️ 该功能未在本群启用。")
 					}
 				} else {
-					database.Pool.QueryRow(context.Background(),
+					err := database.Pool.QueryRow(context.Background(),
 						`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
 						botID, msg.Chat.ID, skillID).Scan(&cfgBytes)
+					// Existing buyers must be able to retrieve their own orders in private.
+					if err != nil && !(msg.Chat.Type == telebot.ChatPrivate && skillID == "commerce" && (cmdName == "orders" || cmdName == "redeem")) {
+						return c.Reply("⚠️ 该技能未在此会话启用。")
+					}
 				}
 
 				// 2. 权限：优先取 command_settings 的覆盖值（后台可将命令改为"所有人"或"仅管理员"）
@@ -200,8 +207,8 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 	if msg.Chat == nil {
 		return
 	}
-	log.Printf("📨 收到消息 chat_id=%d type=%s text=%q", msg.Chat.ID, msg.Chat.Type, msg.Text)
-	if msg.Chat.Type == telebot.ChatPrivate {
+	log.Printf("📨 收到消息 chat_id=%d type=%s", msg.Chat.ID, msg.Chat.Type)
+	if msg.Chat.Type == telebot.ChatPrivate && i.platformAllowsSkill("two-way-inbox") {
 		handled, err := twoway.ProcessPrivateMessage(context.Background(), database.Pool, i.ID, i.Bot, msg)
 		if err != nil {
 			log.Printf("⚠️ 双向私聊消息入队失败 bot_id=%s chat_id=%d: %v", i.ID, msg.Chat.ID, err)
@@ -522,18 +529,10 @@ func (i *Instance) migrateChatID(oldID, newID int64) {
 		`UPDATE chats SET id=$3, type='supergroup', updated_at=NOW() WHERE bot_id=$1 AND id=$2`,
 		i.ID, oldID, newID)
 	if err != nil {
-		// 可能新 ID 已存在，尝试删除旧记录
-		log.Printf("📋 迁移 chats 失败，尝试删除旧记录: %v", err)
-		database.Pool.Exec(context.Background(), `DELETE FROM chats WHERE bot_id=$1 AND id=$2`, i.ID, oldID)
+		log.Printf("📋 迁移 chats 失败，保留原群组记录: %v", err)
+		return
 	}
-	// 更新 skill_instances 表的 chat_id
-	database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET chat_id=$2 WHERE chat_id=$1`,
-		oldID, newID)
-	// 更新 message_logs 表的 chat_id
-	database.Pool.Exec(context.Background(),
-		`UPDATE message_logs SET chat_id=$2 WHERE chat_id=$1`,
-		oldID, newID)
+	// Skill instances and message logs follow the composite foreign keys.
 	log.Printf("📋 群组迁移完成: %d → %d", oldID, newID)
 }
 
@@ -605,10 +604,7 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 		if cfg != nil {
 			_ = json.Unmarshal(cfg, &si.Config)
 		}
-		if !database.GetBoolSetting(context.Background(), "skill_enabled."+si.SkillID, true) {
-			continue
-		}
-		if !planAllowsSkill(i.ID, si.SkillID) {
+		if !i.platformAllowsSkill(si.SkillID) {
 			continue
 		}
 		result = append(result, si)
@@ -616,11 +612,26 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 	return result
 }
 
-func planAllowsSkill(botID, skillID string) bool {
+func (i *Instance) platformAllowsSkill(skillID string) bool {
+	skill, ok := i.Registry.Get(skillID)
+	if !ok || !database.GetBoolSetting(context.Background(), "skill_enabled."+skillID, true) {
+		return false
+	}
 	// 有效等级（含到期惰性降级）：会员过期后已启用的付费技能自动停用
-	plan := planutil.EffectivePlanByBot(context.Background(), database.Pool, botID)
-	minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, "free")
+	plan := planutil.EffectivePlanByBot(context.Background(), database.Pool, i.ID)
+	minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, skill.Manifest().Tier)
 	return planutil.Allows(plan, minPlan)
+}
+
+func (i *Instance) ScheduledSkillConfig(skillID string, chatID int64) (map[string]interface{}, bool) {
+	if !i.platformAllowsSkill(skillID) {
+		return nil, false
+	}
+	var config map[string]interface{}
+	err := database.Pool.QueryRow(context.Background(),
+		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`,
+		i.ID, chatID, skillID).Scan(&config)
+	return config, err == nil
 }
 
 func (i *Instance) logMessage(msg *telebot.Message, action, text, skillID string) {
@@ -709,7 +720,22 @@ func (i *Instance) handleMenuCallback(cb *telebot.Callback, cmdName string) {
 		return
 	}
 
-	if cmd.AdminOnly && cb.Sender != nil {
+	if !i.platformAllowsSkill(cmd.SkillID) {
+		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能当前不可用"})
+		return
+	}
+	var adminOnly, visible bool
+	err := database.Pool.QueryRow(context.Background(),
+		`SELECT admin_only, visible FROM command_settings WHERE bot_id=$1 AND chat_id=$2 AND command_name=$3`,
+		i.ID, msg.Chat.ID, cmdName).Scan(&adminOnly, &visible)
+	if err == nil && !visible {
+		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "命令已停用"})
+		return
+	}
+	if cb.Sender == nil {
+		return
+	}
+	if (err == nil && adminOnly) || (err != nil && cmd.AdminOnly) {
 		if !skills.IsAdmin(i.Bot, msg.Chat, cb.Sender) {
 			i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "只有管理员可以执行此操作"})
 			return
@@ -719,18 +745,23 @@ func (i *Instance) handleMenuCallback(cb *telebot.Callback, cmdName string) {
 	// 加载技能配置
 	var cfg map[string]interface{}
 	var cfgBytes []byte
-	database.Pool.QueryRow(context.Background(),
+	if err := database.Pool.QueryRow(context.Background(),
 		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
-		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfgBytes)
+		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfgBytes); err != nil {
+		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能未在本群启用"})
+		return
+	}
 	if cfgBytes != nil {
 		json.Unmarshal(cfgBytes, &cfg)
 	}
 
 	// 设置命令消息文本
-	msg.Text = "/" + cmdName
+	commandMessage := *msg
+	commandMessage.Text = "/" + cmdName
+	commandMessage.Sender = cb.Sender
 
 	// 注入 skill_ctx（包含 Config）
-	c := i.Bot.NewContext(telebot.Update{Message: msg})
+	c := i.Bot.NewContext(telebot.Update{Message: &commandMessage})
 	c.Set("skill_ctx", skills.SkillContext{
 		BotID:  i.ID,
 		ChatID: msg.Chat.ID,

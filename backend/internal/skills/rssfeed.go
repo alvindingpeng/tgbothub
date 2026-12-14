@@ -622,7 +622,7 @@ func rssIntervalMinutes(db *pgxpool.Pool, botID string, chatID int64) int {
 
 // TickCheck 由独立调度器调用：扫描本 bot 所有 chat 中"到期应检查"的 RSS 订阅并主动推送。
 // 不再依赖"消息到达"才触发，保证不活跃群组也能按时收到 RSS 更新。
-func (s *RSSFeed) TickCheck(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string)) {
+func (s *RSSFeed) TickCheck(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, logger func(action, skill, detail string), config scheduledSkillConfig) {
 	if db == nil || bot == nil {
 		return
 	}
@@ -643,6 +643,9 @@ func (s *RSSFeed) TickCheck(botID string, db *pgxpool.Pool, rdb *redis.Client, b
 	rows.Close()
 
 	for _, cid := range chatIDs {
+		if _, allowed := config("rss-feed", cid); !allowed {
+			continue
+		}
 		mins := rssIntervalMinutes(db, botID, cid)
 		floor := int64(mins) * 60
 		if floor < 300 {

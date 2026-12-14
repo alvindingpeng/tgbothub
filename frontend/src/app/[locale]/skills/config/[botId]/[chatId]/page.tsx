@@ -177,7 +177,8 @@ function ConfigFieldRenderer({
       <div className="space-y-1.5">
         <label className="text-sm font-medium">{L(field.label, field.label_en)}</label>
         <input
-          type="text"
+          type={field.key === 'api_key' ? 'password' : 'text'}
+          autoComplete={field.key === 'api_key' ? 'new-password' : undefined}
           value={(value ?? '') as string}
           onChange={(e) => onChange(field.key, e.target.value)}
           placeholder={L(field.placeholder, field.placeholder_en)}
@@ -325,17 +326,18 @@ export default function SkillConfigPage() {
     const config = localConfigs[skillId] || defaultsFromSchema(
       defs.find((d) => d.id === skillId)?.config_schema || []
     );
+    let saved: SkillInstance;
     try {
-      await toggleSkill(botId, chatId, skillId, newEnabled, newEnabled ? config : undefined);
+      saved = await toggleSkill(botId, chatId, skillId, newEnabled, newEnabled ? config : undefined);
     } catch {
-      /* optimistic */
+      return; // The API interceptor shows the failure and request ID.
     }
     setInstances((prev) => {
       const exists = prev.find((i) => i.skill_id === skillId);
       if (exists) {
-        return prev.map((i) => i.skill_id === skillId ? { ...i, enabled: newEnabled } : i);
+        return prev.map((i) => i.skill_id === skillId ? saved : i);
       }
-      return [...prev, { skill_id: skillId, enabled: newEnabled, config, bot_id: botId, chat_id: Number(chatId) }];
+      return [...prev, saved];
     });
     if (newEnabled) {
       setLocalConfigs((prev) => ({
@@ -360,12 +362,14 @@ export default function SkillConfigPage() {
     try {
       await updateSkillConfig(botId, chatId, skillId, config);
     } catch {
-      /* optimistic */
+      return;
+    } finally {
+      setSaving(null);
     }
-    setInstances((prev) =>
-      prev.map((i) => i.skill_id === skillId ? { ...i, config } : i),
-    );
-    setSaving(null);
+    const savedConfig = { ...config };
+    delete savedConfig.api_key;
+    setLocalConfigs((prev) => ({ ...prev, [skillId]: savedConfig }));
+    setInstances((prev) => prev.map((i) => i.skill_id === skillId ? { ...i, config: savedConfig } : i));
   };
 
   const userPlanLabel = (p: string) =>

@@ -20,7 +20,9 @@ import (
 // 它与消息 handler 并存: handler 在消息到达时即时检查（零延迟），调度器兜底不活跃群组，二者行为完全一致。
 //
 // stop 通道用于优雅关闭: 收到信号后调度器退出。
-func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis.Client, stop <-chan struct{}) {
+type scheduledSkillConfig func(string, int64) (map[string]interface{}, bool)
+
+func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis.Client, stop <-chan struct{}, config scheduledSkillConfig) {
 	if db == nil || bot == nil {
 		log.Printf("⚠️ [scheduler] 未启动: 缺少 DB 或 Bot 实例")
 		return
@@ -49,9 +51,9 @@ func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis
 		if !ruleengine.AcquireLock(context.Background(), rdb, "sched_tick_lock:"+botID, 14*time.Second) {
 			return // 本轮已由其它实例执行
 		}
-		(&ScheduledMessages{}).TickSendDue(botID, db, rdb, bot, schedLogger)
-		(&Reminder{}).TickSendDue(botID, db, rdb, bot, schedLogger)
-		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger)
+		(&ScheduledMessages{}).TickSendDue(botID, db, rdb, bot, schedLogger, config)
+		(&Reminder{}).TickSendDue(botID, db, rdb, bot, schedLogger, config)
+		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger, config)
 		(&MemberCountRefresher{}).TickRefresh(botID, db, rdb, bot, schedLogger)
 		ruleengine.TickScheduledRules(context.Background(), db, rdb, bot, botID, schedLogger)
 	}

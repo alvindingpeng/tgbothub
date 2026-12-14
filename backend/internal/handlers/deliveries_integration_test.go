@@ -1,0 +1,165 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+	"github.com/telegrambothub/backend/internal/botengine"
+	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/skills"
+	"golang.org/x/crypto/bcrypt"
+	telebot "gopkg.in/telebot.v3"
+)
+
+func TestManualDeliveryEndToEnd(t *testing.T) {
+	dsn, addr := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_REDIS_ADDR")
+	if dsn == "" || addr == "" {
+		t.Skip("requires isolated PostgreSQL and Redis")
+	}
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	check(err)
+	schema := "delivery_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	db, err := pgxpool.NewWithConfig(ctx, cfg)
+	check(err)
+	defer db.Close()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(ctx, sql, args...)
+		check(err)
+	}
+	exec("CREATE SCHEMA " + schema)
+	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	files, err := filepath.Glob("../../migrations/[0-9]*.sql")
+	check(err)
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		check(err)
+		exec(string(data))
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer rdb.Close()
+	check(rdb.Ping(ctx).Err())
+	oldDB, oldRedis := database.Pool, database.Redis
+	database.Pool, database.Redis = db, rdb
+	defer func() { database.Pool, database.Redis = oldDB, oldRedis }()
+	middleware.InitJWT(uuid.NewString())
+	user, bot := uuid.NewString(), uuid.NewString()
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
+	check(err)
+	exec("INSERT INTO users(id,email,name,password_hash,plan) VALUES($1,'retry@example.invalid','fixture',$2,'free')", user, string(hash))
+	exec("INSERT INTO tenants(id,name,plan) VALUES($1,'fixture','pro')", user)
+	exec("INSERT INTO workspace_members(tenant_id,user_id,role) VALUES($1,$1,'owner')", user)
+	exec("INSERT INTO bots(id,tenant_id,user_id,token_enc) VALUES($1,$2,$2,'fixture')", bot, user)
+	exec("INSERT INTO chats(bot_id,id) VALUES($1,-123),($1,-124)", bot)
+	exec("INSERT INTO skill_instances(bot_id,chat_id,skill_id,enabled) VALUES($1,-123,'scheduled-messages',true)", bot)
+	exec(`INSERT INTO command_instances(id,bot_id,chat_id,skill_id,command,config,next_run)
+		VALUES('once',$1,-123,'scheduled-messages','sched_send','{"text":"retry fixture","time_type":"once"}',100)`, bot)
+
+	var calls atomic.Int32
+	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/botfixture/sendMessage" {
+			t.Errorf("unexpected Telegram method: %s", req.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if calls.Add(1) <= 5 {
+			w.WriteHeader(400)
+			fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"Bad Request: fixture"}`)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":-123,"type":"group"}}}`)
+	}))
+	defer tg.Close()
+	tb, err := telebot.NewBot(telebot.Settings{Offline: true, URL: tg.URL, Token: "fixture"})
+	check(err)
+	registry := skills.NewRegistry()
+	schedule := &skills.ScheduledMessages{}
+	check(registry.Register(schedule))
+	inst := &botengine.Instance{ID: bot, Bot: tb, Registry: registry}
+	tick := func() {
+		schedule.TickSendDue(bot, db, rdb, tb, func(string, string, string) {}, inst.ScheduledSkillConfig)
+	}
+	for n := 1; n <= 5; n++ {
+		tick()
+		tick()
+		if int(calls.Load()) != n {
+			t.Fatalf("attempt %d: got %d sends", n, calls.Load())
+		}
+		exec("UPDATE skill_deliveries SET next_attempt=now()")
+	}
+	router := gin.New()
+	router.POST("/api/auth/login", NewAuthHandler().Login)
+	h := NewInstanceHandler(registry)
+	path := "/api/bots/:id/chats/:chatId/deliveries"
+	router.GET(path, middleware.AuthMiddleware(), h.Deliveries)
+	router.POST(path+"/:deliveryId/retry", middleware.AuthMiddleware(), h.RetryDelivery)
+	var cookie *http.Cookie
+	request := func(method, path, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d", method, path, w.Code, want)
+		}
+		if cookies := w.Result().Cookies(); len(cookies) > 0 {
+			cookie = cookies[0]
+		}
+		return w.Body.Bytes()
+	}
+	base := "/api/bots/" + bot + "/chats/-123/deliveries"
+	request("GET", base, "", 401)
+	request("POST", "/api/auth/login", `{"email":"retry@example.invalid","password":"test-password"}`, 200)
+	var records []struct {
+		ID, State string
+		Attempts  int
+	}
+	check(json.Unmarshal(request("GET", base, "", 200), &records))
+	if len(records) != 1 || records[0].State != "failed" || records[0].Attempts != 5 {
+		t.Fatalf("failed records: %+v", records)
+	}
+	retry := base + "/" + records[0].ID + "/retry"
+	request("POST", strings.Replace(retry, "-123", "-124", 1), "", 409)
+	exec("UPDATE workspace_members SET role='viewer'")
+	request("POST", retry, "", 403)
+	exec("UPDATE workspace_members SET role='operator'")
+	request("POST", retry, "", 200)
+	request("POST", retry, "", 409)
+	tick()
+	tick()
+	request("POST", retry, "", 409)
+	if calls.Load() != 6 || string(request("GET", base, "", 200)) != "[]" {
+		t.Fatal("manual delivery was duplicated or not cleared")
+	}
+	var complete bool
+	check(db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM skill_deliveries WHERE state='sent')
+		AND NOT EXISTS(SELECT FROM command_instances)
+		AND (SELECT count(*) FROM audit_logs WHERE action='skill.delivery.retry')=1`).Scan(&complete))
+	if !complete {
+		t.Fatal("missing receipt, cleanup or audit log")
+	}
+}

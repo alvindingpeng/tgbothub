@@ -125,7 +125,7 @@ func main() {
 
 	// 6.5 启动独立定时任务调度器 (P1: 主动扫描到期任务，不依赖消息流量)
 	stopScheduler := make(chan struct{})
-	go skills.StartScheduler(botID, tb, database.Pool, database.Redis, stopScheduler)
+	go skills.StartScheduler(botID, tb, database.Pool, database.Redis, stopScheduler, inst.ScheduledSkillConfig)
 
 	// 7. 启动 IPC 服务（随机端口）
 	ipcPort := startIPCServer(inst, botID)
@@ -207,6 +207,23 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 			if err != nil {
 				continue
 			}
+			leaseCtx, cancelLease := context.WithCancel(context.Background())
+			leaseDone := make(chan struct{})
+			go func() {
+				defer close(leaseDone)
+				leaseTicker := time.NewTicker(30 * time.Second)
+				defer leaseTicker.Stop()
+				for {
+					select {
+					case <-leaseCtx.Done():
+						return
+					case <-leaseTicker.C:
+						if !taskqueue.Refresh(leaseCtx, database.Pool, task) {
+							return
+						}
+					}
+				}
+			}()
 			switch task.Kind {
 			case "telegram_update":
 				var update telebot.Update
@@ -221,6 +238,8 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 			default:
 				err = fmt.Errorf("unsupported task kind %s", task.Kind)
 			}
+			cancelLease()
+			<-leaseDone
 			if err != nil {
 				taskqueue.Fail(context.Background(), database.Pool, task, err)
 				continue

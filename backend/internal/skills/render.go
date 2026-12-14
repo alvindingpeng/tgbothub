@@ -2,6 +2,7 @@ package skills
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	telebot "gopkg.in/telebot.v3"
 )
@@ -41,8 +43,15 @@ func StripHTML(s string) string {
 // RenderHTMLToPNG 使用无头 Chromium 将 HTML 渲染为 PNG 图片。
 // Chromium headless=new 在部分系统上首次截图可能尺寸异常，因此内置最多 3 次重试。
 func RenderHTMLToPNG(html string) ([]byte, error) {
-	chrome, err := exec.LookPath("chromium")
+	executable := os.Getenv("TBH_CHROMIUM")
+	if executable == "" {
+		executable = "chromium"
+	}
+	chrome, err := exec.LookPath(executable)
 	if err != nil {
+		if executable != "chromium" {
+			return nil, fmt.Errorf("TBH_CHROMIUM: %w", err)
+		}
 		if chrome, err = exec.LookPath("chromium-browser"); err != nil {
 			return nil, fmt.Errorf("未找到 chromium: %w", err)
 		}
@@ -69,7 +78,7 @@ func RenderHTMLToPNG(html string) ([]byte, error) {
 		}
 		// 在重试前稍作退让，让 Chromium 内部资源释放
 		if attempt < 2 {
-			exec.Command("sleep", "0.5").Run()
+			time.Sleep(500 * time.Millisecond)
 		}
 	}
 	return nil, fmt.Errorf("chromium 渲染失败（已重试 3 次）: %w", lastErr)
@@ -96,7 +105,9 @@ func renderHTMLToPNGOnce(chrome, html string) ([]byte, string, error) {
 	}
 
 	pngPath := filepath.Join(dir, "out.png")
-	cmd := exec.Command(chrome,
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, chrome,
 		"--headless",
 		"--no-sandbox",
 		"--disable-gpu",

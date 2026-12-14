@@ -274,6 +274,8 @@ func main() {
 			// Command Instances (命令多实例配置, Request 4 方案A)
 			instHandler := handlers.NewInstanceHandler(registry)
 			authed.GET("/bots/:id/chats/:chatId/command-instances", instHandler.GetInstances)
+			authed.GET("/bots/:id/chats/:chatId/deliveries", instHandler.Deliveries)
+			authed.POST("/bots/:id/chats/:chatId/deliveries/:deliveryId/retry", instHandler.RetryDelivery)
 			authed.POST("/bots/:id/chats/:chatId/command-instances", instHandler.CreateInstance)
 			authed.PUT("/bots/:id/chats/:chatId/command-instances/:instanceId", instHandler.UpdateInstance)
 			authed.DELETE("/bots/:id/chats/:chatId/command-instances/:instanceId", instHandler.DeleteInstance)

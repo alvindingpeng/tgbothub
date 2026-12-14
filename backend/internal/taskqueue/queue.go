@@ -39,9 +39,9 @@ func EnqueueTx(ctx context.Context, tx pgx.Tx, botID, kind string, payload []byt
 }
 
 func Claim(ctx context.Context, db *pgxpool.Pool, botID, workerID string) (*Task, error) {
-	_, _ = db.Exec(ctx, `UPDATE worker_tasks SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
-		locked_at=NULL,locked_by=NULL,available_at=NOW(),updated_at=NOW()
-		WHERE bot_id=$1 AND status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`, botID)
+	_, _ = db.Exec(ctx, `WITH stale AS (SELECT id FROM worker_tasks WHERE bot_id=$1 AND status='running' AND locked_at<NOW()-INTERVAL '2 minutes' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 100)
+		UPDATE worker_tasks SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+		locked_at=NULL,locked_by=NULL,lease_token=lease_token + 1,available_at=NOW(),updated_at=NOW() WHERE id IN (SELECT id FROM stale)`, botID)
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -54,7 +54,7 @@ func Claim(ctx context.Context, db *pgxpool.Pool, botID, workerID string) (*Task
 	if err != nil {
 		return nil, err
 	}
-	err = tx.QueryRow(ctx, `UPDATE worker_tasks SET status='running',locked_at=NOW(),locked_by=$2,lease_token=lease_token+1,attempts=attempts+1,updated_at=NOW() WHERE id=$1 RETURNING lease_token`, t.ID, workerID).Scan(&t.LeaseToken)
+	err = tx.QueryRow(ctx, `UPDATE worker_tasks SET status='running',locked_at=NOW(),locked_by=$2,lease_token=lease_token + 1,attempts=attempts+1,updated_at=NOW() WHERE id=$1 RETURNING lease_token`, t.ID, workerID).Scan(&t.LeaseToken)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +62,7 @@ func Claim(ctx context.Context, db *pgxpool.Pool, botID, workerID string) (*Task
 		return nil, err
 	}
 	t.WorkerID = workerID
+	t.Attempts++
 	return &t, nil
 }
 
@@ -70,12 +71,17 @@ func Complete(ctx context.Context, db *pgxpool.Pool, t *Task) bool {
 	return err == nil && tag.RowsAffected() == 1
 }
 
+func Refresh(ctx context.Context, db *pgxpool.Pool, t *Task) bool {
+	tag, err := db.Exec(ctx, `UPDATE worker_tasks SET locked_at=NOW(),updated_at=NOW() WHERE id=$1 AND status='running' AND locked_by=$2 AND lease_token=$3`, t.ID, t.WorkerID, t.LeaseToken)
+	return err == nil && tag.RowsAffected() == 1
+}
+
 func Fail(ctx context.Context, db *pgxpool.Pool, t *Task, cause error) bool {
 	status := "pending"
-	if t.Attempts+1 >= t.MaxAttempts {
+	if t.Attempts >= t.MaxAttempts {
 		status = "dead"
 	}
-	base := time.Duration(1<<min(t.Attempts, 6)) * time.Second
+	base := time.Duration(1<<min(max(t.Attempts-1, 0), 6)) * time.Second
 	delay := base + time.Duration(rand.Int63n(max(int64(base/4), 1)))
 	tag, err := db.Exec(ctx, `UPDATE worker_tasks SET status=$2,available_at=$3,locked_at=NULL,locked_by=NULL,last_error=$4,updated_at=NOW() WHERE id=$1 AND status='running' AND locked_by=$5 AND lease_token=$6`, t.ID, status, time.Now().Add(delay), fmt.Sprint(cause), t.WorkerID, t.LeaseToken)
 	return err == nil && tag.RowsAffected() == 1 && status == "dead"
