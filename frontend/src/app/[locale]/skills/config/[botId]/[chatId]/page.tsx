@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import AppShell from '@/components/layout/AppShell';
-import { getSkillInstances, toggleSkill, updateSkillConfig, listSkillDefinitions, getBotChats, listBots, me } from '@/lib/api';
+import { getSkillImpact, type SkillImpact, getSkillInstances, toggleSkill, updateSkillConfig, listSkillDefinitions, getBotChats, listBots, me } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useLocalized } from '@/lib/useLocalized';
 import type { SkillDef, SkillInstance, ConfigField } from '@/lib/types';
@@ -275,6 +275,20 @@ export default function SkillConfigPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState<string | null>(null);
+  const [impact, setImpact] = useState<(SkillImpact & {id: string}) | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const previewToggle = async (id: string) => {
+    setBusy(true);
+    setImpact(null);
+    try {
+      setImpact({ ...await getSkillImpact(botId, chatId, id), id });
+    } catch {
+      // The API interceptor reports the failure. Do not toggle without a preview.
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const [userPlan, setUserPlan] = useState<string>('free');
   const [isAdmin, setIsAdmin] = useState(false);
@@ -327,10 +341,15 @@ export default function SkillConfigPage() {
       defs.find((d) => d.id === skillId)?.config_schema || []
     );
     let saved: SkillInstance;
+    setBusy(true);
     try {
       saved = await toggleSkill(botId, chatId, skillId, newEnabled, newEnabled ? config : undefined);
+      setImpact(null);
+      window.dispatchEvent(new Event('tbh:skills'));
     } catch {
       return; // The API interceptor shows the failure and request ID.
+    } finally {
+      setBusy(false);
     }
     setInstances((prev) => {
       const exists = prev.find((i) => i.skill_id === skillId);
@@ -458,7 +477,11 @@ export default function SkillConfigPage() {
                         {tierBadge[def.tier]?.label || tierBadge.free.label}
                       </span>
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleToggle(def.id, isEnabled); }}
+                        role="switch"
+                        aria-label={L(def.name, def.name_en)}
+                        aria-checked={isEnabled}
+                        disabled={busy}
+                        onClick={(e) => { e.stopPropagation(); void previewToggle(def.id); }}
                         className={cn(
                           'relative w-10 h-[22px] rounded-[11px] transition-colors cursor-pointer',
                           isEnabled ? 'bg-success' : 'bg-border-light',
@@ -476,6 +499,22 @@ export default function SkillConfigPage() {
                   </div>
                 </div>
 
+                {impact?.id === def.id && (
+                  <section className="mt-2 rounded-card border border-border bg-card p-4 text-sm space-y-2 break-words" aria-live="polite">
+                    <h3 className="font-semibold">{L('变更影响', 'Impact')} · {L(def.name, def.name_en)}</h3>
+                    <p>{L('技能命令', 'Skill commands')} · {impact.commands.join(' · ') || '—'}</p>
+                    <p>{L('草稿按钮', 'Draft buttons')} · {impact.draft?.join(' · ') || '—'}</p>
+                    <p>{L('已发布按钮', 'Published buttons')} · {impact.published?.join(' · ') || '—'}</p>
+                    <p>{L('已开启的命令实例', 'Active command instances')} · {impact.tasks}</p>
+                    <p className="text-text-secondary">{L('保留配置和菜单布局。已发布的 Telegram 命令将在后台同步。', 'Settings and layout are kept. Published Telegram commands sync in the background.')}</p>
+                    <div className="flex flex-wrap gap-3">
+                      <button disabled={busy} className="rounded-lg bg-accent text-white px-4 py-2" onClick={() => void handleToggle(def.id, isEnabled)}>
+                        {isEnabled ? L('确认暂停', 'Pause skill') : L('确认启用', 'Enable skill')}
+                      </button>
+                      <button disabled={busy} onClick={() => setImpact(null)}>{L('取消', 'Cancel')}</button>
+                    </div>
+                  </section>
+                )}
                 {/* Expanded config panel */}
                 {isExpanded && (
                   <div className="bg-card border border-t-0 border-border rounded-b-card p-4 -mt-1">

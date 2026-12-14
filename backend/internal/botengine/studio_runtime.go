@@ -116,8 +116,11 @@ func (i *Instance) executeStudioCommand(msg *telebot.Message) bool {
 		return false
 	}
 	for _, cmd := range cfg.Commands {
-		if !cmd.Enabled || cmd.MenuOnly || strings.ToLower(strings.TrimPrefix(cmd.Name, "/")) != name {
+		if strings.ToLower(strings.TrimPrefix(cmd.Name, "/")) != name {
 			continue
+		}
+		if !cmd.Enabled {
+			return true
 		}
 		if !studioCommandAllowed(i.Bot, msg, cmd.Scope) {
 			_, _ = i.Bot.Reply(msg, "⚠️ 你没有权限执行此命令")
@@ -130,6 +133,9 @@ func (i *Instance) executeStudioCommand(msg *telebot.Message) bool {
 			}
 			_, _ = i.Bot.Reply(msg, text)
 			return true
+		}
+		if cmd.MenuOnly {
+			return false
 		}
 		engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
 		botID := i.ID
@@ -175,17 +181,42 @@ func (i *Instance) showStudioMenu(chatID int64) bool {
 }
 
 func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
+	cfg, _ := i.loadStudioConfig(chatID)
+	commands := make(map[string]studioCommand)
+	for _, cmd := range cfg.Commands {
+		commands[strings.TrimPrefix(cmd.Name, "/")] = cmd
+	}
+	live := make(map[string]bool)
 	rowMap := map[int][]telebot.InlineButton{}
 	maxRow := -1
 	for _, button := range menu.Buttons {
 		if !button.Enabled {
 			continue
 		}
+		if button.Behavior.Type == "command" && button.Behavior.Command != nil {
+			name := strings.TrimPrefix(button.Behavior.Command.CommandName, "/")
+			entry, found := commands[name]
+			if found && !entry.Enabled {
+				continue
+			}
+			if !found || entry.MenuOnly {
+				cmd, ok := i.Registry.CommandRegistry().Get(name)
+				if !ok {
+					continue
+				}
+				if _, checked := live[cmd.SkillID]; !checked {
+					_, live[cmd.SkillID] = i.ScheduledSkillConfig(cmd.SkillID, chatID)
+				}
+				if !live[cmd.SkillID] {
+					continue
+				}
+			}
+		}
 		item := telebot.InlineButton{Text: button.Text}
 		if button.Behavior.Type == "url" && button.Behavior.URL != nil {
 			item.URL = button.Behavior.URL.Href
 		} else {
-			item.Unique, item.Data = "studio", "studio:"+menu.ID+":"+button.ID
+			item.Data = "studio:" + menu.ID + ":" + button.ID
 		}
 		rowMap[button.Row] = append(rowMap[button.Row], item)
 		if button.Row > maxRow {
@@ -218,6 +249,7 @@ func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
 }
 
 func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
+	cb.Data = strings.TrimPrefix(cb.Data, "\fstudio|")
 	if cb.Message == nil || cb.Message.Chat == nil || !strings.HasPrefix(cb.Data, "studio:") {
 		return false
 	}
@@ -238,7 +270,7 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 		return true
 	}
 	for _, menu := range cfg.Menus {
-		if menu.ID == parts[1] {
+		if menu.Enabled && menu.ID == parts[1] {
 			for _, button := range menu.Buttons {
 				if button.ID != parts[2] || !button.Enabled {
 					continue
@@ -253,10 +285,10 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 					}
 				}
 				if button.Behavior.Type == "command" && button.Behavior.Command != nil {
-					msg := *cb.Message
-					msg.Sender = cb.Sender
-					msg.Text = "/" + strings.TrimPrefix(button.Behavior.Command.CommandName, "/") + " " + button.Behavior.Command.Args
-					i.executeStudioCommand(&msg)
+					target := button.Behavior.Command
+					if !i.runButtonCommand(cb, target.CommandName, target.Args, true) {
+						_, _ = i.Bot.Send(cb.Message.Chat, "⚠️ 命令不可用，请刷新菜单。")
+					}
 					return true
 				}
 				if button.Behavior.Type == "run_actions" && button.Behavior.RunActions != nil {

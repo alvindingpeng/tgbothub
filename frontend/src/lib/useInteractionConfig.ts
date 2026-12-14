@@ -89,8 +89,9 @@ export function useInteractionConfig(botId: string, chatId: string) {
       } else {
         // 已有命令：刷新技能元数据（skill_enabled 等），否则技能后来启用/停用了，
         // 左侧列表徽标仍是导入那一刻的陈旧快照，会和详情页的「启用命令」勾选看起来自相矛盾。
-        setConfig({ ...cfg, commands: syncBuiltinMeta(cfg?.commands ?? [], list) });
-        setAutoFilled(0);
+        const merged = mergeBuiltinCommands(syncBuiltinMeta(cfg?.commands ?? [], list), list);
+        setConfig({ ...cfg, commands: merged.commands });
+        setAutoFilled(merged.added);
       }
     } catch (e: unknown) {
       setError(extractError(e));
@@ -115,7 +116,8 @@ export function useInteractionConfig(botId: string, chatId: string) {
 
   const loadVersions = useCallback(async () => {
     try {
-      setVersions(await listInteractionVersions(botId, chatId));
+      const loaded = await listInteractionVersions(botId, chatId);
+      setVersions(Array.isArray(loaded) ? loaded : []);
     } catch {
       /* non-fatal */
     }
@@ -125,6 +127,33 @@ export function useInteractionConfig(botId: string, chatId: string) {
     load();
     loadVersions();
   }, [load, loadVersions]);
+
+  useEffect(() => {
+    let revision = 0;
+    const refresh = async () => {
+      const current = ++revision;
+      try {
+        const list: CommandSetting[] = await getCommands(botId, chatId);
+        if (current !== revision || !Array.isArray(list)) return;
+        setBuiltins(list);
+        setConfig(prev => {
+          if (!prev) return prev;
+          const { commands } = mergeBuiltinCommands(syncBuiltinMeta(prev.commands, list), list);
+          return commands === prev.commands ? prev : { ...prev, commands };
+        });
+        setValidated(false);
+      } catch {
+        // Keep unsaved edits on transient API failures.
+      }
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('tbh:skills', refresh);
+    return () => {
+      revision++;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('tbh:skills', refresh);
+    };
+  }, [botId, chatId]);
 
   const patch = useCallback((updater: (c: InteractionConfig) => InteractionConfig) => {
     setConfig((prev) => (prev ? updater(prev) : prev));

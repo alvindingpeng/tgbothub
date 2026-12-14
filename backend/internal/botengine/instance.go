@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/events"
 	"github.com/telegrambothub/backend/internal/planutil"
@@ -111,83 +112,57 @@ func (i *Instance) RegisterHandlers() {
 }
 
 func (i *Instance) registerSkillCommands() {
-	cmdRegistry := i.Registry.CommandRegistry()
-	for _, cmd := range cmdRegistry.All() {
-		handler := cmd.Handler
-		botID := i.ID
-		cmdName := cmd.Name
-		adminOnly := cmd.AdminOnly
-		skillID := cmd.SkillID
+	for _, cmd := range i.Registry.CommandRegistry().All() {
 		i.Bot.Handle("/"+cmd.Name, func(c telebot.Context) error {
 			msg := c.Message()
-			if msg != nil && i.executeStudioCommand(msg) {
+			if msg == nil || msg.Chat == nil {
+				return nil
+			}
+			if i.executeStudioCommand(msg) {
 				i.logMessage(msg, "executed", msg.Text, "studio")
 				return nil
 			}
-			log.Printf("🔧 命令 /%s 被调用 chat_id=%d bot_id=%s admin_only=%v", cmdName, msg.Chat.ID, botID, adminOnly)
-			if msg != nil && msg.Chat != nil {
-				isGroup := msg.Chat.Type == telebot.ChatGroup || msg.Chat.Type == telebot.ChatSuperGroup
-				if !i.platformAllowsSkill(skillID) {
-					return c.Reply("⚠️ 该技能当前不可用。")
-				}
-
-				// 1. 校验技能是否在本群启用（仅群组场景强制；未启用则不执行）
-				var cfgBytes []byte
-				if isGroup {
-					err := database.Pool.QueryRow(context.Background(),
-						`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
-						botID, msg.Chat.ID, skillID).Scan(&cfgBytes)
-					if err != nil {
-						log.Printf("🚫 命令 /%s 被拒绝：技能 %s 未在群 %d 启用", cmdName, skillID, msg.Chat.ID)
-						return c.Reply("⚠️ 该功能未在本群启用。")
-					}
-				} else {
-					err := database.Pool.QueryRow(context.Background(),
-						`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
-						botID, msg.Chat.ID, skillID).Scan(&cfgBytes)
-					// Existing buyers must be able to retrieve their own orders in private.
-					if err != nil && !(msg.Chat.Type == telebot.ChatPrivate && skillID == "commerce" && (cmdName == "orders" || cmdName == "redeem")) {
-						return c.Reply("⚠️ 该技能未在此会话启用。")
-					}
-				}
-
-				// 2. 权限：优先取 command_settings 的覆盖值（后台可将命令改为"所有人"或"仅管理员"）
-				effectiveAdminOnly := adminOnly
-				var dbAdminOnly, dbVisible bool
-				err := database.Pool.QueryRow(context.Background(),
-					`SELECT admin_only, visible FROM command_settings
-					 WHERE bot_id=$1 AND chat_id=$2 AND command_name=$3`,
-					botID, msg.Chat.ID, cmdName).Scan(&dbAdminOnly, &dbVisible)
-				if err == nil {
-					if !dbVisible {
-						return nil // 命令已被隐藏禁用
-					}
-					effectiveAdminOnly = dbAdminOnly
-				}
-				if effectiveAdminOnly && msg.Sender != nil {
-					if !skills.IsAdmin(c.Bot(), msg.Chat, msg.Sender) {
-						return c.Reply("⚠️ 只有管理员可以执行此操作。")
-					}
-				}
-
-				// 3. 加载技能配置
-				var cfg map[string]interface{}
-				if cfgBytes != nil {
-					json.Unmarshal(cfgBytes, &cfg)
-				}
-				c.Set("skill_ctx", skills.SkillContext{
-					BotID:  botID,
-					ChatID: msg.Chat.ID,
-					Config: cfg,
-					DB:     database.Pool,
-					Redis:  database.Redis,
-					Bot:    i.Bot,
-				})
-			}
-			return i.safeCall(cmdName, func() error { return handler(c) })
+			return i.executeNativeCommand(c, cmd)
 		})
 	}
-	log.Printf("📋 Bot %s 已注册 %d 个技能命令", i.ID, len(cmdRegistry.All()))
+}
+
+// Direct commands and both keyboard types use the same live skill and command settings.
+func (i *Instance) executeNativeCommand(c telebot.Context, cmd skills.CommandDef) error {
+	msg := c.Message()
+	if msg == nil || msg.Chat == nil || msg.Sender == nil {
+		return fmt.Errorf("该技能当前不可用")
+	}
+	if !i.platformAllowsSkill(cmd.SkillID) {
+		return c.Reply("⚠️ 该技能当前不可用。")
+	}
+	var cfg map[string]interface{}
+	err := database.Pool.QueryRow(context.Background(),
+		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`,
+		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfg)
+	if err != nil {
+		buyer := msg.Chat.Type == telebot.ChatPrivate && cmd.SkillID == "commerce" && (cmd.Name == "orders" || cmd.Name == "redeem")
+		if err != pgx.ErrNoRows || !buyer {
+			return c.Reply("⚠️ 该功能未在此会话启用。")
+		}
+	}
+	adminOnly, visible := cmd.AdminOnly, true
+	err = database.Pool.QueryRow(context.Background(),
+		`SELECT admin_only,visible FROM command_settings WHERE bot_id=$1 AND chat_id=$2 AND command_name=$3`,
+		i.ID, msg.Chat.ID, cmd.Name).Scan(&adminOnly, &visible)
+	if err != nil && err != pgx.ErrNoRows {
+		return c.Reply("⚠️ 无法确认命令权限，请稍后重试。")
+	}
+	if !visible {
+		return c.Reply("⚠️ 命令已停用。")
+	}
+	if adminOnly && !skills.IsAdmin(i.Bot, msg.Chat, msg.Sender) {
+		return c.Reply("⚠️ 只有管理员可以执行此操作。")
+	}
+	sctx := i.buildSkillContext(msg, msg.Chat.ID)
+	sctx.Config = cfg
+	c.Set("skill_ctx", sctx)
+	return i.safeCall(cmd.Name, func() error { return cmd.Handler(c) })
 }
 
 // safeCall 安全调用命令 handler，防止 panic 传播到 telebot polling 循环
@@ -706,76 +681,47 @@ func (i *Instance) showButtonPanel(chatID int64) error {
 	return err
 }
 
-// handleMenuCallback 处理按钮面板回调
 func (i *Instance) handleMenuCallback(cb *telebot.Callback, cmdName string) {
-	cmd, ok := i.Registry.CommandRegistry().Get(cmdName)
+	if !i.runButtonCommand(cb, cmdName, "", false) {
+		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "命令不可用"})
+		return
+	}
+	i.Bot.Respond(cb, &telebot.CallbackResponse{})
+}
+
+func (i *Instance) runButtonCommand(cb *telebot.Callback, name, args string, studio bool) bool {
+	if cb == nil || cb.Message == nil || cb.Message.Chat == nil || cb.Sender == nil {
+		return false
+	}
+	name = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
+	msg := *cb.Message
+	msg.Sender = cb.Sender
+	msg.Text = strings.TrimSpace("/" + name + " " + args)
+	msg.Payload = args
+	cfg, loaded := i.loadStudioConfig(msg.Chat.ID)
+	if studio && !loaded {
+		return false
+	}
+	if loaded {
+		for _, entry := range cfg.Commands {
+			if strings.ToLower(strings.TrimPrefix(entry.Name, "/")) != name {
+				continue
+			}
+			if !entry.Enabled || !studioCommandAllowed(i.Bot, &msg, entry.Scope) {
+				return false
+			}
+			if !entry.MenuOnly {
+				return studio && i.executeStudioCommand(&msg)
+			}
+			if !studioRateLimitAllowed(i.ID, &msg, entry) {
+				return false
+			}
+			break
+		}
+	}
+	cmd, ok := i.Registry.CommandRegistry().Get(name)
 	if !ok {
-		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "命令不存在"})
-		return
+		return false
 	}
-
-	msg := cb.Message
-	if msg == nil {
-		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "无法执行"})
-		return
-	}
-
-	if !i.platformAllowsSkill(cmd.SkillID) {
-		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能当前不可用"})
-		return
-	}
-	var adminOnly, visible bool
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT admin_only, visible FROM command_settings WHERE bot_id=$1 AND chat_id=$2 AND command_name=$3`,
-		i.ID, msg.Chat.ID, cmdName).Scan(&adminOnly, &visible)
-	if err == nil && !visible {
-		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "命令已停用"})
-		return
-	}
-	if cb.Sender == nil {
-		return
-	}
-	if (err == nil && adminOnly) || (err != nil && cmd.AdminOnly) {
-		if !skills.IsAdmin(i.Bot, msg.Chat, cb.Sender) {
-			i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "只有管理员可以执行此操作"})
-			return
-		}
-	}
-
-	// 加载技能配置
-	var cfg map[string]interface{}
-	var cfgBytes []byte
-	if err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled=true`,
-		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfgBytes); err != nil {
-		i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能未在本群启用"})
-		return
-	}
-	if cfgBytes != nil {
-		json.Unmarshal(cfgBytes, &cfg)
-	}
-
-	// 设置命令消息文本
-	commandMessage := *msg
-	commandMessage.Text = "/" + cmdName
-	commandMessage.Sender = cb.Sender
-
-	// 注入 skill_ctx（包含 Config）
-	c := i.Bot.NewContext(telebot.Update{Message: &commandMessage})
-	c.Set("skill_ctx", skills.SkillContext{
-		BotID:  i.ID,
-		ChatID: msg.Chat.ID,
-		Config: cfg,
-		DB:     database.Pool,
-		Redis:  database.Redis,
-		Bot:    i.Bot,
-	})
-
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("💥 按钮回调 /%s panic: %v", cmdName, r)
-		}
-	}()
-	_ = cmd.Handler(c)
-	i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "✅ 已执行"})
+	return i.executeNativeCommand(i.Bot.NewContext(telebot.Update{Message: &msg}), *cmd) == nil
 }

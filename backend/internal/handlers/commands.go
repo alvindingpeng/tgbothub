@@ -3,12 +3,13 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
@@ -24,27 +25,10 @@ func NewCommandHandler(registry *skills.SkillRegistry, engine *botengine.Engine)
 	return &CommandHandler{registry: registry, engine: engine}
 }
 
-// enabledSkillSet 查询指定群组已启用的技能集合（skill_instances.enabled=true）
-func enabledSkillSet(botID string, chatID int64) map[string]bool {
-	set := make(map[string]bool)
-	rows, err := database.Pool.Query(context.Background(),
-		`SELECT skill_id FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND enabled=true`,
-		botID, chatID)
-	if err != nil {
-		return set
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil && database.GetBoolSetting(context.Background(), "skill_enabled."+id, true) {
-			set[id] = true
-		}
-	}
-	return set
-}
-
 // CommandSettingItem 命令设置项
 type CommandSettingItem struct {
+	SkillName    string `json:"skill_name"`
+	SkillNameEn  string `json:"skill_name_en"`
 	SkillID      string `json:"skill_id"`
 	CommandName  string `json:"command_name"`
 	Description  string `json:"description"`
@@ -69,8 +53,17 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 		return
 	}
 
+	items, err := commandCatalog(h.registry, botID, chatID)
+	if err != nil {
+		Error(c, 500, "读取命令配置失败")
+		return
+	}
+	c.JSON(200, items)
+}
+
+func commandCatalog(registry *skills.SkillRegistry, botID string, chatID int64) ([]CommandSettingItem, error) {
 	// 从技能注册中心获取所有命令定义（合并管理后台的命令级文案覆盖）
-	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
+	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, registry.Definitions())
 	var result []CommandSettingItem
 
 	// 从数据库获取已保存的覆盖设置
@@ -78,24 +71,54 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT skill_id, command_name, admin_only, visible, in_menu FROM command_settings
 		 WHERE bot_id=$1 AND chat_id=$2`, botID, chatID)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var s CommandSettingItem
-			if err := rows.Scan(&s.SkillID, &s.CommandName, &s.AdminOnly, &s.Visible, &s.InMenu); err == nil {
-				settingsMap[s.CommandName] = s
-			}
-		}
+	if err != nil {
+		return nil, err
 	}
-
-	// 查询本群已启用技能
-	enabledSkills := enabledSkillSet(botID, chatID)
+	defer rows.Close()
+	for rows.Next() {
+		var item CommandSettingItem
+		if err := rows.Scan(&item.SkillID, &item.CommandName, &item.AdminOnly, &item.Visible, &item.InMenu); err != nil {
+			return nil, err
+		}
+		settingsMap[item.CommandName] = item
+	}
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	plan := userPlanForBot(botID)
+	enabledSkills := map[string]bool{}
+	rows, err = database.Pool.Query(context.Background(), `SELECT i.skill_id,COALESCE(p.value,'')
+	FROM skill_instances i
+	LEFT JOIN system_settings e ON e.key='skill_enabled.'||i.skill_id
+	LEFT JOIN system_settings p ON p.key='skill_min_plan.'||i.skill_id
+	WHERE i.bot_id=$1 AND i.chat_id=$2 AND i.enabled AND COALESCE(e.value::boolean,true)`, botID, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, min string
+		if err := rows.Scan(&id, &min); err != nil {
+			return nil, err
+		}
+		skill, ok := registry.Get(id)
+		if !ok {
+			continue
+		}
+		if min == "" {
+			min = defaultSkillMinPlan(skill.Manifest().Tier)
+		}
+		enabledSkills[id] = planAllows(plan, min)
+	}
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
 
 	// 合并：技能定义 + DB 覆盖
 	for _, def := range defs {
 		for _, cmd := range def.Commands {
 			item := CommandSettingItem{
-				SkillID:      def.ID,
+				SkillID: def.ID, SkillName: def.Name, SkillNameEn: def.NameEn,
 				CommandName:  cmd.Name,
 				Description:  cmd.Description,
 				AdminOnly:    cmd.AdminOnly,
@@ -116,7 +139,7 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 	if result == nil {
 		result = []CommandSettingItem{}
 	}
-	c.JSON(http.StatusOK, result)
+	return result, nil
 }
 
 // UpdateCommands 批量更新命令设置
@@ -142,16 +165,27 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 		return
 	}
 
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, 500, "无法更新命令")
+		return
+	}
+	defer tx.Rollback(context.Background())
 	for _, cmd := range req.Commands {
-		_, err := database.Pool.Exec(context.Background(),
+		_, err := tx.Exec(c.Request.Context(),
 			`INSERT INTO command_settings (bot_id, chat_id, skill_id, command_name, admin_only, visible, in_menu)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)
 			 ON CONFLICT (bot_id, chat_id, command_name) DO UPDATE SET
 			   admin_only=$5, visible=$6, in_menu=$7, updated_at=NOW()`,
 			botID, chatID, cmd.SkillID, cmd.CommandName, cmd.AdminOnly, cmd.Visible, cmd.InMenu)
 		if err != nil {
-			log.Printf("⚠️ 更新命令设置失败 %s: %v", cmd.CommandName, err)
+			Error(c, 500, "命令更新失败")
+			return
 		}
+	}
+	if err := commitMenuChange(c, tx, botID, chatID); err != nil {
+		Error(c, 500, "菜单同步任务保存失败")
+		return
 	}
 
 	OKMessage(c, "更新成功")
@@ -172,84 +206,50 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 		return
 	}
 
-	// 获取命令设置 — 先从 DB 查，如果没有则从技能定义获取
-	dbSettings := make(map[string]struct {
-		adminOnly bool
-		visible   bool
-		inMenu    bool
+	var version int
+	var checksum string
+	var config interactionConfig
+	err = database.Pool.QueryRow(c, `SELECT version,checksum,config FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND status='published' ORDER BY version DESC LIMIT 1`, botID, chatID).Scan(&version, &checksum, &config)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		Error(c, 500, "读取发布版本失败")
+		return
+	}
+	items, err := commandCatalog(h.registry, botID, chatID)
+	if err != nil {
+		Error(c, 500, "读取命令配置失败")
+		return
+	}
+	userCmds, adminCmds := legacyMenus(items)
+	if version > 0 {
+		userCmds, adminCmds = publishedMenus(config.Commands, items)
+	}
+	resp, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{
+		ChatID: chatID, Version: version, Checksum: checksum, UserCmds: userCmds, AdminCmds: adminCmds,
 	})
-	rows, err := database.Pool.Query(context.Background(),
-		`SELECT command_name, admin_only, visible, in_menu FROM command_settings
-		 WHERE bot_id=$1 AND chat_id=$2`, botID, chatID)
-	if err == nil {
-		for rows.Next() {
-			var name string
-			var adminOnly, visible, inMenu bool
-			if rows.Scan(&name, &adminOnly, &visible, &inMenu) == nil {
-				dbSettings[name] = struct {
-					adminOnly bool
-					visible   bool
-					inMenu    bool
-				}{adminOnly, visible, inMenu}
-			}
-		}
-		rows.Close()
+	if err != nil || resp == nil || resp.Version != version || resp.Checksum != checksum {
+		Error(c, 502, "菜单同步未确认")
+		return
 	}
+	c.JSON(http.StatusOK, gin.H{"message": resp.Message, "user_cmds": resp.UserCmds, "admin_cmds": resp.AdminCmds})
+}
 
-	// 查询本群已启用��能：未启用技能的命令一律不推送
-	enabledSkills := enabledSkillSet(botID, chatID)
-
-	// 从技能定义获取所有命令，合并 DB 覆盖（含管理后台的命令级文案覆盖，推送到 Telegram 菜单）
-	var userCmds, adminCmds []map[string]interface{}
-	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, h.registry.Definitions())
-	for _, def := range defs {
-		if !enabledSkills[def.ID] {
-			continue // 技能未在本群启用，跳过其全部命令
+func legacyMenus(items []CommandSettingItem) (userCmds, adminCmds []map[string]interface{}) {
+	for _, cmd := range items {
+		if !cmd.SkillEnabled || !cmd.Visible || !cmd.InMenu {
+			continue
 		}
-		for _, cmd := range def.Commands {
-			adminOnly := cmd.AdminOnly
-			visible := true
-			inMenu := true
-			if db, ok := dbSettings[cmd.Name]; ok {
-				adminOnly = db.adminOnly
-				visible = db.visible
-				inMenu = db.inMenu
-			}
-			if !visible || !inMenu {
-				continue
-			}
-			entry := map[string]interface{}{
-				"command":     cmd.Name,
-				"description": cmd.Description,
-			}
-			if adminOnly {
-				adminCmds = append(adminCmds, entry)
-			} else {
-				userCmds = append(userCmds, entry)
-			}
+		entry := map[string]interface{}{"command": cmd.CommandName, "description": cmd.Description}
+		if cmd.AdminOnly {
+			adminCmds = append(adminCmds, entry)
+		} else {
+			userCmds = append(userCmds, entry)
 		}
 	}
-
 	// Telegram scope 为覆盖制：命中 chat_administrators 后 chat scope 对管理员不再生效。
 	// 因此管理员 scope 必须推送「普通命令 + 管理员专属命令」的并集，否则管理员看不到普通命令。
 	adminCmds = append(append([]map[string]interface{}{}, userCmds...), adminCmds...)
 
-	// 通过 IPC 调用 worker 同步命令
-	resp, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{
-		ChatID:    chatID,
-		UserCmds:  userCmds,
-		AdminCmds: adminCmds,
-	})
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "同步失败: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message":    resp.Message,
-		"user_cmds":  resp.UserCmds,
-		"admin_cmds": resp.AdminCmds,
-	})
+	return userCmds, adminCmds
 }
 
 // GetButtonPanel 获取按钮面板配置

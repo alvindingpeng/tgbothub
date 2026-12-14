@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-const routes = ['/CN/bots', '/CN/groups', '/CN/skills', '/CN/commands', '/CN/automation', '/CN/studio/e2e-bot/e2e-chat', '/CN/analytics', '/CN/team', '/CN/profile', '/CN/settings', '/CN/upgrade'];
+const routes = ['/CN/bots', '/CN/bots/e2e-bot', '/CN/groups', '/CN/skills', '/CN/skills/config/e2e-bot/e2e-chat', '/CN/commands', '/CN/automation', '/CN/studio/e2e-bot/e2e-chat', '/CN/analytics', '/CN/team', '/CN/profile', '/CN/settings', '/CN/upgrade'];
 
 function payload(url: string): unknown {
   if (url.includes('/auth/me')) return { id: 'e2e-user', email: 'e2e@example.com', name: 'E2E', role: 'admin', plan: 'pro' };
@@ -19,7 +19,64 @@ async function mockAuthenticatedAPI(page: Page) {
   });
 }
 
+function studioConfig(commands: Record<string, unknown>[], menus: Record<string, unknown>[] = []) {
+  return {
+    schema_version: 1,
+    bot_id: 'e2e-bot',
+    chat_id: 1,
+    meta: {},
+    commands,
+    menus,
+    settings: {
+      menu_button: { type: 'commands', text: '', web_app_url: '' },
+      callback_ttl_hours: 24,
+      fallback: { enabled: false, text: '' },
+    },
+  };
+}
+
+const impactCommand = {
+  id: 'cmd-1', name: 'help', enabled: false, order: 1,
+  description: 'Help', description_en: 'Help',
+  scope: { visibility: 'all', visible: true, in_menu: true, admin_only: false },
+  params: [], param_mode: 'none',
+  rate_limit: { count: 10, window_seconds: 60 },
+  actions: [], skill_enabled: true,
+};
+
+const impactMenu = {
+  id: 'menu-1', parent_id: null, order: 1, title: 'Main', title_en: 'Main', enabled: true,
+  header: { mode: 'none', text: '', parse_mode: '', media_url: '' },
+  layout: { columns: 1, pagination: { enabled: false, page_size: 8 }, show_back: false, show_close: false },
+  buttons: [{ id: 'btn-1', text: 'Help', text_en: 'Help', enabled: true, row: 0, col: 0, behavior: { type: 'command', command: { command_id: 'cmd-1', command_name: 'help', args: '' } } }],
+  on_enter: [],
+  access: { visibility: 'all', whitelist_user_ids: [], denied_text: '' },
+};
+
 test.beforeEach(async ({ page }) => mockAuthenticatedAPI(page));
+
+test('skill impact must be confirmed before pausing a skill', async ({ page }) => {
+  let writes = 0;
+  const instance = { skill_id: 'checkin', enabled: true, config: {} };
+  await page.route('**/api/skills', r => r.fulfill({json: [{id:'checkin',name:'签到',name_en:'Checkin',category:'engagement',tier:'free',enabled:true,commands_meta:[],config_schema:[]}]}));
+  await page.route('**/chats/-123/skills', r => r.fulfill({json: [instance]}));
+  await page.route('**/skills/checkin/impact', r => r.fulfill({json:{ commands:['/checkin'], tasks:1, published:['Main / Checkin'] }}));
+  await page.route('**/skills/checkin/toggle', async r => {
+    writes++;
+    expect(r.request().postDataJSON().enabled).toBe(false);
+    await r.fulfill({json:{...instance,enabled:false}});
+  });
+  await page.goto('/CN/skills/config/e2e-bot/-123');
+  const toggle = page.getByRole('switch', { name:/签到|Checkin/ });
+  await toggle.click();
+  await expect(page.getByText(/Main \/ Checkin/)).toBeVisible();
+  await page.getByRole('button',{name:/取消|Cancel/}).click();
+  expect(writes).toBe(0);
+  await toggle.click();
+  await page.getByRole('button',{name:/确认暂停|Pause skill/}).click();
+  await expect(toggle).toHaveAttribute('aria-checked','false');
+  expect(writes).toBe(1);
+});
 
 for (const path of routes) {
   test(`${path} renders authenticated shell without a fatal error`, async ({ page }) => {
@@ -119,4 +176,27 @@ test('mobile shell uses a dismissible navigation drawer', async ({ page }, testI
   await expect(page.locator('aside:visible')).toBeVisible();
   await page.getByRole('button', { name: 'Close menu', exact: true }).click();
   await expect(page.locator('aside:visible')).toHaveCount(0);
+});
+
+test('mobile Studio route has no document-level horizontal overflow', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-chrome', 'mobile-only layout check');
+  await page.goto('/CN/studio/e2e-bot/e2e-chat');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+  expect(overflow).toBeFalsy();
+});
+
+test('command inspector surfaces impact of a referenced command', async ({ page }) => {
+  await page.unroute('**/api/**');
+  await page.route('**/api/**', async route => {
+    const url = route.request().url();
+    if (url.includes('/auth/me')) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(url)) });
+    if (url.includes('/interaction/versions')) return route.fulfill({ status: 200, contentType: 'application/json', body: '[]', headers: { 'X-Request-ID': 'e2e-versions' } });
+    if (url.includes('/interaction')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(studioConfig([impactCommand], [impactMenu])) });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+  });
+  await page.goto('/CN/studio/e2e-bot/1');
+  await page.getByText('/help', { exact: true }).first().click();
+  await expect(page.getByText(/变更影响预览|Change impact preview/)).toBeVisible();
 });

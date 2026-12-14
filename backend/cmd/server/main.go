@@ -123,7 +123,7 @@ func main() {
 	}
 	supervisorURL := "http://127.0.0.1:" + cfg.Port
 	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
-	interactionHandler := handlers.NewInteractionHandler(engine)
+	interactionHandler := handlers.NewInteractionHandler(engine, registry)
 	stopOutbox := outbox.Start(database.Pool, interactionHandler.HandleOutbox, interactionHandler.Reconcile)
 	defer stopOutbox()
 	middleware.RegisterWorkerMetrics(func() []middleware.WorkerMetric {
@@ -254,6 +254,7 @@ func main() {
 			skillHandler := handlers.NewSkillHandler(registry)
 			authed.GET("/skills", skillHandler.ListDefinitions)
 			authed.GET("/bots/:id/chats/:chatId/skills", skillHandler.GetInstances)
+			authed.GET("/bots/:id/chats/:chatId/skills/:skillId/impact", skillHandler.Impact)
 			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/toggle", skillHandler.ToggleSkill)
 			authed.PUT("/bots/:id/chats/:chatId/skills/:skillId/config", skillHandler.UpdateConfig)
 

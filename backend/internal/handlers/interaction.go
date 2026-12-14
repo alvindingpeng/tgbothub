@@ -19,9 +19,19 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/outbox"
+	"github.com/telegrambothub/backend/internal/skills"
 )
 
-type InteractionHandler struct{ engine *botengine.Engine }
+type menuSyncer interface {
+	IPCSyncCommands(string, botengine.IPCSyncCommandsRequest) (*botengine.IPCSyncCommandsResponse, error)
+}
+
+type InteractionHandler struct {
+	engine   menuSyncer
+	registry *skills.SkillRegistry
+}
+
+const skillSyncEvent = "skill.commands.sync"
 
 const interactionSyncEvent = "interaction.commands.sync"
 
@@ -35,8 +45,8 @@ type interactionSyncPayload struct {
 	Commands        []json.RawMessage `json:"commands"`
 }
 
-func NewInteractionHandler(engine *botengine.Engine) *InteractionHandler {
-	return &InteractionHandler{engine: engine}
+func NewInteractionHandler(engine *botengine.Engine, registry *skills.SkillRegistry) *InteractionHandler {
+	return &InteractionHandler{engine: engine, registry: registry}
 }
 
 type interactionConfig struct {
@@ -290,14 +300,49 @@ func interactionSyncKey(botID string, chatID int64, version int) string {
 }
 
 func (h *InteractionHandler) HandleOutbox(ctx context.Context, event outbox.Event) error {
-	if event.Kind != interactionSyncEvent {
+	if event.Kind != interactionSyncEvent && event.Kind != skillSyncEvent {
 		return fmt.Errorf("unsupported outbox event %q", event.Kind)
 	}
 	var payload interactionSyncPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return err
 	}
-	err := h.syncTelegramCommands(payload.BotID, payload.ChatID, payload.Version, payload.Checksum, payload.Commands)
+	// Resolve the live version on every retry. Never replay a superseded menu.
+	var raw []byte
+	var version int
+	err := database.Pool.QueryRow(ctx, `SELECT version,checksum,config FROM interaction_versions
+		WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND status='published' ORDER BY version DESC LIMIT 1`,
+		payload.TenantID, payload.BotID, payload.ChatID).Scan(&version, &payload.Checksum, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if event.Kind == skillSyncEvent {
+			var configured bool
+			if err = database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM command_settings WHERE bot_id=$1 AND chat_id=$2)`, payload.BotID, payload.ChatID).Scan(&configured); err != nil {
+				return err
+			}
+			if configured {
+				return h.syncTelegramCommands(payload.BotID, payload.ChatID, 0, "", nil)
+			}
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if event.Kind == interactionSyncEvent && version != payload.Version {
+		return nil
+	}
+	var cfg interactionConfig
+	if err = json.Unmarshal(raw, &cfg); err != nil {
+		return err
+	}
+	err = h.syncTelegramCommands(payload.BotID, payload.ChatID, version, payload.Checksum, cfg.Commands)
+	if event.Kind == skillSyncEvent {
+		if err == nil {
+			return h.completeInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, version)
+		}
+		_, _ = database.Pool.Exec(ctx, `UPDATE interaction_versions SET sync_error='菜单同步失败，请检查机器人连接并重试' WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4 AND status='published'`, payload.TenantID, payload.BotID, payload.ChatID, version)
+		return err
+	}
 	if err == nil {
 		return h.completeInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, payload.Version)
 	}
@@ -344,10 +389,36 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 	if h.engine == nil {
 		return errors.New("worker sync unavailable")
 	}
-	var users, admins []map[string]interface{}
+	items, err := commandCatalog(h.registry, botID, chatID)
+	if err != nil {
+		return err
+	}
+	users, admins := publishedMenus(commands, items)
+	if version == 0 {
+		users, admins = legacyMenus(items)
+	}
+	result, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{ChatID: chatID, Version: version, Checksum: checksum, UserCmds: users, AdminCmds: admins})
+	if err != nil {
+		return err
+	}
+	if result == nil || !result.Success {
+		return errors.New("worker did not confirm menu synchronization")
+	}
+	if result.Version != version || result.Checksum != checksum {
+		return fmt.Errorf("worker acknowledged version %d checksum %s, expected version %d checksum %s", result.Version, result.Checksum, version, checksum)
+	}
+	return nil
+}
+
+func publishedMenus(commands []json.RawMessage, items []CommandSettingItem) (users, admins []map[string]interface{}) {
+	byName := map[string]CommandSettingItem{}
+	for _, item := range items {
+		byName[item.CommandName] = item
+	}
 	for _, raw := range commands {
 		var cmd struct {
 			Name          string `json:"name"`
+			MenuOnly      bool   `json:"menu_only"`
 			Description   string `json:"description"`
 			DescriptionEn string `json:"description_en"`
 			Enabled       bool   `json:"enabled"`
@@ -361,8 +432,17 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 			continue
 		}
 		name := strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/")
-		if name == "" {
+		if name == "" || cmd.Scope.Visibility == "whitelist" {
 			continue
+		}
+		if cmd.MenuOnly {
+			item, ok := byName[name]
+			if !ok || !item.SkillEnabled || !item.Visible {
+				continue
+			}
+			if item.AdminOnly {
+				cmd.Scope.Visibility = "admin"
+			}
 		}
 		description := strings.TrimSpace(cmd.Description)
 		if description == "" {
@@ -379,14 +459,7 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 		}
 	}
 	admins = append(append([]map[string]interface{}{}, users...), admins...)
-	result, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{ChatID: chatID, Version: version, Checksum: checksum, UserCmds: users, AdminCmds: admins})
-	if err != nil {
-		return err
-	}
-	if result.Version != version || result.Checksum != checksum {
-		return fmt.Errorf("worker acknowledged version %d checksum %s, expected version %d checksum %s", result.Version, result.Checksum, version, checksum)
-	}
-	return nil
+	return users, admins
 }
 
 func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, tenantID, botID string, chatID int64, version int) error {

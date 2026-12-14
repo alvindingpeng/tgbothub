@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/models"
+	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/skills"
 )
@@ -138,7 +142,13 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 	configJSON, _ := json.Marshal(req.Config)
 
 	var si models.SkillInstance
-	err = database.Pool.QueryRow(context.Background(),
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, 500, "无法启动技能更新")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	err = tx.QueryRow(c.Request.Context(),
 		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
 		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (bot_id, chat_id, skill_id)
@@ -151,6 +161,11 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		return
 	}
 
+	if err = commitMenuChange(c, tx, botID, chatID); err != nil {
+		Error(c, 500, "技能与菜单同步任务保存失败")
+		return
+	}
+	Audit(c, "skill.toggle", "skill_instance", si.ID, gin.H{"enabled": req.Enabled, "skill_id": skillID, "bot_id": botID, "chat_id": chatID})
 	if configJSON != nil {
 		_ = json.Unmarshal(configJSON, &si.Config)
 	}
@@ -212,6 +227,82 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 	}
 	Audit(c, "skill.config.update", "skill_instance", skillID, map[string]interface{}{"bot_id": botID, "chat_id": chatID})
 	OKMessage(c, "配置已更新")
+}
+
+func commitMenuChange(c *gin.Context, tx pgx.Tx, botID string, chatID int64) error {
+	payload := interactionSyncPayload{TenantID: middleware.GetTenantID(c), BotID: botID, ChatID: chatID}
+	if err := outbox.Enqueue(c.Request.Context(), tx, payload.TenantID, skillSyncEvent, "skill-sync:"+uuid.NewString(), payload); err != nil {
+		return err
+	}
+	return tx.Commit(c.Request.Context())
+}
+
+func (h *SkillHandler) Impact(c *gin.Context) {
+	bot, chat, ok := interactionScope(c)
+	if !ok {
+		return
+	}
+	id := c.Param("skillId")
+	skill, ok := h.registry.Get(id)
+	if !ok {
+		Error(c, 404, "技能不存在")
+		return
+	}
+	names := map[string]bool{}
+	commands := []string{}
+	for _, cmd := range skill.Commands() {
+		names[cmd.Name] = true
+		commands = append(commands, "/"+cmd.Name)
+	}
+	var tasks int
+	err := database.Pool.QueryRow(c, `SELECT count(*) FROM command_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`, bot, chat, id).Scan(&tasks)
+	if err != nil {
+		Error(c, 500, "读取关联任务失败")
+		return
+	}
+	rows, err := database.Pool.Query(c, `SELECT 'draft',config FROM interaction_configs WHERE bot_id=$1 AND chat_id=$2
+	UNION ALL SELECT 'published',config FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND status='published'`, bot, chat)
+	if err != nil {
+		Error(c, 500, "读取菜单失败")
+		return
+	}
+	defer rows.Close()
+	result := gin.H{"commands": commands, "tasks": tasks}
+	for rows.Next() {
+		var source string
+		var cfg struct {
+			Menus []struct {
+				Title   string
+				Buttons []struct {
+					Text     string
+					Behavior struct {
+						Type    string
+						Command struct {
+							Name string `json:"command_name"`
+						}
+					}
+				}
+			}
+		}
+		if rows.Scan(&source, &cfg) != nil {
+			Error(c, 500, "菜单配置无效")
+			return
+		}
+		buttons := []string{}
+		for _, m := range cfg.Menus {
+			for _, b := range m.Buttons {
+				if b.Behavior.Type == "command" && names[strings.TrimPrefix(b.Behavior.Command.Name, "/")] {
+					buttons = append(buttons, m.Title+" / "+b.Text)
+				}
+			}
+		}
+		result[source] = buttons
+	}
+	if rows.Err() != nil {
+		Error(c, 500, "读取菜单失败")
+		return
+	}
+	c.JSON(200, result)
 }
 
 func userPlanForBot(botID string) string {

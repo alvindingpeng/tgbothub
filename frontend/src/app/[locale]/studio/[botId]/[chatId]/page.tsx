@@ -253,7 +253,7 @@ export default function InteractionPage() {
         )}
 
         {/* 3-column workspace */}
-        <div className={`min-h-0 flex-1 grid-cols-[340px_1fr_300px] ${tab === 'panels' || tab === 'menubutton' ? 'hidden' : 'grid'}`}>
+        <div className={`min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_1fr_300px] ${tab === 'panels' || tab === 'menubutton' ? 'hidden' : 'grid'}`}>
           {/* left: list */}
           <aside className="overflow-auto border-r border-zinc-200 p-2 dark:border-zinc-800">
             {tab === 'commands' ? (
@@ -288,7 +288,7 @@ export default function InteractionPage() {
           </aside>
 
           {/* center: inspector */}
-          <section className="overflow-auto p-4">
+          <section className="min-w-0 overflow-auto p-4">
             {tab === 'commands' ? (
               selected ? (
                 <CommandInspector
@@ -309,7 +309,7 @@ export default function InteractionPage() {
           </section>
 
           {/* right: issues + versions */}
-          <aside className="space-y-4 overflow-auto border-l border-zinc-200 p-3 dark:border-zinc-800">
+          <aside className="min-w-0 space-y-4 overflow-auto border-zinc-200 p-3 lg:border-l dark:border-zinc-800">
             <div>
               <div className="mb-2 flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-300">
                 <ShieldCheck className="h-3.5 w-3.5" />

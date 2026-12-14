@@ -315,7 +315,7 @@ export default function CommandInspector({ command, menus, referencedBy, onGotoR
         <div className={menuOnly && command.scope.visibility !== 'whitelist' ? 'hidden' : ''}>
           <label className={labelCls}>{trI('whitelistUsers')}</label>
           <input
-            value={command.scope.whitelist_user_ids.join(', ')}
+            value={(command.scope.whitelist_user_ids || []).join(', ')}
             onChange={(e) =>
               setScope({
                 whitelist_user_ids: e.target.value
@@ -572,6 +572,18 @@ export default function CommandInspector({ command, menus, referencedBy, onGotoR
           </ul>
         )}
       </section>
+      {(referencedBy.length > 0 || !command.enabled || command.skill_enabled === false) && (
+        <section className="rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
+          <h3 className="text-xs font-semibold text-amber-800 dark:text-amber-200">{trI('impactTitle')}</h3>
+          <p className="mt-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+            {!command.enabled
+              ? trI('impactDisabled')
+              : command.skill_enabled === false
+                ? trI('impactSkillDisabled')
+                : trI('impactReferenced', { n: referencedBy.length })}
+          </p>
+        </section>
+      )}
     </div>
   );
 }

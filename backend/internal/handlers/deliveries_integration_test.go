@@ -19,10 +19,20 @@ import (
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/skills"
 	"golang.org/x/crypto/bcrypt"
 	telebot "gopkg.in/telebot.v3"
 )
+
+type menuRecorder struct {
+	last botengine.IPCSyncCommandsRequest
+}
+
+func (m *menuRecorder) IPCSyncCommands(_ string, req botengine.IPCSyncCommandsRequest) (*botengine.IPCSyncCommandsResponse, error) {
+	m.last = req
+	return &botengine.IPCSyncCommandsResponse{Success: true, Version: req.Version, Checksum: req.Checksum}, nil
+}
 
 func TestManualDeliveryEndToEnd(t *testing.T) {
 	dsn, addr := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_REDIS_ADDR")
@@ -162,4 +172,33 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 	if !complete {
 		t.Fatal("missing receipt, cleanup or audit log")
 	}
+	t.Run("skill lifecycle preserves published menus", func(t *testing.T) {
+		check(registry.Register(&skills.Checkin{}))
+		skillHandler := NewSkillHandler(registry)
+		scope := "/api/bots/:id/chats/:chatId/skills/:skillId"
+		router.GET(scope+"/impact", middleware.AuthMiddleware(), skillHandler.Impact)
+		router.POST(scope+"/toggle", middleware.AuthMiddleware(), skillHandler.ToggleSkill)
+		prefix := "/api/bots/" + bot + "/chats/-123/skills/checkin"
+		exec(`INSERT INTO interaction_versions(tenant_id,bot_id,chat_id,config,checksum,version,status)
+			VALUES($1,$2,-123,'{"commands":[{"name":"checkin","enabled":true,"menu_only":true,"scope":{"visible":true,"in_menu":true}},{"name":"checkin_reset","enabled":true,"menu_only":true,"scope":{"visible":true,"in_menu":true}}],"menus":[{"title":"Main","buttons":[{"text":"Sign","behavior":{"type":"command","command":{"command_name":"checkin"}}}]}]}','test',3,'published')`, user, bot)
+		if !strings.Contains(string(request("GET", prefix+"/impact", "", 200)), "Main / Sign") {
+			t.Fatal("missing impact")
+		}
+		recorder := &menuRecorder{}
+		ih := InteractionHandler{engine: recorder, registry: registry}
+		for index, enabled := range []bool{true, false, true} {
+			request("POST", prefix+"/toggle", fmt.Sprintf(`{"enabled":%t,"config":{"marker":%d}}`, enabled, index), 200)
+			var event outbox.Event
+			check(db.QueryRow(ctx, `SELECT kind,payload FROM outbox_events WHERE kind='skill.commands.sync' ORDER BY created_at DESC LIMIT 1`).Scan(&event.Kind, &event.Payload))
+			check(ih.HandleOutbox(ctx, event))
+			if recorder.last.Version != 3 || (enabled && (len(recorder.last.UserCmds) != 1 || len(recorder.last.AdminCmds) != 2)) || (!enabled && len(recorder.last.AdminCmds) != 0) {
+				t.Fatalf("wrong scopes: %+v", recorder.last)
+			}
+		}
+		var marker string
+		check(db.QueryRow(ctx, `SELECT config->>'marker' FROM skill_instances WHERE skill_id='checkin'`).Scan(&marker))
+		if marker != "0" {
+			t.Fatal("skill config was reset")
+		}
+	})
 }
