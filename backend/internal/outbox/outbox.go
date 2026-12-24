@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -58,14 +59,19 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+	if _, err = tx.Exec(ctx, `UPDATE outbox_events SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
 		locked_at=NULL,locked_by=NULL
-		WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
+		WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`); err != nil {
+		return
+	}
 	var event Event
 	err = tx.QueryRow(ctx, `SELECT id,kind,payload,attempts+1,max_attempts FROM outbox_events
 		WHERE status='pending' AND available_at<=NOW() ORDER BY created_at
 		FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&event.ID, &event.Kind, &event.Payload, &event.Attempts, &event.MaxAttempts)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			_ = tx.Commit(ctx)
+		}
 		return
 	}
 	err = tx.QueryRow(ctx, `UPDATE outbox_events SET status='running',attempts=attempts+1,locked_at=NOW(),lease_token = lease_token + 1,updated_at=NOW() WHERE id=$1 RETURNING lease_token`, event.ID).Scan(&event.LeaseToken)

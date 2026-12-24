@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -158,8 +160,10 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	_, _ = tx.Exec(ctx, `UPDATE webhook_deliveries SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
-		locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
+	if _, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+		locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`); err != nil {
+		return
+	}
 	var id string
 	var attempts, maxAttempts int
 	var leaseToken int64
@@ -170,6 +174,9 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 		WHERE d.status='pending' AND d.available_at<=NOW() AND s.enabled=TRUE
 		ORDER BY d.created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &attempts, &maxAttempts, &raw, &sub.ID, &sub.TenantID, &sub.BotID, &sub.URL, &sub.Secret, &sub.Events)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			_ = tx.Commit(ctx)
+		}
 		return
 	}
 	if err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,lease_token = lease_token + 1,locked_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING attempts,lease_token`, id).Scan(&attempts, &leaseToken); err != nil {

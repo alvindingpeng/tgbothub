@@ -38,7 +38,7 @@ jobs:
       - name: Database isolation, fencing and idempotency tests
         env:
           TEST_DATABASE_URL: postgres://tbh:tbh@127.0.0.1:5432/telegrambothub?sslmode=disable
-        run: go test ./internal/outbox ./internal/botengine ./internal/handlers ./internal/events -run 'Test(PostgresBotLeaseFencing|EnqueueIsIdempotent|ConcurrentDeliveryClaimsOnce|StaleDelivery|WebhookDelivery|PaymentEventClaim|StripeCallbackRetry)' -count=1
+        run: go test ./internal/outbox ./internal/botengine ./internal/handlers ./internal/events -run 'Test(PostgresBotLeaseFencing|EnqueueIsIdempotent|ConcurrentDeliveryClaimsOnce|StaleDelivery|WebhookDelivery|ExpiredDelivery|PaymentEventClaim|StripeCallbackRetry)' -count=1
       - name: Downgrade and re-upgrade latest release migrations
         env:
           PGPASSWORD: tbh
