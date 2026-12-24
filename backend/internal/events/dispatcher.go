@@ -161,6 +161,7 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 	_, _ = tx.Exec(ctx, `UPDATE webhook_deliveries SET status='pending',locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
 	var id string
 	var attempts, maxAttempts int
+	var leaseToken int64
 	var raw []byte
 	var sub Subscription
 	err = tx.QueryRow(ctx, `SELECT d.id,d.attempts,d.max_attempts,d.payload,s.id,s.tenant_id,s.bot_id,s.url,s.secret,s.events
@@ -170,7 +171,7 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 	if err != nil {
 		return
 	}
-	if _, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1`, id); err != nil {
+	if err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,lease_token=lease_token+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING attempts,lease_token`, id).Scan(&attempts, &leaseToken); err != nil {
 		return
 	}
 	if tx.Commit(ctx) != nil {
@@ -178,17 +179,21 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 	}
 	err = pushRequest(sub, raw)
 	if err == nil {
-		_, _ = db.Exec(ctx, `UPDATE webhook_deliveries SET status='succeeded',locked_at=NULL,updated_at=NOW() WHERE id=$1`, id)
-		recordResult(db, sub.ID, "")
+		tag, _ := db.Exec(ctx, `UPDATE webhook_deliveries SET status='succeeded',locked_at=NULL,updated_at=NOW() WHERE id=$1 AND status='running' AND lease_token=$2`, id, leaseToken)
+		if tag.RowsAffected() == 1 {
+			recordResult(db, sub.ID, "")
+		}
 		return
 	}
 	status := "pending"
-	if attempts+1 >= maxAttempts {
+	if attempts >= maxAttempts {
 		status = "dead"
 	}
-	delay := time.Duration(1<<min(attempts, 8)) * time.Second
-	_, _ = db.Exec(ctx, `UPDATE webhook_deliveries SET status=$2,available_at=$3,locked_at=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, id, status, time.Now().Add(delay), err.Error())
-	recordResult(db, sub.ID, err.Error())
+	delay := time.Duration(1<<min(attempts-1, 8)) * time.Second
+	tag, _ := db.Exec(ctx, `UPDATE webhook_deliveries SET status=$2,available_at=$3,locked_at=NULL,last_error=$4,updated_at=NOW() WHERE id=$1 AND status='running' AND lease_token=$5`, id, status, time.Now().Add(delay), err.Error(), leaseToken)
+	if tag.RowsAffected() == 1 {
+		recordResult(db, sub.ID, err.Error())
+	}
 }
 
 func min(a, b int) int {

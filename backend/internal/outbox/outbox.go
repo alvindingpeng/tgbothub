@@ -15,6 +15,7 @@ type Event struct {
 	Payload     json.RawMessage
 	Attempts    int
 	MaxAttempts int
+	LeaseToken  int64
 }
 
 func Enqueue(ctx context.Context, tx pgx.Tx, tenantID, kind, key string, payload any) error {
@@ -57,7 +58,7 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status='pending',locked_at=NULL
+	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status='pending',locked_at=NULL,locked_by=NULL
 		WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
 	var event Event
 	err = tx.QueryRow(ctx, `SELECT id,kind,payload,attempts+1,max_attempts FROM outbox_events
@@ -66,11 +67,12 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
 	if err != nil {
 		return
 	}
-	if _, err = tx.Exec(ctx, `UPDATE outbox_events SET status='running',attempts=attempts+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1`, event.ID); err != nil || tx.Commit(ctx) != nil {
+	err = tx.QueryRow(ctx, `UPDATE outbox_events SET status='running',attempts=attempts+1,locked_at=NOW(),lease_token = lease_token + 1,updated_at=NOW() WHERE id=$1 RETURNING lease_token`, event.ID).Scan(&event.LeaseToken)
+	if err != nil || tx.Commit(ctx) != nil {
 		return
 	}
 	if err = handler(ctx, event); err == nil {
-		_, _ = db.Exec(ctx, `UPDATE outbox_events SET status='succeeded',locked_at=NULL,last_error='',updated_at=NOW() WHERE id=$1`, event.ID)
+		_, _ = db.Exec(ctx, `UPDATE outbox_events SET status='succeeded',locked_at=NULL,locked_by=NULL,last_error='',updated_at=NOW() WHERE id=$1 AND status='running' AND lease_token=$2`, event.ID, event.LeaseToken)
 		return
 	}
 	status := "pending"
@@ -78,7 +80,7 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
 		status = "dead"
 	}
 	delay := time.Duration(1<<min(event.Attempts-1, 8)) * time.Second
-	_, _ = db.Exec(ctx, `UPDATE outbox_events SET status=$2,available_at=$3,locked_at=NULL,last_error=$4,updated_at=NOW() WHERE id=$1`, event.ID, status, time.Now().Add(delay), err.Error())
+	_, _ = db.Exec(ctx, `UPDATE outbox_events SET status=$2,available_at=$3,locked_at=NULL,locked_by=NULL,last_error=$4,updated_at=NOW() WHERE id=$1 AND status='running' AND lease_token=$5`, event.ID, status, time.Now().Add(delay), err.Error(), event.LeaseToken)
 }
 
 func min(a, b int) int {

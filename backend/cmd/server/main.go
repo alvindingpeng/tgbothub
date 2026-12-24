@@ -70,8 +70,11 @@ func main() {
 		log.Println("migrations applied")
 		return
 	}
-	stopWebhookDeliveries := events.StartDeliveryWorker(database.Pool)
-	defer stopWebhookDeliveries()
+	workersEnabled := os.Getenv("TBH_SKIP_WORKERS") != "1"
+	if workersEnabled {
+		stopWebhookDeliveries := events.StartDeliveryWorker(database.Pool)
+		defer stopWebhookDeliveries()
+	}
 
 	// 初始化技能注册中 ?
 	registry := skills.NewRegistry()
@@ -122,10 +125,12 @@ func main() {
 		workerBin = "/opt/telegrambothub/bin/bot-worker"
 	}
 	supervisorURL := "http://127.0.0.1:" + cfg.Port
-	engine := botengine.NewEngine(registry, workerBin, supervisorURL)
+	engine := botengine.NewEngine(registry, workerBin, supervisorURL, workersEnabled)
 	interactionHandler := handlers.NewInteractionHandler(engine, registry)
-	stopOutbox := outbox.Start(database.Pool, interactionHandler.HandleOutbox, interactionHandler.Reconcile)
-	defer stopOutbox()
+	if workersEnabled {
+		stopOutbox := outbox.Start(database.Pool, interactionHandler.HandleOutbox, interactionHandler.Reconcile)
+		defer stopOutbox()
+	}
 	middleware.RegisterWorkerMetrics(func() []middleware.WorkerMetric {
 		statuses := engine.ListProcessStatus()
 		metrics := make([]middleware.WorkerMetric, 0, len(statuses))
@@ -137,7 +142,7 @@ func main() {
 
 	// 启动所有已激活的 bot
 	log.Println("🤖 启动 Bot 引擎...")
-	if os.Getenv("TBH_SKIP_WORKERS") != "1" {
+	if workersEnabled {
 		if err := engine.StartAll(); err != nil {
 			log.Printf("⚠️ 启动 bot 失败: %v", err)
 		}

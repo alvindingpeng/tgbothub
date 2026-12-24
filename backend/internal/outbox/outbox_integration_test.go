@@ -43,7 +43,8 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id UUID NOT NULL,kind TEXT NOT NULL,
 		idempotency_key TEXT NOT NULL UNIQUE,payload JSONB NOT NULL,status TEXT NOT NULL DEFAULT 'pending',
 		attempts INT NOT NULL DEFAULT 0,max_attempts INT NOT NULL DEFAULT 8,available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-		locked_at TIMESTAMPTZ,last_error TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
+		locked_at TIMESTAMPTZ,locked_by TEXT,lease_token BIGINT NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,5 +89,38 @@ func TestConcurrentDeliveryClaimsOnce(t *testing.T) {
 	wg.Wait()
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("handler called %d times", got)
+	}
+}
+
+func TestStaleDeliveryCannotOverwriteCurrentLease(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload) VALUES($1,'test','fenced','{}')`, uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		deliverOne(ctx, pool, func(context.Context, Event) error {
+			close(started)
+			<-release
+			return fmt.Errorf("late failure")
+		})
+	}()
+	<-started
+	if _, err := pool.Exec(ctx, `UPDATE outbox_events SET locked_at=NOW()-INTERVAL '3 minutes' WHERE idempotency_key='fenced'`); err != nil {
+		t.Fatal(err)
+	}
+	deliverOne(ctx, pool, func(context.Context, Event) error { return nil })
+	close(release)
+	<-firstDone
+	var status, lastError string
+	if err := pool.QueryRow(ctx, `SELECT status,last_error FROM outbox_events WHERE idempotency_key='fenced'`).Scan(&status, &lastError); err != nil {
+		t.Fatal(err)
+	}
+	if status != "succeeded" || lastError != "" {
+		t.Fatalf("stale worker overwrote current lease: status=%q last_error=%q", status, lastError)
 	}
 }

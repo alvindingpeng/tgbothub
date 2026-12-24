@@ -38,7 +38,7 @@ jobs:
       - name: Database isolation, fencing and idempotency tests
         env:
           TEST_DATABASE_URL: postgres://tbh:tbh@127.0.0.1:5432/telegrambothub?sslmode=disable
-        run: go test ./internal/outbox ./internal/botengine -run 'Test(PostgresBotLeaseFencing|EnqueueIsIdempotent|ConcurrentDeliveryClaimsOnce)' -count=1
+        run: go test ./internal/outbox ./internal/botengine ./internal/handlers ./internal/events -run 'Test(PostgresBotLeaseFencing|EnqueueIsIdempotent|ConcurrentDeliveryClaimsOnce|StaleDelivery|WebhookDelivery|PaymentEventClaim|StripeCallbackRetry)' -count=1
       - name: Downgrade and re-upgrade latest release migrations
         env:
           PGPASSWORD: tbh
@@ -52,14 +52,19 @@ jobs:
           JWT_SECRET: ci-only-secret
           ENCRYPTION_KEY: 01234567890123456789012345678901
         run: |
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/033_interaction_tenant_isolation.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/032_transactional_outbox.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/031_bot_runtime_leases.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/030_studio_competitive.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/029_control_plane_scheduling.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/028_interaction_deployment_status.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/027_debug_observability_marketplace.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/026_team_collaboration.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1 -f migrations/down/025_commercial_billing.down.sql
-          psql -h 127.0.0.1 -U tbh -d telegrambothub -c "DELETE FROM schema_migrations WHERE filename IN ('025_commercial_billing.sql','026_team_collaboration.sql','027_debug_observability_marketplace.sql','028_interaction_deployment_status.sql','029_control_plane_scheduling.sql','030_studio_competitive.sql','031_bot_runtime_leases.sql','032_transactional_outbox.sql','033_interaction_tenant_isolation.sql');"
+          set -euo pipefail
+          db=(psql -h 127.0.0.1 -U tbh -d telegrambothub -v ON_ERROR_STOP=1)
+          down=(migrations/down/*.down.sql)
+          for ((i=${#down[@]}-1; i>=0; --i)); do
+            file="${down[i]}"
+            name="${file##*/}"
+            name="${name%.down.sql}.sql"
+            test -f "migrations/$name"
+            "${db[@]}" -1 -f "$file" -c "DELETE FROM schema_migrations WHERE filename='$name'"
+          done
+          remaining=$("${db[@]}" -Atc "SELECT COUNT(*) FROM schema_migrations WHERE left(filename,3)::int>=25")
+          test "$remaining" -eq 0
           go run ./cmd/server --migrate-only
+          expected="$(find migrations -maxdepth 1 -type f -name '*.sql' | wc -l)"
+          applied="$(psql -h 127.0.0.1 -U tbh -d telegrambothub -Atc 'SELECT COUNT(*) FROM schema_migrations')"
+          test "$applied" -eq "$expected"

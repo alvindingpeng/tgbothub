@@ -1,9 +1,6 @@
 package handlers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -283,49 +280,5 @@ func (h *CommerceHandler) StripeCallback(c *gin.Context) {
 		Error(c, 400, "读取回调失败")
 		return
 	}
-	plan := NewPlanHandler()
-	secret, err := plan.paymentWebhookSecret("stripe")
-	if err != nil || !validStripeSignature(body, secret, c.GetHeader("Stripe-Signature"), time.Now()) {
-		Error(c, 403, "invalid Stripe signature")
-		return
-	}
-	var event struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
-		Data struct {
-			Object struct {
-				ID            string            `json:"id"`
-				PaymentIntent string            `json:"payment_intent"`
-				PaymentStatus string            `json:"payment_status"`
-				Currency      string            `json:"currency"`
-				AmountTotal   int64             `json:"amount_total"`
-				Metadata      map[string]string `json:"metadata"`
-			} `json:"object"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &event) != nil || event.ID == "" {
-		Error(c, 400, "invalid Stripe event")
-		return
-	}
-	sum := sha256.Sum256(body)
-	var eventRow string
-	err = database.Pool.QueryRow(c, `INSERT INTO commerce_payment_events(provider,event_id,payload_sha256) VALUES('stripe',$1,$2) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, hex.EncodeToString(sum[:])).Scan(&eventRow)
-	if err != nil {
-		c.JSON(200, gin.H{"received": true, "duplicate": true})
-		return
-	}
-	if event.Type != "checkout.session.completed" || event.Data.Object.PaymentStatus != "paid" {
-		_, _ = database.Pool.Exec(c, `UPDATE commerce_payment_events SET status='ignored',processed_at=NOW() WHERE id=$1`, eventRow)
-		c.JSON(200, gin.H{"received": true})
-		return
-	}
-	orderID := event.Data.Object.Metadata["commerce_order_id"]
-	code, err := h.service.MarkPaid(c, orderID, "stripe", event.Data.Object.PaymentIntent, event.Data.Object.AmountTotal, event.Data.Object.Currency)
-	if err != nil {
-		_, _ = database.Pool.Exec(c, `UPDATE commerce_payment_events SET status='failed',error=$2,processed_at=NOW() WHERE id=$1`, eventRow, err.Error())
-		Error(c, 400, err.Error())
-		return
-	}
-	_, _ = database.Pool.Exec(c, `UPDATE commerce_payment_events SET status='processed',order_id=$2,processed_at=NOW() WHERE id=$1`, eventRow, orderID)
-	c.JSON(200, gin.H{"received": true, "pickup_created": code != ""})
+	NewPlanHandler().stripeCallback(c, "stripe", body, h)
 }

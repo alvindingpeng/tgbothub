@@ -1,0 +1,2 @@
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS lease_token BIGINT NOT NULL DEFAULT 0;

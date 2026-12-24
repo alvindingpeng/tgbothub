@@ -375,7 +375,7 @@ func (h *PlanHandler) PaymentCallback(c *gin.Context) {
 		return
 	}
 	if channel == "stripe" || channel == "creditcard" {
-		h.stripeCallback(c, channel, body)
+		h.stripeCallback(c, channel, body, nil)
 		return
 	}
 
@@ -410,7 +410,7 @@ func (h *PlanHandler) PaymentCallback(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (h *PlanHandler) stripeCallback(c *gin.Context, channel string, body []byte) {
+func (h *PlanHandler) stripeCallback(c *gin.Context, channel string, body []byte, shop *CommerceHandler) {
 	secret, err := h.paymentWebhookSecret(channel)
 	if err != nil || !validStripeSignature(body, secret, c.GetHeader("Stripe-Signature"), time.Now()) {
 		Error(c, http.StatusForbidden, "invalid Stripe signature")
@@ -435,52 +435,58 @@ func (h *PlanHandler) stripeCallback(c *gin.Context, channel string, body []byte
 		Error(c, http.StatusBadRequest, "invalid Stripe event")
 		return
 	}
+	obj := event.Data.Object
+	orderID := obj.Metadata["commerce_order_id"]
+	table := "payment_events"
+	if orderID != "" || shop != nil {
+		table = "commerce_payment_events"
+		if shop == nil {
+			shop = NewCommerceHandler()
+		}
+	} else {
+		orderID = obj.Metadata["order_id"]
+		if orderID == "" {
+			orderID = obj.ClientReference
+		}
+	}
 	digest := sha256.Sum256(body)
-	if commerceOrderID := event.Data.Object.Metadata["commerce_order_id"]; commerceOrderID != "" {
-		var commerceEventID string
-		err = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO commerce_payment_events(provider,event_id,event_type,payload_sha256) VALUES('stripe',$1,$2,$3) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, event.Type, hex.EncodeToString(digest[:])).Scan(&commerceEventID)
-		if err != nil {
-			c.JSON(http.StatusOK, gin.H{"received": true, "duplicate": true})
-			return
-		}
-		if event.Type != "checkout.session.completed" || event.Data.Object.PaymentStatus != "paid" {
-			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='ignored',processed_at=NOW() WHERE id=$1`, commerceEventID)
-			c.JSON(http.StatusOK, gin.H{"received": true})
-			return
-		}
-		_, err = NewCommerceHandler().service.MarkPaid(c.Request.Context(), commerceOrderID, channel, event.Data.Object.PaymentIntent, event.Data.Object.AmountTotal, event.Data.Object.Currency)
-		if err != nil {
-			_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='failed',error=$2,processed_at=NOW() WHERE id=$1`, commerceEventID, err.Error())
-			Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE commerce_payment_events SET status='processed',order_id=$2,processed_at=NOW() WHERE id=$1`, commerceEventID, commerceOrderID)
-		c.JSON(http.StatusOK, gin.H{"received": true})
+	ctx := c.Request.Context()
+	claim, duplicate, err := claimPaymentEvent(ctx, database.Pool, table, event.ID, event.Type, hex.EncodeToString(digest[:]))
+	if err != nil {
+		Error(c, http.StatusInternalServerError, "payment event claim failed")
 		return
 	}
-	var paymentEventID string
-	err = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO payment_events(provider,event_id,event_type,payload_sha256) VALUES('stripe',$1,$2,$3) ON CONFLICT(provider,event_id) DO NOTHING RETURNING id`, event.ID, event.Type, hex.EncodeToString(digest[:])).Scan(&paymentEventID)
-	if err != nil {
+	if duplicate {
 		c.JSON(http.StatusOK, gin.H{"received": true, "duplicate": true})
 		return
 	}
-	if event.Type != "checkout.session.completed" || event.Data.Object.PaymentStatus != "paid" {
-		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='ignored',processed_at=NOW() WHERE id=$1`, paymentEventID)
-		c.JSON(http.StatusOK, gin.H{"received": true})
+	status, detail := "ignored", ""
+	response := gin.H{"received": true}
+	if event.Type == "checkout.session.completed" && obj.PaymentStatus == "paid" {
+		status = "processed"
+		if shop != nil {
+			var code string
+			code, err = shop.service.MarkPaid(ctx, orderID, channel, obj.PaymentIntent, obj.AmountTotal, obj.Currency)
+			response["pickup_created"] = code != ""
+		} else {
+			err = h.markOrderPaid(c, channel, paymentCallbackPayload{OrderID: orderID, Amount: float64(obj.AmountTotal) / 100, Currency: strings.ToUpper(obj.Currency), Status: "paid", ExternalRef: obj.ID, TransactionID: obj.PaymentIntent})
+		}
+		if err != nil {
+			status, detail = "failed", err.Error()
+		}
+	}
+	if status != "processed" {
+		orderID = ""
+	}
+	if err := claim.finish(ctx, database.Pool, status, orderID, detail); err != nil {
+		Error(c, http.StatusInternalServerError, "payment event update failed")
 		return
 	}
-	orderID := event.Data.Object.Metadata["order_id"]
-	if orderID == "" {
-		orderID = event.Data.Object.ClientReference
-	}
-	payload := paymentCallbackPayload{OrderID: orderID, Amount: float64(event.Data.Object.AmountTotal) / 100, Currency: strings.ToUpper(event.Data.Object.Currency), Status: "paid", ExternalRef: event.Data.Object.ID, TransactionID: event.Data.Object.PaymentIntent}
-	if err = h.markOrderPaid(c, channel, payload); err != nil {
-		_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='failed',error=$2,processed_at=NOW() WHERE id=$1`, paymentEventID, err.Error())
-		Error(c, http.StatusBadRequest, err.Error())
+	if status == "failed" {
+		Error(c, http.StatusInternalServerError, "payment fulfillment failed")
 		return
 	}
-	_, _ = database.Pool.Exec(c.Request.Context(), `UPDATE payment_events SET status='processed',order_id=$2,processed_at=NOW() WHERE id=$1`, paymentEventID, orderID)
-	c.JSON(http.StatusOK, gin.H{"received": true})
+	c.JSON(http.StatusOK, response)
 }
 
 func validStripeSignature(body []byte, secret, header string, now time.Time) bool {
@@ -591,8 +597,10 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 	}
 	var curPlan string
 	var curExpires *time.Time
-	_ = tx.QueryRow(context.Background(),
-		`SELECT plan, plan_expires_at FROM users WHERE id=$1`, userID).Scan(&curPlan, &curExpires)
+	if err = tx.QueryRow(context.Background(),
+		`SELECT plan, plan_expires_at FROM users WHERE id=$1 FOR UPDATE`, userID).Scan(&curPlan, &curExpires); err != nil {
+		return fmt.Errorf("query membership failed")
+	}
 	base := paidAt
 	if curPlan == plan && curExpires != nil && curExpires.After(paidAt) {
 		base = *curExpires
@@ -613,7 +621,7 @@ func (h *PlanHandler) markOrderPaid(c *gin.Context, channel string, req paymentC
 		return fmt.Errorf("update subscription failed")
 	}
 	invoiceNumber := "TBH-" + paidAt.UTC().Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(req.OrderID[:8], "-", ""))
-	if _, err = tx.Exec(context.Background(), `INSERT INTO invoices(tenant_id,order_id,invoice_number,status,amount,currency,period_start,period_end,paid_at,metadata) VALUES($1,$2,$3,'paid',$4,$5,$6,$7,$6,jsonb_build_object('plan',$8,'period',$9)) ON CONFLICT(order_id) DO NOTHING`, tenantID, req.OrderID, invoiceNumber, amount, currency, paidAt, expiresAt, plan, period); err != nil {
+	if _, err = tx.Exec(context.Background(), `INSERT INTO invoices(tenant_id,order_id,invoice_number,status,amount,currency,period_start,period_end,paid_at,metadata) VALUES($1,$2,$3,'paid',$4,$5,$6,$7,$6,jsonb_build_object('plan',$8::text,'period',$9::text)) ON CONFLICT(order_id) DO NOTHING`, tenantID, req.OrderID, invoiceNumber, amount, currency, paidAt, expiresAt, plan, period); err != nil {
 		return fmt.Errorf("create invoice failed")
 	}
 

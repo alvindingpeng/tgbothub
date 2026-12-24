@@ -13,9 +13,11 @@ type Engine struct {
 	mu       sync.RWMutex
 }
 
-func NewEngine(registry *skills.SkillRegistry, workerBin, supervisorURL string) *Engine {
+func NewEngine(registry *skills.SkillRegistry, workerBin, supervisorURL string, startMonitor bool) *Engine {
 	pm := NewProcessManager(workerBin, supervisorURL)
-	go pm.MonitorLoop()
+	if startMonitor {
+		go pm.MonitorLoop()
+	}
 	return &Engine{
 		pm:       pm,
 		registry: registry,

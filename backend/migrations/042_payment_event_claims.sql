@@ -1,0 +1,2 @@
+ALTER TABLE commerce_payment_events
+    ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
