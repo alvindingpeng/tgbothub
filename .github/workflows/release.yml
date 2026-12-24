@@ -1,0 +1,26 @@
+name: Versioned release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify version tag
+        run: |
+          test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
+          node -e "if (require('./frontend/package.json').version !== require('fs').readFileSync('VERSION','utf8').trim()) process.exit(1)"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "TelegramBotHub $GITHUB_REF_NAME" --generate-notes

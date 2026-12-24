@@ -274,7 +274,7 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
 
       <footer className="border-t border-white/10">
         <div className="mx-auto flex max-w-[1400px] flex-col gap-4 px-4 py-8 text-sm text-[#71827d] sm:px-6 md:flex-row md:items-center md:justify-between lg:px-10">
-          <span>{t('footer.brand')}</span><Link href="/login" className="font-medium text-[#75d8c0]">{t('loginConsole')}</Link>
+          <span>{t('footer.brand')} · v{process.env.NEXT_PUBLIC_APP_VERSION || 'dev'}</span><Link href="/login" className="font-medium text-[#75d8c0]">{t('loginConsole')}</Link>
         </div>
       </footer>
     </main>

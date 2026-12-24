@@ -15,9 +15,9 @@ jobs:
         with: { go-version: "1.23" }
       - uses: actions/setup-node@v4
         with: { node-version: "20", cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: mkdir -p artifact/frontend && cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ../artifact/server ./cmd/server && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ../artifact/bot-worker ./cmd/bot-worker
+      - run: mkdir -p artifact/frontend && version="$(cat VERSION)" && cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-X main.version=$version" -o ../artifact/server ./cmd/server && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ../artifact/bot-worker ./cmd/bot-worker
       - run: cd frontend && npm ci --legacy-peer-deps && npm run build && npm prune --omit=dev --legacy-peer-deps && cp -a .next node_modules package.json package-lock.json public scripts ../artifact/frontend/
-      - run: cp -a backend/migrations artifact/ && cp scripts/release-production.sh artifact/
+      - run: cp -a backend/migrations artifact/ && cp VERSION CHANGELOG.md scripts/release-production.sh artifact/
       - name: Upload and release
         env:
           SSH_KEY: "${{ secrets.PRODUCTION_SSH_KEY }}"
@@ -30,6 +30,8 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           release_sha="$(git rev-parse HEAD)"
+          version="$(cat VERSION)"
+          release_id="${version}-${release_sha:0:7}"
           tar -czf /tmp/tbh-artifact.tgz -C artifact .
           scp -i /tmp/tbh_key -o StrictHostKeyChecking=yes /tmp/tbh-artifact.tgz "$SSH_USER@$SSH_HOST:/mnt/data/tbh/releases/"
-          ssh -i /tmp/tbh_key -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" "d=/mnt/data/tbh/releases/${release_sha}; mkdir -p \$d; tar -xzf /mnt/data/tbh/releases/tbh-artifact.tgz -C \$d; bash \$d/release-production.sh ${release_sha} \$d"
+          ssh -i /tmp/tbh_key -o StrictHostKeyChecking=yes "$SSH_USER@$SSH_HOST" "d=/mnt/data/tbh/releases/${release_sha}; mkdir -p \$d; tar -xzf /mnt/data/tbh/releases/tbh-artifact.tgz -C \$d; bash \$d/release-production.sh ${release_id} \$d"

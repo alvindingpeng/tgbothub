@@ -51,6 +51,8 @@ const adminNavSection = {
   items: [{ icon: Shield, key: 'admin', href: '/admin' }],
 } as const;
 
+const appVersion = process.env.NEXT_PUBLIC_APP_VERSION || 'dev';
+
 export default function Sidebar({ className, onNavigate }: { className?: string; onNavigate?: () => void }) {
   const t = useTranslations('nav');
   const pathname = usePathname();
@@ -100,7 +102,7 @@ export default function Sidebar({ className, onNavigate }: { className?: string;
         </div>
         <div>
           <div className="font-bold text-sm tracking-tight">TelegramBotHub</div>
-          <div className="text-[10px] text-text-muted">Control Console</div>
+          <div className="text-[10px] text-text-muted">Control Console · v{appVersion}</div>
         </div>
       </div>
 

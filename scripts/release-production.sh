@@ -13,11 +13,14 @@ else
 fi
 release="$root/releases/$release_id"
 previous="$(readlink -f "$root/current" 2>/dev/null || true)"
+version="$(cat "$artifact_dir/VERSION" 2>/dev/null || echo unknown)"
 install -d "$release/opt" "$release/www"
 install -m 0755 "$artifact_dir/server" "$release/opt/server"
 install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
 cp -a "$artifact_dir/migrations" "$release/opt/"
 cp -a "$artifact_dir/frontend/." "$release/www/"
+printf '%s\n' "$version" > "$release/VERSION"
+printf 'version=%s\nrelease=%s\n' "$version" "$release_id" > "$release/RELEASE"
 if [ ! -d "$release/www/node_modules" ]; then
   if [ -n "$previous" ] && cmp -s "$release/www/package-lock.json" "$previous/www/package-lock.json" && [ -d "$previous/www/node_modules" ]; then
     cp -al "$previous/www/node_modules" "$release/www/node_modules"
@@ -30,7 +33,13 @@ fi
 (cd "$release/opt" && set -a && . "$env_file" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
 canary_pid=$!
 ready=0
-for _ in $(seq 1 20); do if curl -fsS http://127.0.0.1:18080/health >/dev/null; then ready=1; break; fi; sleep 1; done
+for _ in $(seq 1 20); do
+  if curl -fsS http://127.0.0.1:18080/health | grep -Fq "\"version\":\"$version\""; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
 kill "$canary_pid" 2>/dev/null || true
 test "$ready" = 1
 ln -sfn "$release" "$root/current.new"
@@ -49,7 +58,8 @@ health_failed=1
 if curl -fsS http://127.0.0.1:8080/health >/dev/null &&
    curl -fsS -o /dev/null http://127.0.0.1:3000/zh-CN &&
    test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/zh-CN/admin)" != "500" &&
-   test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me)" = "401"; then
+   test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me)" = "401" &&
+   curl -fsS http://127.0.0.1:8080/health | grep -Fq "\"version\":\"$version\""; then
   health_failed=0
 fi
 if [ "$health_failed" = 1 ]; then

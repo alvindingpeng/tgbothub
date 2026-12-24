@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -23,7 +24,13 @@ import (
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
 	shutdownTracing, err := observability.SetupTracing(context.Background(), "telegrambothub-api")
 	if err != nil {
 		log.Fatalf("initialize tracing: %v", err)
@@ -182,7 +189,7 @@ func main() {
 
 	// 健康检 ?
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok", "service": "telegrambothub-supervisor"})
+		c.JSON(200, gin.H{"status": "ok", "service": "telegrambothub-supervisor", "version": version})
 	})
 	r.GET("/metrics", middleware.MetricsHandler(database.Pool))
 
