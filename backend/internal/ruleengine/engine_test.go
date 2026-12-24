@@ -119,12 +119,33 @@ func TestParseChatTargetAcceptsNegativeTelegramIDs(t *testing.T) {
 func TestSimulateActionsTakesMatchingBranch(t *testing.T) {
 	actions := []Action{{Type: "branch", Branch: &Branch{
 		If:   BranchCondition{Source: "message", Key: "text", Operator: "contains", Value: "ok"},
-		Then: []Action{{Type: "reply", Config: map[string]interface{}{"node_id": "yes"}}},
-		Else: []Action{{Type: "reply", Config: map[string]interface{}{"node_id": "no"}}},
+		Then: []Action{{Type: "reply", Config: map[string]interface{}{"node_id": "yes", "text": "yes"}}},
+		Else: []Action{{Type: "reply", Config: map[string]interface{}{"node_id": "no", "text": "no"}}},
 	}}}
-	steps := SimulateActions(actions, map[string]interface{}{"text": "looks ok"}, nil)
-	if len(steps) != 3 || steps[0].Output["branch_taken"] != "then" || steps[1].Status != "planned" || steps[2].Status != "skipped" {
+	matched, steps := newTestEngine().PlanRule(context.Background(), Rule{Enabled: true, Trigger: TriggerConfig{Type: TriggerMessage}, Actions: actions}, map[string]interface{}{"text": "looks ok"})
+	if !matched || len(steps) != 3 || steps[0].Output["branch_taken"] != "then" || steps[1].Status != "planned" || steps[2].Status != "skipped" {
 		t.Fatalf("unexpected branch simulation: %#v", steps)
+	}
+}
+
+func TestPlanRuleReportsConditionsActionsAndStopSkips(t *testing.T) {
+	engine := newTestEngine()
+	rule := Rule{Enabled: true, Trigger: TriggerConfig{Type: TriggerMessage}, Conditions: []Condition{{Field: "text", Operator: "equals", Value: "go"}}, Actions: []Action{
+		{Type: "not-a-real-action", OnError: "stop", Config: map[string]interface{}{"node_id": "bad"}},
+		{Type: "reply", Config: map[string]interface{}{"node_id": "after", "text": "never"}},
+	}}
+	matched, steps := engine.PlanRule(context.Background(), rule, map[string]interface{}{"text": "no"})
+	if matched || len(steps) != 2 || steps[0].Status != "skipped" || steps[1].Status != "skipped" {
+		t.Fatalf("unmatched event must skip all actions: matched=%t steps=%#v", matched, steps)
+	}
+	matched, steps = engine.PlanRule(context.Background(), rule, map[string]interface{}{"text": "go"})
+	if !matched || steps[0].Status != "failed" || steps[1].Status != "skipped" {
+		t.Fatalf("on_error stop must fail and skip later actions: matched=%t steps=%#v", matched, steps)
+	}
+	badRegex := Rule{Enabled: true, Trigger: TriggerConfig{Type: TriggerMessage}, Conditions: []Condition{{Field: "text", Operator: "regex", Value: "["}}, Actions: []Action{{Type: "reply", Config: map[string]interface{}{"text": "x"}}}}
+	matched, steps = engine.PlanRule(context.Background(), badRegex, map[string]interface{}{"text": "x"})
+	if matched || len(steps) != 1 || steps[0].NodeID != "trigger" || steps[0].Status != "failed" {
+		t.Fatalf("invalid regex should be a trigger failure: %#v", steps)
 	}
 }
 

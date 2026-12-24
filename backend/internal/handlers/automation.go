@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -23,7 +24,7 @@ type AutomationHandler struct{}
 func NewAutomationHandler() *AutomationHandler { return &AutomationHandler{} }
 
 type automationDefinition struct {
-	Name        string                   `json:"name" binding:"required"`
+	Name        string                   `json:"name"`
 	Description string                   `json:"description"`
 	BotID       *string                  `json:"bot_id"`
 	ChatID      *int64                   `json:"chat_id"`
@@ -42,7 +43,7 @@ func (h *AutomationHandler) CreateDraft(c *gin.Context) {
 		Definition automationDefinition `json:"definition" binding:"required"`
 		ChangeNote string               `json:"change_note"`
 	}
-	if c.ShouldBindJSON(&req) != nil || req.Definition.Trigger.Type == "" || len(req.Definition.Actions) == 0 {
+	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Definition.Name) == "" || req.Definition.Trigger.Type == "" || len(req.Definition.Actions) == 0 {
 		Error(c, http.StatusBadRequest, "invalid TCA definition")
 		return
 	}

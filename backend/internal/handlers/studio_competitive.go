@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,16 +49,18 @@ func sanitizeEventValue(key string, value interface{}) interface{} {
 
 func toString(v interface{}) string { return fmt.Sprint(v) }
 
-func simulationSteps(d automationDefinition, event map[string]interface{}) []gin.H {
-	planned := ruleengine.SimulateActions(d.Actions, event, nil)
+func simulationSteps(ctx context.Context, tenantID string, d automationDefinition, event map[string]interface{}) (bool, []gin.H) {
+	matched, planned := ruleengine.NewEngine(database.Pool, database.Redis, nil).PlanRule(ctx, ruleengine.Rule{
+		TenantID: tenantID, BotID: d.BotID, Enabled: true, Trigger: d.Trigger, Conditions: d.Conditions, Actions: d.Actions,
+	}, event)
 	steps := make([]gin.H, 0, len(planned))
 	for _, step := range planned {
 		steps = append(steps, gin.H{
 			"position": step.Position, "node_id": step.NodeID, "action_type": step.ActionType,
-			"status": step.Status, "input": step.Input, "output": step.Output, "duration_ms": 0,
+			"status": step.Status, "input": step.Input, "output": step.Output, "error": step.Error, "duration_ms": 0,
 		})
 	}
-	return steps
+	return matched, steps
 }
 
 func (h *AutomationHandler) CreateSubflow(c *gin.Context) {
@@ -232,8 +235,8 @@ func persistDebug(c *gin.Context, s debugSession) error {
 	return err
 }
 
-func advanceDebug(s *debugSession, stopAtBreakpoint bool) {
-	all := simulationSteps(s.Definition, s.Event)
+func advanceDebug(ctx context.Context, tenantID string, s *debugSession, stopAtBreakpoint bool) {
+	_, all := simulationSteps(ctx, tenantID, s.Definition, s.Event)
 	bp := map[string]bool{}
 	for _, v := range s.Breakpoints {
 		bp[v] = true
@@ -265,7 +268,7 @@ func (h *AutomationHandler) StepDebugSession(c *gin.Context) {
 		Error(c, 404, "debug session not found")
 		return
 	}
-	advanceDebug(&s, false)
+	advanceDebug(c.Request.Context(), middleware.GetTenantID(c), &s, false)
 	if persistDebug(c, s) != nil {
 		Error(c, 500, "cannot update debug session")
 		return
@@ -281,7 +284,7 @@ func (h *AutomationHandler) ContinueDebugSession(c *gin.Context) {
 		Error(c, 404, "debug session not found")
 		return
 	}
-	advanceDebug(&s, true)
+	advanceDebug(c.Request.Context(), middleware.GetTenantID(c), &s, true)
 	if persistDebug(c, s) != nil {
 		Error(c, 500, "cannot update debug session")
 		return
@@ -311,8 +314,8 @@ func (h *AutomationHandler) Regression(c *gin.Context) {
 		}
 		var event map[string]interface{}
 		_ = json.Unmarshal(raw, &event)
-		a := simulationSteps(req.Baseline, event)
-		b := simulationSteps(req.Candidate, event)
+		_, a := simulationSteps(c.Request.Context(), middleware.GetTenantID(c), req.Baseline, event)
+		_, b := simulationSteps(c.Request.Context(), middleware.GetTenantID(c), req.Candidate, event)
 		aj, _ := json.Marshal(a)
 		bj, _ := json.Marshal(b)
 		same := string(aj) == string(bj)

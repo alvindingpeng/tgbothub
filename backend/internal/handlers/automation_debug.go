@@ -6,12 +6,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 )
 
 var credentialRef = regexp.MustCompile(`\{\{\s*credential\.([A-Za-z0-9_-]+)\s*\}\}`)
@@ -20,41 +20,52 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 	issues := make([]gin.H, 0)
 	if d.Trigger.Type == "" {
 		issues = append(issues, gin.H{"severity": "error", "code": "missing_trigger", "node_id": "trigger"})
+	} else if d.Trigger.Type != ruleengine.TriggerMessage && d.Trigger.Type != ruleengine.TriggerMemberJoin && d.Trigger.Type != ruleengine.TriggerMemberLeave && d.Trigger.Type != ruleengine.TriggerScheduled {
+		issues = append(issues, gin.H{"severity": "error", "code": "unknown_trigger", "node_id": "trigger"})
 	}
 	if len(d.Actions) == 0 {
 		issues = append(issues, gin.H{"severity": "error", "code": "empty_actions"})
 	}
-	for i, a := range d.Actions {
-		id := "action-" + strconv.Itoa(i)
-		if v, ok := a.Config["node_id"].(string); ok && v != "" {
-			id = v
-		}
-		if strings.TrimSpace(a.Type) == "" {
-			issues = append(issues, gin.H{"severity": "error", "code": "missing_action_type", "node_id": id})
-		}
-		if a.Type == "call_subflow" {
-			version, _ := a.Config["version"].(float64)
-			name, _ := a.Config["subflow_name"].(string)
-			subflowID, _ := a.Config["subflow_id"].(string)
-			if version <= 0 {
-				issues = append(issues, gin.H{"severity": "error", "code": "subflow_version_required", "node_id": id})
-			}
-			if strings.TrimSpace(name) == "" && strings.TrimSpace(subflowID) == "" {
-				issues = append(issues, gin.H{"severity": "error", "code": "subflow_reference_required", "node_id": id})
-			}
-		}
-		if a.Type == "if" {
-			then, _ := a.Config["then"].([]interface{})
-			els, _ := a.Config["else"].([]interface{})
-			if len(then) == 0 || len(els) == 0 {
-				issues = append(issues, gin.H{"severity": "warning", "code": "empty_branch", "node_id": id})
-			}
-		}
-		raw, _ := json.Marshal(a.Config)
-		for _, m := range credentialRef.FindAllStringSubmatch(string(raw), -1) {
-			issues = append(issues, gin.H{"severity": "credential", "code": "credential_required", "node_id": id, "credential": m[1]})
+	for i, cond := range d.Conditions {
+		if err := ruleengine.ValidateCondition(cond); err != nil {
+			issues = append(issues, gin.H{"severity": "error", "code": "invalid_condition", "node_id": "condition-" + strconv.Itoa(i), "message": err.Error()})
 		}
 	}
+	for _, issue := range ruleengine.ValidateActions(d.Actions) {
+		issues = append(issues, gin.H{"severity": issue.Severity, "code": issue.Code, "node_id": issue.NodeID, "message": issue.Message})
+	}
+	var scanCredentials func([]ruleengine.Action)
+	scanCredentials = func(actions []ruleengine.Action) {
+		for i, a := range actions {
+			id := "action-" + strconv.Itoa(i)
+			if v, ok := a.Config["node_id"].(string); ok && v != "" {
+				id = v
+			}
+			raw, _ := json.Marshal(a.Config)
+			for _, m := range credentialRef.FindAllStringSubmatch(string(raw), -1) {
+				issues = append(issues, gin.H{"severity": "credential", "code": "credential_required", "node_id": id, "credential": m[1]})
+			}
+			if a.Branch != nil {
+				scanCredentials(a.Branch.Then)
+				scanCredentials(a.Branch.Else)
+			} else if a.Type == "if" {
+				then, _ := a.Config["then"].([]interface{})
+				elseActions, _ := a.Config["else"].([]interface{})
+				for _, list := range [][]interface{}{then, elseActions} {
+					var nested []ruleengine.Action
+					for _, item := range list {
+						encoded, _ := json.Marshal(item)
+						var action ruleengine.Action
+						if json.Unmarshal(encoded, &action) == nil {
+							nested = append(nested, action)
+						}
+					}
+					scanCredentials(nested)
+				}
+			}
+		}
+	}
+	scanCredentials(d.Actions)
 	return issues
 }
 
@@ -98,17 +109,18 @@ func (h *AutomationHandler) Simulate(c *gin.Context) {
 		return
 	}
 	runID := uuid.NewString()
-	steps := make([]gin.H, 0, len(req.Definition.Actions))
-	for i, a := range req.Definition.Actions {
-		start := time.Now()
-		nodeID := "action-" + strconv.Itoa(i)
-		if v, ok := a.Config["node_id"].(string); ok && v != "" {
-			nodeID = v
-		}
-		output := gin.H{"dry_run": true, "would_execute": a.Type}
-		steps = append(steps, gin.H{"position": i, "node_id": nodeID, "action_type": a.Type, "status": "succeeded", "input": req.Event, "output": output, "duration_ms": time.Since(start).Milliseconds()})
+	matched, steps := simulationSteps(c.Request.Context(), middleware.GetTenantID(c), req.Definition, req.Event)
+	status := "planned"
+	if !matched {
+		status = "not_matched"
 	}
-	c.JSON(http.StatusOK, gin.H{"run_id": runID, "status": "succeeded", "dry_run": true, "steps": steps, "issues": analyzeAutomation(req.Definition)})
+	for _, step := range steps {
+		if step["status"] == "failed" {
+			status = "failed"
+			break
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"run_id": runID, "status": status, "matched": matched, "dry_run": true, "steps": steps, "issues": analyzeAutomation(req.Definition)})
 }
 
 func (h *AutomationHandler) InstantiateTemplate(c *gin.Context) {

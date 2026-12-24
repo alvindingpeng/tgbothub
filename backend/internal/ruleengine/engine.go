@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -167,24 +168,31 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	if rule.BotID != nil {
 		botID = *rule.BotID
 	}
-	return e.executeActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
+	results, _ := e.executeActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
+	return results
 }
 
-func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) []string {
+func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) ([]string, bool) {
 	if depth > 8 {
-		return []string{"❌ call_subflow: maximum subflow depth exceeded"}
+		return []string{"❌ action: maximum execution depth exceeded"}, true
 	}
 	var results []string
 	for _, action := range actions {
-		branch, isBranch, branchErr := branchForAction(action)
-		if isBranch {
+		if action.Type == "branch" || action.Type == "if" {
+			branch, _, branchErr := branchForAction(action)
 			if branchErr != nil {
 				results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, branchErr))
+				if action.OnError == "stop" {
+					return results, true
+				}
 				continue
 			}
 			matched, err := e.evaluateBranch(ctx, tenantID, branch.If, msg)
 			if err != nil {
 				results = append(results, fmt.Sprintf("❌ branch: %v", err))
+				if action.OnError == "stop" {
+					return results, true
+				}
 				continue
 			}
 			selected, name := branch.Else, "else"
@@ -192,33 +200,50 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, trigger
 				selected, name = branch.Then, "then"
 			}
 			results = append(results, "✅ branch: "+name)
-			results = append(results, e.executeActionTree(ctx, tenantID, botID, triggerType, selected, msg, depth+1, active)...)
+			nested, stopped := e.executeActionTree(ctx, tenantID, botID, triggerType, selected, msg, depth+1, active)
+			results = append(results, nested...)
+			if stopped {
+				return results, true
+			}
 			continue
 		}
 		if action.Type == "call_subflow" {
 			nested, key, err := e.loadSubflow(ctx, tenantID, action)
 			if err != nil {
 				results = append(results, fmt.Sprintf("❌ call_subflow: %v", err))
+				if action.OnError == "stop" {
+					return results, true
+				}
 				continue
 			}
 			if active[key] {
 				results = append(results, fmt.Sprintf("❌ call_subflow: cycle detected at %s", key))
+				if action.OnError == "stop" {
+					return results, true
+				}
 				continue
 			}
 			active[key] = true
-			results = append(results, e.executeActionTree(ctx, tenantID, botID, triggerType, nested, msg, depth+1, active)...)
+			child, stopped := e.executeActionTree(ctx, tenantID, botID, triggerType, nested, msg, depth+1, active)
+			results = append(results, child...)
 			delete(active, key)
+			if stopped && action.OnError == "stop" {
+				return results, true
+			}
 			continue
 		}
 		result, err := e.executeAction(ctx, action, msg, triggerType, botID)
 		if err != nil {
 			results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, err))
+			if action.OnError == "stop" {
+				return results, true
+			}
 		} else {
 			results = append(results, fmt.Sprintf("✅ %s: %s", action.Type, result))
 		}
 	}
 
-	return results
+	return results, false
 }
 
 func branchForAction(action Action) (Branch, bool, error) {
@@ -270,6 +295,9 @@ func decodeBranchActions(value interface{}) ([]Action, error) {
 }
 
 func (e *Engine) evaluateBranch(ctx context.Context, tenantID string, cond BranchCondition, msg *telebot.Message) (bool, error) {
+	if err := ValidateBranchCondition(cond); err != nil {
+		return false, err
+	}
 	value := ""
 	if cond.Source == "var" {
 		if e.DB == nil || tenantID == "" {
@@ -284,6 +312,57 @@ func (e *Engine) evaluateBranch(ctx context.Context, tenantID string, cond Branc
 		return false, fmt.Errorf("unsupported branch source: %s", cond.Source)
 	}
 	return BranchConditionMatches(cond, value), nil
+}
+
+func ValidateBranchCondition(cond BranchCondition) error {
+	if cond.Source == "" {
+		cond.Source = "message"
+	}
+	switch cond.Source {
+	case "message":
+		switch cond.Key {
+		case "text", "caption", "username", "user_id", "first_name", "last_name", "message_type":
+		default:
+			return fmt.Errorf("unsupported message field: %s", cond.Key)
+		}
+	case "var":
+		if !regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`).MatchString(cond.Key) {
+			return fmt.Errorf("invalid workspace variable key: %s", cond.Key)
+		}
+	default:
+		return fmt.Errorf("unsupported branch source: %s", cond.Source)
+	}
+	return validateOperator(cond.Operator, cond.Value)
+}
+
+func ValidateCondition(cond Condition) error {
+	switch cond.Field {
+	case "text", "caption", "username", "user_id", "first_name", "last_name", "message_type":
+	default:
+		return fmt.Errorf("unsupported condition field: %s", cond.Field)
+	}
+	return validateOperator(cond.Operator, cond.Value)
+}
+
+func validateOperator(operator, value string) error {
+	if !validOperator(operator) {
+		return fmt.Errorf("unsupported condition operator: %s", operator)
+	}
+	if operator == "regex" {
+		if _, err := regexp.Compile(value); err != nil {
+			return fmt.Errorf("invalid condition regex: %w", err)
+		}
+	}
+	return nil
+}
+
+func validOperator(op string) bool {
+	switch op {
+	case "contains", "equals", "regex", "starts_with", "ends_with", "is_empty", "is_not_empty":
+		return true
+	default:
+		return false
+	}
 }
 
 // BranchConditionMatches is shared by the live executor and Studio dry-run planner.
@@ -326,6 +405,185 @@ func messageField(msg *telebot.Message, field string) string {
 	return ""
 }
 
+func messageFromEvent(event map[string]interface{}) *telebot.Message {
+	msg := &telebot.Message{ID: int(eventInt64(event["message_id"]))}
+	if _, ok := event["chat_id"]; ok {
+		msg.Chat = &telebot.Chat{ID: eventInt64(event["chat_id"])}
+	}
+	if _, ok := event["user_id"]; ok || eventString(event["username"]) != "" || eventString(event["first_name"]) != "" {
+		msg.Sender = &telebot.User{ID: eventInt64(event["user_id"]), Username: eventString(event["username"]), FirstName: eventString(event["first_name"]), LastName: eventString(event["last_name"])}
+	}
+	msg.Text, msg.Caption = eventString(event["text"]), eventString(event["caption"])
+	switch eventString(event["message_type"]) {
+	case "photo":
+		msg.Photo = &telebot.Photo{}
+	case "video":
+		msg.Video = &telebot.Video{}
+	case "document":
+		msg.Document = &telebot.Document{}
+	case "sticker":
+		msg.Sticker = &telebot.Sticker{}
+	case "animation":
+		msg.Animation = &telebot.Animation{}
+	case "voice":
+		msg.Voice = &telebot.Voice{}
+	case "audio":
+		msg.Audio = &telebot.Audio{}
+	}
+	msg.UserJoined, msg.UserLeft = msg.Sender, msg.Sender
+	return msg
+}
+
+func eventString(value interface{}) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprint(value)
+}
+
+func eventInt64(value interface{}) int64 {
+	parsed, _ := strconv.ParseInt(strings.TrimSpace(eventString(value)), 10, 64)
+	if parsed != 0 {
+		return parsed
+	}
+	if number, ok := value.(float64); ok {
+		return int64(number)
+	}
+	if number, ok := value.(int); ok {
+		return int64(number)
+	}
+	if number, ok := value.(int64); ok {
+		return number
+	}
+	return 0
+}
+
+func validateActionConfig(action Action) error {
+	config := action.Config
+	switch action.Type {
+	case "delete_message", "kick", "ban", "warn":
+		return nil
+	case "reply", "send_to_chat":
+		if getStringConfig(config, "text", "") == "" {
+			return fmt.Errorf("text is empty")
+		}
+	case "mute":
+		if getIntConfig(config, "duration", 3600) <= 0 {
+			return fmt.Errorf("mute duration must be positive")
+		}
+	case "forward":
+		if _, err := parseChatTarget(getStringConfig(config, "target_chat", "")); err != nil {
+			return err
+		}
+	case "webhook":
+		rawURL := getStringConfig(config, "url", "")
+		parsed, err := url.ParseRequestURI(rawURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return fmt.Errorf("invalid webhook url")
+		}
+	case "call_subflow":
+		if getIntConfig(config, "version", 0) <= 0 || (getStringConfig(config, "subflow_id", "") == "" && getStringConfig(config, "subflow_name", "") == "") {
+			return fmt.Errorf("locked subflow reference and version are required")
+		}
+	default:
+		return fmt.Errorf("unknown action type: %s", action.Type)
+	}
+	return nil
+}
+
+func ValidateActionConfig(action Action) error {
+	if action.Type == "branch" || action.Type == "if" {
+		branch, _, err := branchForAction(action)
+		if err != nil {
+			return err
+		}
+		return ValidateBranchCondition(branch.If)
+	}
+	return validateActionConfig(action)
+}
+
+type ActionIssue struct {
+	Code     string
+	Message  string
+	NodeID   string
+	Severity string
+}
+
+func ValidateActions(actions []Action) []ActionIssue {
+	var issues []ActionIssue
+	var walk func([]Action, int)
+	walk = func(list []Action, depth int) {
+		for index, action := range list {
+			nodeID := getStringConfig(action.Config, "node_id", fmt.Sprintf("action-%d", index))
+			if depth > 8 {
+				issues = append(issues, ActionIssue{Code: "maximum_depth", Message: "maximum action depth exceeded", NodeID: nodeID, Severity: "error"})
+				return
+			}
+			if action.Type == "branch" || action.Type == "if" {
+				branch, _, err := branchForAction(action)
+				if err != nil {
+					issues = append(issues, ActionIssue{Code: "invalid_branch", Message: err.Error(), NodeID: nodeID, Severity: "error"})
+					continue
+				}
+				if err := ValidateBranchCondition(branch.If); err != nil {
+					issues = append(issues, ActionIssue{Code: "invalid_branch_condition", Message: err.Error(), NodeID: nodeID, Severity: "error"})
+				}
+				if len(branch.Then) == 0 || len(branch.Else) == 0 {
+					issues = append(issues, ActionIssue{Code: "empty_branch", Message: "branch contains an empty path", NodeID: nodeID, Severity: "warning"})
+				}
+				walk(branch.Then, depth+1)
+				walk(branch.Else, depth+1)
+				continue
+			}
+			if strings.TrimSpace(action.Type) == "" {
+				issues = append(issues, ActionIssue{Code: "missing_action_type", NodeID: nodeID, Severity: "error"})
+				continue
+			}
+			if action.Type == "call_subflow" {
+				if getIntConfig(action.Config, "version", 0) <= 0 {
+					issues = append(issues, ActionIssue{Code: "subflow_version_required", Message: "version is required and must be locked", NodeID: nodeID, Severity: "error"})
+				}
+				if getStringConfig(action.Config, "subflow_id", "") == "" && getStringConfig(action.Config, "subflow_name", "") == "" {
+					issues = append(issues, ActionIssue{Code: "subflow_reference_required", Message: "subflow_id or subflow_name is required", NodeID: nodeID, Severity: "error"})
+				}
+				continue
+			}
+			if err := validateActionConfig(action); err != nil {
+				code := "invalid_action"
+				if strings.HasPrefix(err.Error(), "unknown action type:") {
+					code = "unknown_action"
+				}
+				issues = append(issues, ActionIssue{Code: code, Message: err.Error(), NodeID: nodeID, Severity: "error"})
+			}
+		}
+	}
+	walk(actions, 0)
+	return issues
+}
+
+func validateAction(action Action, msg *telebot.Message, botID string) error {
+	if err := validateActionConfig(action); err != nil {
+		return err
+	}
+	if msg == nil || msg.Chat == nil {
+		return fmt.Errorf("action requires a chat")
+	}
+	switch action.Type {
+	case "delete_message", "forward":
+		if msg.ID <= 0 {
+			return fmt.Errorf("action requires a source message")
+		}
+	case "mute", "kick", "ban", "warn":
+		if msg.Sender == nil {
+			return fmt.Errorf("action requires a user")
+		}
+	}
+	if action.Type == "warn" && botID == "" {
+		return fmt.Errorf("warn requires a bot")
+	}
+	return nil
+}
+
 type SimulationStep struct {
 	Position   int                    `json:"position"`
 	NodeID     string                 `json:"node_id"`
@@ -333,49 +591,114 @@ type SimulationStep struct {
 	Status     string                 `json:"status"`
 	Input      map[string]interface{} `json:"input"`
 	Output     map[string]interface{} `json:"output"`
+	Error      string                 `json:"error,omitempty"`
 }
 
-// SimulateActions uses the same branch condition logic as ExecuteActions without side effects.
-func SimulateActions(actions []Action, event map[string]interface{}, variables map[string]string) []SimulationStep {
-	steps := make([]SimulationStep, 0, len(actions))
-	var appendActions func([]Action, bool)
-	appendActions = func(list []Action, skipped bool) {
-		for _, action := range list {
-			position := len(steps)
-			nodeID := fmt.Sprintf("action-%d", position)
-			if id := getStringConfig(action.Config, "node_id", ""); id != "" {
-				nodeID = id
+func (e *Engine) PlanRule(ctx context.Context, rule Rule, event map[string]interface{}) (bool, []SimulationStep) {
+	rule.Enabled = true
+	msg := messageFromEvent(event)
+	var matched bool
+	var err error
+	switch rule.Trigger.Type {
+	case TriggerMessage:
+		matched, err = e.EvaluateMessage(ctx, rule, msg)
+	case TriggerMemberJoin:
+		matched, err = e.EvaluateMemberJoin(ctx, rule, msg)
+	case TriggerMemberLeave:
+		matched, err = e.EvaluateMemberLeave(ctx, rule, msg)
+	case TriggerScheduled:
+		matched = rule.Enabled
+	default:
+		err = fmt.Errorf("unsupported trigger type: %s", rule.Trigger.Type)
+	}
+	if err != nil {
+		return false, []SimulationStep{{NodeID: "trigger", ActionType: "condition", Status: "failed", Input: event, Output: map[string]interface{}{"dry_run": true}, Error: err.Error()}}
+	}
+	botID := ""
+	if rule.BotID != nil {
+		botID = *rule.BotID
+	}
+	steps, _ := e.planActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, event, 0, map[string]bool{}, !matched)
+	for index := range steps {
+		steps[index].Position = index
+	}
+	return matched, steps
+}
+
+func (e *Engine) planActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, event map[string]interface{}, depth int, active map[string]bool, skipped bool) ([]SimulationStep, bool) {
+	var steps []SimulationStep
+	for i, action := range actions {
+		step := SimulationStep{Position: len(steps), NodeID: fmt.Sprintf("action-%d", i), ActionType: action.Type, Status: "planned", Input: event, Output: map[string]interface{}{"dry_run": true, "would_execute": action.Type}}
+		if id := getStringConfig(action.Config, "node_id", ""); id != "" {
+			step.NodeID = id
+		}
+		if skipped {
+			step.Status = "skipped"
+			steps = append(steps, step)
+			continue
+		}
+		fail := func(err error) {
+			step.Status, step.Error = "failed", err.Error()
+			step.Output["error"] = err.Error()
+			steps = append(steps, step)
+		}
+		if depth > 8 {
+			fail(fmt.Errorf("maximum execution depth exceeded"))
+		} else if action.Type == "branch" || action.Type == "if" {
+			branch, _, err := branchForAction(action)
+			if err == nil {
+				err = ValidateBranchCondition(branch.If)
 			}
-			step := SimulationStep{Position: position, NodeID: nodeID, ActionType: action.Type, Status: "planned", Input: event, Output: map[string]interface{}{"dry_run": true, "would_execute": action.Type}}
-			branch, isBranch, err := branchForAction(action)
-			if skipped {
-				step.Status = "skipped"
-			} else if err != nil {
-				step.Status = "failed"
-				step.Output["error"] = err.Error()
-			} else if isBranch {
-				value := ""
-				if branch.If.Source == "var" {
-					value = variables[branch.If.Key]
-				} else {
-					value = fmt.Sprint(event[branch.If.Key])
-				}
-				matched := BranchConditionMatches(branch.If, value)
+			matched := false
+			if err == nil {
+				matched, err = e.evaluateBranch(ctx, tenantID, branch.If, msg)
+			}
+			if err != nil {
+				fail(err)
+			} else {
 				selected, omitted, name := branch.Else, branch.Then, "else"
 				if matched {
 					selected, omitted, name = branch.Then, branch.Else, "then"
 				}
 				step.Output["branch_taken"] = name
 				steps = append(steps, step)
-				appendActions(selected, false)
-				appendActions(omitted, true)
-				continue
+				child, stopped := e.planActionTree(ctx, tenantID, botID, triggerType, selected, msg, event, depth+1, active, false)
+				steps = append(steps, child...)
+				if stopped {
+					return steps, true
+				}
+				omittedSteps, _ := e.planActionTree(ctx, tenantID, botID, triggerType, omitted, msg, event, depth+1, active, true)
+				steps = append(steps, omittedSteps...)
 			}
+		} else if action.Type == "call_subflow" {
+			nested, key, err := e.loadSubflow(ctx, tenantID, action)
+			if err == nil && active[key] {
+				err = fmt.Errorf("subflow cycle detected at %s", key)
+			}
+			if err != nil {
+				fail(err)
+			} else {
+				active[key] = true
+				steps = append(steps, step)
+				child, stopped := e.planActionTree(ctx, tenantID, botID, triggerType, nested, msg, event, depth+1, active, false)
+				steps = append(steps, child...)
+				delete(active, key)
+				if stopped {
+					return steps, true
+				}
+			}
+		} else if err := validateActionConfig(action); err != nil {
+			fail(err)
+		} else {
 			steps = append(steps, step)
 		}
+		if len(steps) > 0 && steps[len(steps)-1].Status == "failed" && action.OnError == "stop" {
+			tail, _ := e.planActionTree(ctx, tenantID, botID, triggerType, actions[i+1:], msg, event, depth, active, true)
+			steps = append(steps, tail...)
+			return steps, true
+		}
 	}
-	appendActions(actions, false)
-	return steps
+	return steps, false
 }
 
 func (e *Engine) loadSubflow(ctx context.Context, tenantID string, action Action) ([]Action, string, error) {
@@ -448,6 +771,9 @@ func (e *Engine) ExecuteScheduled(ctx context.Context, rule Rule) []string {
 // ============ 条件评估 ============
 
 func (e *Engine) evaluateCondition(cond Condition, msg *telebot.Message) (bool, error) {
+	if err := ValidateCondition(cond); err != nil {
+		return false, err
+	}
 	fieldValue := messageField(msg, cond.Field)
 
 	result := e.applyOperator(cond.Operator, fieldValue, cond.Value)
@@ -539,6 +865,9 @@ func recordRuleWarning(ctx context.Context, rdb *redis.Client, botID string, cha
 }
 
 func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, botID string) (string, error) {
+	if err := validateAction(action, msg, botID); err != nil {
+		return "", err
+	}
 	if e.Bot == nil {
 		return "bot not available", fmt.Errorf("bot not initialized")
 	}
@@ -776,6 +1105,10 @@ func getIntConfig(config map[string]interface{}, key string, defaultVal int) int
 			return int(v)
 		case int:
 			return v
+		case string:
+			if parsed, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				return parsed
+			}
 		}
 	}
 	return defaultVal
