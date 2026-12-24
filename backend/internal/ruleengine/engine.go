@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	telebot "gopkg.in/telebot.v3"
@@ -63,8 +65,24 @@ type Condition struct {
 
 // Action 动作定义
 type Action struct {
-	Type   string                 `json:"type"`   // delete_message / mute / kick / ban / warn / reply / forward / webhook
-	Config map[string]interface{} `json:"config"` // 动作参数
+	Type    string                 `json:"type"`   // delete_message / mute / kick / ban / warn / reply / forward / webhook / branch
+	Config  map[string]interface{} `json:"config"` // 动作参数
+	OnError string                 `json:"on_error,omitempty"`
+	Branch  *Branch                `json:"branch,omitempty"`
+}
+
+type BranchCondition struct {
+	Source   string `json:"source"`
+	Key      string `json:"key"`
+	Operator string `json:"operator"`
+	Value    string `json:"value"`
+	Negate   bool   `json:"negate"`
+}
+
+type Branch struct {
+	If   BranchCondition `json:"if"`
+	Then []Action        `json:"then"`
+	Else []Action        `json:"else"`
 }
 
 // ============ 规则执行引擎 ============
@@ -145,15 +163,38 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	if !consumeExecutionQuota(ctx, e.DB, rule.TenantID) {
 		return []string{"quota exceeded"}
 	}
-	return e.executeActionTree(ctx, rule.TenantID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
+	botID := ""
+	if rule.BotID != nil {
+		botID = *rule.BotID
+	}
+	return e.executeActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
 }
 
-func (e *Engine) executeActionTree(ctx context.Context, tenantID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) []string {
+func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) []string {
 	if depth > 8 {
 		return []string{"❌ call_subflow: maximum subflow depth exceeded"}
 	}
 	var results []string
 	for _, action := range actions {
+		branch, isBranch, branchErr := branchForAction(action)
+		if isBranch {
+			if branchErr != nil {
+				results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, branchErr))
+				continue
+			}
+			matched, err := e.evaluateBranch(ctx, tenantID, branch.If, msg)
+			if err != nil {
+				results = append(results, fmt.Sprintf("❌ branch: %v", err))
+				continue
+			}
+			selected, name := branch.Else, "else"
+			if matched {
+				selected, name = branch.Then, "then"
+			}
+			results = append(results, "✅ branch: "+name)
+			results = append(results, e.executeActionTree(ctx, tenantID, botID, triggerType, selected, msg, depth+1, active)...)
+			continue
+		}
 		if action.Type == "call_subflow" {
 			nested, key, err := e.loadSubflow(ctx, tenantID, action)
 			if err != nil {
@@ -165,11 +206,11 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, triggerType st
 				continue
 			}
 			active[key] = true
-			results = append(results, e.executeActionTree(ctx, tenantID, triggerType, nested, msg, depth+1, active)...)
+			results = append(results, e.executeActionTree(ctx, tenantID, botID, triggerType, nested, msg, depth+1, active)...)
 			delete(active, key)
 			continue
 		}
-		result, err := e.executeAction(action, msg, triggerType)
+		result, err := e.executeAction(ctx, action, msg, triggerType, botID)
 		if err != nil {
 			results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, err))
 		} else {
@@ -178,6 +219,163 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, triggerType st
 	}
 
 	return results
+}
+
+func branchForAction(action Action) (Branch, bool, error) {
+	if action.Type == "branch" {
+		if action.Branch == nil {
+			return Branch{}, true, fmt.Errorf("branch config is required")
+		}
+		return *action.Branch, true, nil
+	}
+	if action.Type != "if" {
+		return Branch{}, false, nil
+	}
+	condition := action.Config
+	if nested, ok := action.Config["if"].(map[string]interface{}); ok {
+		condition = nested
+	} else if nested, ok := action.Config["condition"].(map[string]interface{}); ok {
+		condition = nested
+	}
+	branch := Branch{If: BranchCondition{
+		Source: getStringConfig(condition, "source", "message"), Key: getStringConfig(condition, "key", "text"),
+		Operator: getStringConfig(condition, "operator", "contains"), Value: getStringConfig(condition, "value", ""),
+		Negate: getBoolConfig(condition, "negate", false),
+	}}
+	var err error
+	branch.Then, err = decodeBranchActions(action.Config["then"])
+	if err != nil {
+		return Branch{}, true, fmt.Errorf("invalid then actions: %w", err)
+	}
+	branch.Else, err = decodeBranchActions(action.Config["else"])
+	if err != nil {
+		return Branch{}, true, fmt.Errorf("invalid else actions: %w", err)
+	}
+	return branch, true, nil
+}
+
+func decodeBranchActions(value interface{}) ([]Action, error) {
+	if value == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var actions []Action
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return nil, err
+	}
+	return actions, nil
+}
+
+func (e *Engine) evaluateBranch(ctx context.Context, tenantID string, cond BranchCondition, msg *telebot.Message) (bool, error) {
+	value := ""
+	if cond.Source == "var" {
+		if e.DB == nil || tenantID == "" {
+			return false, fmt.Errorf("workspace variable store unavailable")
+		}
+		if err := e.DB.QueryRow(ctx, `SELECT value FROM workspace_variables WHERE tenant_id=$1 AND key=$2`, tenantID, cond.Key).Scan(&value); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return false, fmt.Errorf("load workspace variable: %w", err)
+		}
+	} else if cond.Source == "" || cond.Source == "message" {
+		value = messageField(msg, cond.Key)
+	} else {
+		return false, fmt.Errorf("unsupported branch source: %s", cond.Source)
+	}
+	return BranchConditionMatches(cond, value), nil
+}
+
+// BranchConditionMatches is shared by the live executor and Studio dry-run planner.
+func BranchConditionMatches(cond BranchCondition, value string) bool {
+	matched := (&Engine{}).applyOperator(cond.Operator, value, cond.Value)
+	if cond.Negate {
+		return !matched
+	}
+	return matched
+}
+
+func messageField(msg *telebot.Message, field string) string {
+	if msg == nil {
+		return ""
+	}
+	switch field {
+	case "text":
+		return msg.Text
+	case "caption":
+		return msg.Caption
+	case "username":
+		if msg.Sender != nil {
+			return msg.Sender.Username
+		}
+	case "user_id":
+		if msg.Sender != nil {
+			return fmt.Sprintf("%d", msg.Sender.ID)
+		}
+	case "first_name":
+		if msg.Sender != nil {
+			return msg.Sender.FirstName
+		}
+	case "last_name":
+		if msg.Sender != nil {
+			return msg.Sender.LastName
+		}
+	case "message_type":
+		return getMessageType(msg)
+	}
+	return ""
+}
+
+type SimulationStep struct {
+	Position   int                    `json:"position"`
+	NodeID     string                 `json:"node_id"`
+	ActionType string                 `json:"action_type"`
+	Status     string                 `json:"status"`
+	Input      map[string]interface{} `json:"input"`
+	Output     map[string]interface{} `json:"output"`
+}
+
+// SimulateActions uses the same branch condition logic as ExecuteActions without side effects.
+func SimulateActions(actions []Action, event map[string]interface{}, variables map[string]string) []SimulationStep {
+	steps := make([]SimulationStep, 0, len(actions))
+	var appendActions func([]Action, bool)
+	appendActions = func(list []Action, skipped bool) {
+		for _, action := range list {
+			position := len(steps)
+			nodeID := fmt.Sprintf("action-%d", position)
+			if id := getStringConfig(action.Config, "node_id", ""); id != "" {
+				nodeID = id
+			}
+			step := SimulationStep{Position: position, NodeID: nodeID, ActionType: action.Type, Status: "planned", Input: event, Output: map[string]interface{}{"dry_run": true, "would_execute": action.Type}}
+			branch, isBranch, err := branchForAction(action)
+			if skipped {
+				step.Status = "skipped"
+			} else if err != nil {
+				step.Status = "failed"
+				step.Output["error"] = err.Error()
+			} else if isBranch {
+				value := ""
+				if branch.If.Source == "var" {
+					value = variables[branch.If.Key]
+				} else {
+					value = fmt.Sprint(event[branch.If.Key])
+				}
+				matched := BranchConditionMatches(branch.If, value)
+				selected, omitted, name := branch.Else, branch.Then, "else"
+				if matched {
+					selected, omitted, name = branch.Then, branch.Else, "then"
+				}
+				step.Output["branch_taken"] = name
+				steps = append(steps, step)
+				appendActions(selected, false)
+				appendActions(omitted, true)
+				continue
+			}
+			steps = append(steps, step)
+		}
+	}
+	appendActions(actions, false)
+	return steps
 }
 
 func (e *Engine) loadSubflow(ctx context.Context, tenantID string, action Action) ([]Action, string, error) {
@@ -250,34 +448,7 @@ func (e *Engine) ExecuteScheduled(ctx context.Context, rule Rule) []string {
 // ============ 条件评估 ============
 
 func (e *Engine) evaluateCondition(cond Condition, msg *telebot.Message) (bool, error) {
-	var fieldValue string
-
-	switch cond.Field {
-	case "text":
-		fieldValue = msg.Text
-	case "caption":
-		fieldValue = msg.Caption
-	case "username":
-		if msg.Sender != nil {
-			fieldValue = msg.Sender.Username
-		}
-	case "user_id":
-		if msg.Sender != nil {
-			fieldValue = fmt.Sprintf("%d", msg.Sender.ID)
-		}
-	case "first_name":
-		if msg.Sender != nil {
-			fieldValue = msg.Sender.FirstName
-		}
-	case "last_name":
-		if msg.Sender != nil {
-			fieldValue = msg.Sender.LastName
-		}
-	case "message_type":
-		fieldValue = getMessageType(msg)
-	default:
-		fieldValue = ""
-	}
+	fieldValue := messageField(msg, cond.Field)
 
 	result := e.applyOperator(cond.Operator, fieldValue, cond.Value)
 	if cond.Negate {
@@ -314,7 +485,60 @@ func (e *Engine) applyOperator(op, field, value string) bool {
 
 // ============ 动作执行 ============
 
-func (e *Engine) executeAction(action Action, msg *telebot.Message, triggerType string) (string, error) {
+func newMuteMember(user *telebot.User, duration int, now time.Time) *telebot.ChatMember {
+	return &telebot.ChatMember{
+		User:            user,
+		RestrictedUntil: now.Add(time.Duration(duration) * time.Second).Unix(),
+		Rights: telebot.Rights{
+			CanSendMessages: false,
+			CanSendPolls:    false,
+			CanSendOther:    false,
+			CanAddPreviews:  false,
+		},
+	}
+}
+
+type warningRecord struct {
+	Count      int      `json:"count"`
+	LastWarned string   `json:"last_warned"`
+	Reasons    []string `json:"reasons"`
+}
+
+func recordRuleWarning(ctx context.Context, rdb *redis.Client, botID string, chatID, userID int64, reason string) (int, error) {
+	if rdb == nil || botID == "" {
+		return 0, fmt.Errorf("warning store unavailable")
+	}
+	key, field := fmt.Sprintf("warns:%s:%d", botID, chatID), strconv.FormatInt(userID, 10)
+	record := warningRecord{Reasons: []string{}}
+	if raw, err := rdb.HGet(ctx, key, field).Result(); err == nil {
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			return 0, fmt.Errorf("decode warning record: %w", err)
+		}
+	} else if err != redis.Nil {
+		return 0, fmt.Errorf("load warning record: %w", err)
+	}
+	if record.Reasons == nil {
+		record.Reasons = []string{}
+	}
+	record.Count++
+	record.LastWarned = time.Now().UTC().Format(time.RFC3339)
+	if reason != "" {
+		record.Reasons = append(record.Reasons, reason)
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return 0, err
+	}
+	pipe := rdb.Pipeline()
+	pipe.HSet(ctx, key, field, raw)
+	pipe.Expire(ctx, key, 30*24*time.Hour)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return 0, fmt.Errorf("save warning record: %w", err)
+	}
+	return record.Count, nil
+}
+
+func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, botID string) (string, error) {
 	if e.Bot == nil {
 		return "bot not available", fmt.Errorf("bot not initialized")
 	}
@@ -340,8 +564,13 @@ func (e *Engine) executeAction(action Action, msg *telebot.Message, triggerType 
 
 	case "mute":
 		duration := getIntConfig(action.Config, "duration", 3600)
-		mute := telebot.ChatMember{User: msg.Sender, RestrictedUntil: time.Now().Add(time.Duration(duration) * time.Second).Unix()}
-		err := e.Bot.Ban(msg.Chat, &mute, false)
+		if msg == nil || msg.Chat == nil || msg.Sender == nil {
+			return "", fmt.Errorf("mute requires a chat and user")
+		}
+		if duration <= 0 {
+			return "", fmt.Errorf("mute duration must be positive")
+		}
+		err := e.Bot.Restrict(msg.Chat, newMuteMember(msg.Sender, duration, time.Now()))
 		return fmt.Sprintf("muted for %ds", duration), err
 
 	case "kick":
@@ -356,8 +585,22 @@ func (e *Engine) executeAction(action Action, msg *telebot.Message, triggerType 
 		return "banned", err
 
 	case "warn":
+		if msg == nil || msg.Chat == nil || msg.Sender == nil {
+			return "", fmt.Errorf("warn requires a chat and user")
+		}
 		reason := getStringConfig(action.Config, "reason", "违反群规")
-		return fmt.Sprintf("warned: %s", reason), nil
+		count, err := recordRuleWarning(ctx, e.Redis, botID, msg.Chat.ID, msg.Sender.ID, reason)
+		if err != nil {
+			return "", err
+		}
+		name := "用户 " + strconv.FormatInt(msg.Sender.ID, 10)
+		if msg.Sender.Username != "" {
+			name = "@" + msg.Sender.Username
+		}
+		if _, err := e.Bot.Send(msg.Chat, fmt.Sprintf("⚠️ %s 收到警告（%d 次）：%s", name, count, reason)); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("warned: %s (%d)", reason, count), nil
 
 	case "send_to_chat":
 		text := getStringConfig(action.Config, "text", "")
@@ -407,19 +650,21 @@ func parseChatTarget(s string) (*telebot.Chat, error) {
 	if s == "" {
 		return nil, fmt.Errorf("target_chat 为空")
 	}
-	if strings.HasPrefix(s, "@") || !isAllDigits(s) {
+	if id, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return &telebot.Chat{ID: id}, nil
+	}
+	if strings.HasPrefix(s, "@") || !isIntegerTarget(s) {
 		return &telebot.Chat{Username: strings.TrimPrefix(s, "@")}, nil
 	}
-	id, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("无效的 target_chat: %s", s)
-	}
-	return &telebot.Chat{ID: id}, nil
+	return nil, fmt.Errorf("无效的 target_chat: %s", s)
 }
 
-func isAllDigits(s string) bool {
-	if s == "" {
+func isIntegerTarget(s string) bool {
+	if s == "" || s == "+" || s == "-" {
 		return false
+	}
+	if s[0] == '+' || s[0] == '-' {
+		s = s[1:]
 	}
 	for _, r := range s {
 		if r < '0' || r > '9' {
@@ -531,6 +776,15 @@ func getIntConfig(config map[string]interface{}, key string, defaultVal int) int
 			return int(v)
 		case int:
 			return v
+		}
+	}
+	return defaultVal
+}
+
+func getBoolConfig(config map[string]interface{}, key string, defaultVal bool) bool {
+	if val, ok := config[key]; ok {
+		if b, ok := val.(bool); ok {
+			return b
 		}
 	}
 	return defaultVal

@@ -49,13 +49,13 @@ func sanitizeEventValue(key string, value interface{}) interface{} {
 func toString(v interface{}) string { return fmt.Sprint(v) }
 
 func simulationSteps(d automationDefinition, event map[string]interface{}) []gin.H {
-	steps := make([]gin.H, 0, len(d.Actions))
-	for i, a := range d.Actions {
-		nodeID := "action-" + toString(i)
-		if v, ok := a.Config["node_id"].(string); ok && v != "" {
-			nodeID = v
-		}
-		steps = append(steps, gin.H{"position": i, "node_id": nodeID, "action_type": a.Type, "status": "succeeded", "input": event, "output": gin.H{"dry_run": true, "would_execute": a.Type}, "duration_ms": 0})
+	planned := ruleengine.SimulateActions(d.Actions, event, nil)
+	steps := make([]gin.H, 0, len(planned))
+	for _, step := range planned {
+		steps = append(steps, gin.H{
+			"position": step.Position, "node_id": step.NodeID, "action_type": step.ActionType,
+			"status": step.Status, "input": step.Input, "output": step.Output, "duration_ms": 0,
+		})
 	}
 	return steps
 }

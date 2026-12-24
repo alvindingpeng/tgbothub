@@ -138,11 +138,7 @@ func (i *Instance) executeStudioCommand(msg *telebot.Message) bool {
 			return false
 		}
 		engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
-		botID := i.ID
-		engine.ExecuteActions(context.Background(), ruleengine.Rule{
-			ID: "studio:" + name, BotID: &botID, ChatID: &msg.Chat.ID, Enabled: true,
-			Trigger: ruleengine.TriggerConfig{Type: ruleengine.TriggerMessage}, Actions: cmd.Actions,
-		}, msg)
+		engine.ExecuteActions(context.Background(), i.studioRule("studio:"+name, msg.Chat.ID, cmd.Actions), msg)
 		return true
 	}
 	return false
@@ -241,9 +237,8 @@ func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
 		_, err = i.Bot.Send(&telebot.Chat{ID: chatID}, text, options)
 	}
 	if err == nil && len(menu.OnEnter) > 0 {
-		botID := i.ID
 		msg := &telebot.Message{Chat: &telebot.Chat{ID: chatID}}
-		ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), ruleengine.Rule{ID: "studio:menu:" + menu.ID, BotID: &botID, ChatID: &chatID, Enabled: true, Trigger: ruleengine.TriggerConfig{Type: ruleengine.TriggerMessage}, Actions: menu.OnEnter}, msg)
+		ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:menu:"+menu.ID, chatID, menu.OnEnter), msg)
 	}
 	return err == nil
 }
@@ -294,8 +289,7 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 				if button.Behavior.Type == "run_actions" && button.Behavior.RunActions != nil {
 					msg := *cb.Message
 					msg.Sender = cb.Sender
-					botID, chatID := i.ID, msg.Chat.ID
-					ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), ruleengine.Rule{ID: "studio:button:" + button.ID, BotID: &botID, ChatID: &chatID, Enabled: true, Trigger: ruleengine.TriggerConfig{Type: ruleengine.TriggerMessage}, Actions: button.Behavior.RunActions.Actions}, &msg)
+					ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, button.Behavior.RunActions.Actions), &msg)
 					return true
 				}
 			}

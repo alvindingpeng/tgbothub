@@ -20,8 +20,17 @@ import (
 
 type Instance struct {
 	ID       string
+	TenantID string
 	Bot      *telebot.Bot
 	Registry *skills.SkillRegistry
+}
+
+func (i *Instance) studioRule(id string, chatID int64, actions []ruleengine.Action) ruleengine.Rule {
+	botID := i.ID
+	return ruleengine.Rule{
+		ID: id, TenantID: i.TenantID, BotID: &botID, ChatID: &chatID, Enabled: true,
+		Trigger: ruleengine.TriggerConfig{Type: ruleengine.TriggerMessage}, Actions: actions,
+	}
 }
 
 func (i *Instance) Stop() { i.Bot.Stop() }

@@ -26,6 +26,7 @@ import (
 
 func main() {
 	botID := os.Getenv("TBH_BOT_ID")
+	tenantID := ""
 	encToken := os.Getenv("TBH_BOT_TOKEN_ENC")
 	dbURL := os.Getenv("TBH_DB_URL")
 	redisAddr := os.Getenv("TBH_REDIS_ADDR")
@@ -48,6 +49,9 @@ func main() {
 		log.Fatalf("❌ 数据库连接失败: %v", err)
 	}
 	defer database.Close()
+	if err := database.Pool.QueryRow(context.Background(), `SELECT tenant_id::text FROM bots WHERE id=$1`, botID).Scan(&tenantID); err != nil {
+		log.Fatalf("❌ 无法读取 bot 所属租户: %v", err)
+	}
 
 	// 3. 连接 Redis
 	if err := database.ConnectRedis(redisAddr); err != nil {
@@ -118,6 +122,7 @@ func main() {
 	// 6. 创建 Instance 并注册 handler
 	inst := &botengine.Instance{
 		ID:       botID,
+		TenantID: tenantID,
 		Bot:      tb,
 		Registry: registry,
 	}
