@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +19,7 @@ import (
 
 type CommandHandler struct {
 	registry *skills.SkillRegistry
-	engine   *botengine.Engine
+	engine   menuSyncer
 }
 
 func NewCommandHandler(registry *skills.SkillRegistry, engine *botengine.Engine) *CommandHandler {
@@ -64,6 +65,8 @@ func (h *CommandHandler) GetCommands(c *gin.Context) {
 func commandCatalog(registry *skills.SkillRegistry, botID string, chatID int64) ([]CommandSettingItem, error) {
 	// 从技能注册中心获取所有命令定义（合并管理后台的命令级文案覆盖）
 	defs := skills.ApplyCommandOverrides(context.Background(), database.Pool, registry.Definitions())
+	// Registry definitions come from a map; keep newly enabled skills in a stable menu order.
+	sort.Slice(defs, func(i, j int) bool { return defs[i].ID < defs[j].ID })
 	var result []CommandSettingItem
 
 	// 从数据库获取已保存的覆盖设置
@@ -219,14 +222,11 @@ func (h *CommandHandler) SyncCommands(c *gin.Context) {
 		Error(c, 500, "读取命令配置失败")
 		return
 	}
-	userCmds, adminCmds := legacyMenus(items)
-	if version > 0 {
-		userCmds, adminCmds = publishedMenus(config.Commands, items)
-	}
+	userCmds, adminCmds := publishedMenus(config.Commands, items)
 	resp, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{
 		ChatID: chatID, Version: version, Checksum: checksum, UserCmds: userCmds, AdminCmds: adminCmds,
 	})
-	if err != nil || resp == nil || resp.Version != version || resp.Checksum != checksum {
+	if err != nil || resp == nil || !resp.Success || resp.Version != version || resp.Checksum != checksum {
 		Error(c, 502, "菜单同步未确认")
 		return
 	}

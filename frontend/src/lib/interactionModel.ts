@@ -7,6 +7,8 @@ import type {
   CommandSetting,
 } from './types';
 
+const commandName = (name: string) => (name || '').trim().replace(/^\//, '').toLowerCase();
+
 /** 生成短 ID（用于菜单节点 / 按钮） */
 export function genId(prefix = 'm'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -22,7 +24,7 @@ export function genId(prefix = 'm'): string {
 export function commandFromBuiltin(item: CommandSetting, order: number): InteractionCommand {
   return {
     id: genId('c'),
-    name: item.command_name.replace(/^\//, ''),
+    name: commandName(item.command_name),
     enabled: true,
     order,
     description: item.description || '',
@@ -32,8 +34,7 @@ export function commandFromBuiltin(item: CommandSetting, order: number): Interac
       visibility: item.admin_only ? 'admin' : 'all',
       whitelist_user_ids: [],
       chat_types: [],
-      // 导入的命令默认不加入 Telegram 命令菜单（setMyCommands），由用户按需逐条开启。
-      in_menu: false,
+      in_menu: item.in_menu,
       visible: item.visible !== false,
     },
     params: [],
@@ -56,16 +57,15 @@ export function mergeBuiltinCommands(
   existing: InteractionCommand[],
   builtins: CommandSetting[],
 ): { commands: InteractionCommand[]; added: number } {
-  const taken = new Set(existing.map((c) => c.name));
-  const seen = new Set<string>();
+  const taken = new Set(existing.map((c) => commandName(c.name)));
   let order = existing.length;
   const appended: InteractionCommand[] = [];
 
   for (const item of builtins) {
-    const name = (item.command_name || '').replace(/^\//, '');
-    if (!name || item.skill_enabled === false || taken.has(name) || seen.has(name)) continue;
+    const name = commandName(item.command_name);
+    if (!name || item.skill_enabled === false || taken.has(name)) continue;
     // 工作台只导入本群已启用且未被管理员下架的技能命令。
-    seen.add(name);
+    taken.add(name);
     appended.push(commandFromBuiltin(item, order));
     order += 1;
   }
@@ -91,13 +91,13 @@ export function syncBuiltinMeta(
 
   const byName = new Map<string, CommandSetting>();
   for (const item of builtins) {
-    const name = (item.command_name || '').replace(/^\//, '');
+    const name = commandName(item.command_name);
     if (name && !byName.has(name)) byName.set(name, item);
   }
 
   let changed = false;
   const next = existing.map((c) => {
-    const b = byName.get(c.name);
+    const b = c.menu_only ? byName.get(commandName(c.name)) : undefined;
 
     // 纯自定义命令：没有对应的内置定义，清掉可能残留的技能标记，避免误报「技能未启用」
     if (!b) {

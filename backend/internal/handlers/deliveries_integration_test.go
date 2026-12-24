@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -186,17 +188,51 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 		}
 		recorder := &menuRecorder{}
 		ih := InteractionHandler{engine: recorder, registry: registry}
-		for index, enabled := range []bool{true, false, true} {
-			request("POST", prefix+"/toggle", fmt.Sprintf(`{"enabled":%t,"config":{"marker":%d}}`, enabled, index), 200)
+		commands := CommandHandler{engine: recorder, registry: registry}
+		router.POST("/api/bots/:id/chats/:chatId/commands/sync", middleware.AuthMiddleware(), commands.SyncCommands)
+		syncToggle := func(t *testing.T, chat string, enabled bool, index int) botengine.IPCSyncCommandsRequest {
+			t.Helper()
+			path := "/api/bots/" + bot + "/chats/" + chat
+			request("POST", path+"/skills/checkin/toggle", fmt.Sprintf(`{"enabled":%t,"config":{"marker":%d}}`, enabled, index), 200)
 			var event outbox.Event
-			check(db.QueryRow(ctx, `SELECT kind,payload FROM outbox_events WHERE kind='skill.commands.sync' ORDER BY created_at DESC LIMIT 1`).Scan(&event.Kind, &event.Payload))
+			check(db.QueryRow(ctx, `SELECT kind,payload FROM outbox_events WHERE kind='skill.commands.sync' AND payload->>'chat_id'=$1 ORDER BY created_at DESC LIMIT 1`, chat).Scan(&event.Kind, &event.Payload))
+			recorder.last = botengine.IPCSyncCommandsRequest{}
 			check(ih.HandleOutbox(ctx, event))
-			if recorder.last.Version != 3 || (enabled && (len(recorder.last.UserCmds) != 1 || len(recorder.last.AdminCmds) != 2)) || (!enabled && len(recorder.last.AdminCmds) != 0) {
-				t.Fatalf("wrong scopes: %+v", recorder.last)
+			automatic := recorder.last
+			recorder.last = botengine.IPCSyncCommandsRequest{}
+			request("POST", path+"/commands/sync", "", 200)
+			if !reflect.DeepEqual(automatic, recorder.last) {
+				t.Fatalf("outbox=%+v manual=%+v", automatic, recorder.last)
+			}
+			return automatic
+		}
+		t.Run("new chat without command settings", func(t *testing.T) {
+			for index, enabled := range []bool{true, false} {
+				got := syncToggle(t, "-124", enabled, index)
+				var users, admins []string
+				if enabled {
+					users = []string{"checkin", "checkin_me", "checkin_rank"}
+					admins = append(users, "checkin_reset")
+				}
+				if got.ChatID != -124 || got.Version != 0 || !slices.Equal(menuNames(got.UserCmds), users) || !slices.Equal(menuNames(got.AdminCmds), admins) {
+					t.Fatalf("missing new chat sync enabled=%t: %+v", enabled, got)
+				}
+			}
+		})
+		for index, enabled := range []bool{true, false, true} {
+			got := syncToggle(t, "-123", enabled, index)
+			users := []string{"sched_list", "sched_status"}
+			admins := []string{"sched_add", "sched_remove", "sched_send"}
+			if enabled {
+				users = append([]string{"checkin", "checkin_me", "checkin_rank"}, users...)
+				admins = append([]string{"checkin_reset"}, admins...)
+			}
+			if got.ChatID != -123 || got.Version != 3 || got.Checksum != "test" || !slices.Equal(menuNames(got.UserCmds), users) || !slices.Equal(menuNames(got.AdminCmds), append(users, admins...)) {
+				t.Fatalf("wrong scopes: %+v", got)
 			}
 		}
 		var marker string
-		check(db.QueryRow(ctx, `SELECT config->>'marker' FROM skill_instances WHERE skill_id='checkin'`).Scan(&marker))
+		check(db.QueryRow(ctx, `SELECT config->>'marker' FROM skill_instances WHERE skill_id='checkin' AND chat_id=-123`).Scan(&marker))
 		if marker != "0" {
 			t.Fatal("skill config was reset")
 		}

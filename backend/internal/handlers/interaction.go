@@ -315,13 +315,7 @@ func (h *InteractionHandler) HandleOutbox(ctx context.Context, event outbox.Even
 		payload.TenantID, payload.BotID, payload.ChatID).Scan(&version, &payload.Checksum, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if event.Kind == skillSyncEvent {
-			var configured bool
-			if err = database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM command_settings WHERE bot_id=$1 AND chat_id=$2)`, payload.BotID, payload.ChatID).Scan(&configured); err != nil {
-				return err
-			}
-			if configured {
-				return h.syncTelegramCommands(payload.BotID, payload.ChatID, 0, "", nil)
-			}
+			return h.syncTelegramCommands(payload.BotID, payload.ChatID, 0, "", nil)
 		}
 		return nil
 	}
@@ -394,9 +388,6 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 		return err
 	}
 	users, admins := publishedMenus(commands, items)
-	if version == 0 {
-		users, admins = legacyMenus(items)
-	}
 	result, err := h.engine.IPCSyncCommands(botID, botengine.IPCSyncCommandsRequest{ChatID: chatID, Version: version, Checksum: checksum, UserCmds: users, AdminCmds: admins})
 	if err != nil {
 		return err
@@ -411,6 +402,10 @@ func (h *InteractionHandler) syncTelegramCommands(botID string, chatID int64, ve
 }
 
 func publishedMenus(commands []json.RawMessage, items []CommandSettingItem) (users, admins []map[string]interface{}) {
+	if len(commands) == 0 {
+		return legacyMenus(items)
+	}
+	merged := make([]CommandSettingItem, 0, len(items))
 	byName := map[string]CommandSettingItem{}
 	for _, item := range items {
 		byName[item.CommandName] = item
@@ -428,21 +423,18 @@ func publishedMenus(commands []json.RawMessage, items []CommandSettingItem) (use
 				InMenu     bool   `json:"in_menu"`
 			} `json:"scope"`
 		}
-		if json.Unmarshal(raw, &cmd) != nil || !cmd.Enabled || !cmd.Scope.Visible || !cmd.Scope.InMenu {
+		err := json.Unmarshal(raw, &cmd)
+		name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/"))
+		item, found := byName[name]
+		// A disabled or private Studio entry must also shadow a same-named native command.
+		delete(byName, name)
+		if err != nil || name == "" || !cmd.Enabled || !cmd.Scope.Visible || !cmd.Scope.InMenu || cmd.Scope.Visibility == "whitelist" {
 			continue
 		}
-		name := strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/")
-		if name == "" || cmd.Scope.Visibility == "whitelist" {
+		if !cmd.MenuOnly {
+			item = CommandSettingItem{CommandName: name, SkillEnabled: true, Visible: true, InMenu: true}
+		} else if !found {
 			continue
-		}
-		if cmd.MenuOnly {
-			item, ok := byName[name]
-			if !ok || !item.SkillEnabled || !item.Visible {
-				continue
-			}
-			if item.AdminOnly {
-				cmd.Scope.Visibility = "admin"
-			}
 		}
 		description := strings.TrimSpace(cmd.Description)
 		if description == "" {
@@ -451,15 +443,16 @@ func publishedMenus(commands []json.RawMessage, items []CommandSettingItem) (use
 		if description == "" {
 			description = name
 		}
-		entry := map[string]interface{}{"command": name, "description": description}
-		if cmd.Scope.Visibility == "admin" {
-			admins = append(admins, entry)
-		} else {
-			users = append(users, entry)
+		item.Description = description
+		item.AdminOnly = item.AdminOnly || cmd.Scope.Visibility == "admin"
+		merged = append(merged, item)
+	}
+	for _, item := range items {
+		if _, missing := byName[item.CommandName]; missing {
+			merged = append(merged, item)
 		}
 	}
-	admins = append(append([]map[string]interface{}{}, users...), admins...)
-	return users, admins
+	return legacyMenus(merged)
 }
 
 func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, tenantID, botID string, chatID int64, version int) error {
