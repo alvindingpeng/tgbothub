@@ -327,7 +327,7 @@ export const restartBot = (id: string) =>
   api.post(`/bots/${id}/restart`).then((r) => r.data);
 
 export const getTwoWayInbox = (botId: string) => api.get(`/bots/${botId}/two-way-inbox`).then(r => r.data);
-export const updateTwoWayInbox = (botId: string, data: {owner_telegram_user_id:number;enabled:boolean;welcome_message:string;rate_limit_per_minute:number}) => api.put(`/bots/${botId}/two-way-inbox`, data).then(r => r.data);
+export const updateTwoWayInbox = (botId: string, data: {owner_telegram_user_id:number;operator_telegram_user_ids:number[];enabled:boolean;welcome_message:string;rate_limit_per_minute:number}) => api.put(`/bots/${botId}/two-way-inbox`, data).then(r => r.data);
 export const getTwoWayConversations = (botId: string) => api.get(`/bots/${botId}/two-way-inbox/conversations`).then(r => r.data);
 export const setTwoWayBlocked = (botId: string, userId: number, blocked: boolean) => blocked
   ? api.post(`/bots/${botId}/two-way-inbox/blocked`, {telegram_user_id:userId}).then(r => r.data)

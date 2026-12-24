@@ -30,6 +30,7 @@ type inboxConfig struct {
 	ID             string
 	TenantID       string
 	OwnerID        int64
+	OperatorIDs    []int64
 	WelcomeMessage string
 	RateLimit      int
 }
@@ -42,15 +43,18 @@ func ProcessPrivateMessage(ctx context.Context, db *pgxpool.Pool, botID string, 
 		return false, nil
 	}
 	var cfg inboxConfig
-	err := db.QueryRow(ctx, `SELECT id,tenant_id,owner_telegram_user_id,welcome_message,rate_limit_per_minute FROM two_way_inboxes WHERE bot_id=$1 AND enabled=TRUE`, botID).
-		Scan(&cfg.ID, &cfg.TenantID, &cfg.OwnerID, &cfg.WelcomeMessage, &cfg.RateLimit)
+	err := db.QueryRow(ctx, `SELECT id,tenant_id,owner_telegram_user_id,
+		COALESCE(NULLIF(operator_telegram_user_ids, ARRAY[]::BIGINT[]), ARRAY[owner_telegram_user_id]),
+		welcome_message,rate_limit_per_minute FROM two_way_inboxes WHERE bot_id=$1 AND enabled=TRUE`, botID).
+		Scan(&cfg.ID, &cfg.TenantID, &cfg.OwnerID, &cfg.OperatorIDs, &cfg.WelcomeMessage, &cfg.RateLimit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return true, err
 	}
-	if msg.Sender.ID == cfg.OwnerID {
+	cfg.OperatorIDs = NormalizeOperatorIDs(cfg.OperatorIDs, cfg.OwnerID)
+	if isOperator(cfg.OperatorIDs, cfg.OwnerID, msg.Sender.ID) {
 		return true, enqueueOperatorReply(ctx, db, botID, cfg, msg)
 	}
 	return true, enqueueCustomerMessage(ctx, db, botID, bot, cfg, msg)
@@ -80,13 +84,43 @@ func enqueueCustomerMessage(ctx context.Context, db *pgxpool.Pool, botID string,
 	defer tx.Rollback(ctx)
 	displayName := strings.TrimSpace(msg.Sender.FirstName + " " + msg.Sender.LastName)
 	var conversationID string
-	var created bool
-	err = tx.QueryRow(ctx, `INSERT INTO two_way_conversations(tenant_id,inbox_id,bot_id,telegram_user_id,telegram_chat_id,username,display_name)
-		VALUES($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT(inbox_id,telegram_user_id) DO UPDATE SET telegram_chat_id=$5,username=$6,display_name=$7,status='open',last_message_at=NOW(),updated_at=NOW()
-		RETURNING id,(xmax=0)`, cfg.TenantID, cfg.ID, botID, msg.Sender.ID, msg.Chat.ID, msg.Sender.Username, displayName).Scan(&conversationID, &created)
-	if err != nil {
+	operatorID := int64(0)
+	created := false
+	// Serialize new conversations on the inbox row so the round-robin cursor and
+	// the sticky assignment are selected exactly once under concurrent messages.
+	var lockedInboxID string
+	if err = tx.QueryRow(ctx, `SELECT id FROM two_way_inboxes WHERE id=$1 FOR UPDATE`, cfg.ID).Scan(&lockedInboxID); err != nil {
 		return err
+	}
+	err = tx.QueryRow(ctx, `SELECT id,COALESCE(assigned_operator_telegram_user_id,$3) FROM two_way_conversations
+		WHERE inbox_id=$1 AND telegram_user_id=$2 FOR UPDATE`, cfg.ID, msg.Sender.ID, cfg.OwnerID).Scan(&conversationID, &operatorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var cursor int64
+		var operatorIDs []int64
+		var ownerID int64
+		if err = tx.QueryRow(ctx, `UPDATE two_way_inboxes SET operator_cursor=operator_cursor+1 WHERE id=$1
+			RETURNING operator_cursor-1,COALESCE(NULLIF(operator_telegram_user_ids, ARRAY[]::BIGINT[]), ARRAY[owner_telegram_user_id]),owner_telegram_user_id`, cfg.ID).Scan(&cursor, &operatorIDs, &ownerID); err != nil {
+			return err
+		}
+		operatorID = nextOperator(NormalizeOperatorIDs(operatorIDs, ownerID), cursor, ownerID)
+		err = tx.QueryRow(ctx, `INSERT INTO two_way_conversations(tenant_id,inbox_id,bot_id,telegram_user_id,telegram_chat_id,username,display_name,assigned_operator_telegram_user_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, cfg.TenantID, cfg.ID, botID, msg.Sender.ID, msg.Chat.ID, msg.Sender.Username, displayName, operatorID).Scan(&conversationID)
+		if err != nil {
+			return err
+		}
+		created = true
+	} else if err != nil {
+		return err
+	} else {
+		if operatorID == 0 {
+			operatorID = cfg.OwnerID
+			if _, err = tx.Exec(ctx, `UPDATE two_way_conversations SET assigned_operator_telegram_user_id=$2 WHERE id=$1`, conversationID, operatorID); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(ctx, `UPDATE two_way_conversations SET telegram_chat_id=$2,username=$3,display_name=$4,status='open',last_message_at=NOW(),updated_at=NOW() WHERE id=$1`, conversationID, msg.Chat.ID, msg.Sender.Username, displayName); err != nil {
+			return err
+		}
 	}
 	var linkID string
 	err = tx.QueryRow(ctx, `INSERT INTO two_way_message_links(tenant_id,conversation_id,bot_id,direction,source_chat_id,source_message_id)
@@ -98,7 +132,7 @@ func enqueueCustomerMessage(ctx context.Context, db *pgxpool.Pool, botID string,
 	if err != nil {
 		return err
 	}
-	payload, _ := json.Marshal(CopyTask{LinkID: linkID, Direction: "customer_to_operator", FromChatID: msg.Chat.ID, MessageID: msg.ID, ToChatID: cfg.OwnerID, TelegramUserID: msg.Sender.ID, DisplayName: displayName})
+	payload, _ := json.Marshal(CopyTask{LinkID: linkID, Direction: "customer_to_operator", FromChatID: msg.Chat.ID, MessageID: msg.ID, ToChatID: operatorID, TelegramUserID: msg.Sender.ID, DisplayName: displayName})
 	if err = taskqueue.EnqueueTx(ctx, tx, botID, TaskKind, payload); err != nil {
 		return err
 	}
@@ -111,6 +145,40 @@ func enqueueCustomerMessage(ctx context.Context, db *pgxpool.Pool, botID string,
 	return nil
 }
 
+func isOperator(operatorIDs []int64, ownerID, candidate int64) bool {
+	if candidate == ownerID {
+		return true
+	}
+	for _, operatorID := range operatorIDs {
+		if candidate == operatorID {
+			return true
+		}
+	}
+	return false
+}
+
+func NormalizeOperatorIDs(operatorIDs []int64, ownerID int64) []int64 {
+	if ownerID <= 0 {
+		return nil
+	}
+	result := []int64{ownerID}
+	seen := map[int64]bool{ownerID: true}
+	for _, operatorID := range operatorIDs {
+		if operatorID > 0 && !seen[operatorID] {
+			result = append(result, operatorID)
+			seen[operatorID] = true
+		}
+	}
+	return result
+}
+
+func nextOperator(operatorIDs []int64, offset, fallback int64) int64 {
+	if len(operatorIDs) == 0 {
+		return fallback
+	}
+	return operatorIDs[offset%int64(len(operatorIDs))]
+}
+
 func enqueueOperatorReply(ctx context.Context, db *pgxpool.Pool, botID string, cfg inboxConfig, msg *telebot.Message) error {
 	if msg.ReplyTo == nil {
 		return nil
@@ -118,7 +186,7 @@ func enqueueOperatorReply(ctx context.Context, db *pgxpool.Pool, botID string, c
 	var conversationID string
 	var customerChatID, customerID int64
 	err := db.QueryRow(ctx, `SELECT c.id,c.telegram_chat_id,c.telegram_user_id FROM two_way_message_links l JOIN two_way_conversations c ON c.id=l.conversation_id
-		WHERE l.bot_id=$1 AND l.direction='customer_to_operator' AND l.target_chat_id=$2 AND l.target_message_id=$3`, botID, msg.Chat.ID, msg.ReplyTo.ID).
+		WHERE l.bot_id=$1 AND l.direction='customer_to_operator' AND l.target_chat_id=$2 AND l.target_message_id=$3 AND c.assigned_operator_telegram_user_id=$4`, botID, msg.Chat.ID, msg.ReplyTo.ID, msg.Sender.ID).
 		Scan(&conversationID, &customerChatID, &customerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
