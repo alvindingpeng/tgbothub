@@ -19,6 +19,7 @@ install -m 0755 "$artifact_dir/server" "$release/opt/server"
 install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
 cp -a "$artifact_dir/migrations" "$release/opt/"
 cp -a "$artifact_dir/frontend/." "$release/www/"
+install -d -o telegrambothub -g telegrambothub "$release/www/.next/cache"
 printf '%s\n' "$version" > "$release/VERSION"
 printf 'version=%s\nrelease=%s\n' "$version" "$release_id" > "$release/RELEASE"
 if [ ! -d "$release/www/node_modules" ]; then
