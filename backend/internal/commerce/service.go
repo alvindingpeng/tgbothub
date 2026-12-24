@@ -34,7 +34,22 @@ type Order struct {
 	CreatedAt                                                              time.Time
 }
 
+// Lock orders before inventory, in the same order as payment fulfillment.
+func (s Service) ReleaseReservations(ctx context.Context, botID string, chatID int64) error {
+	_, err := s.DB.Exec(ctx, `WITH released AS (
+		UPDATE commerce_orders SET status='expired',delivery_status='pending',updated_at=NOW()
+		WHERE bot_id=$1 AND chat_id=$2 AND status='pending'
+			AND expires_at<=NOW() RETURNING id
+	)
+	UPDATE commerce_inventory_items SET status='available',order_id=NULL
+	WHERE status='reserved' AND order_id IN (SELECT id FROM released)`, botID, chatID)
+	return err
+}
+
 func (s Service) Products(ctx context.Context, botID string, chatID int64) ([]Product, error) {
+	if err := s.ReleaseReservations(ctx, botID, chatID); err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.Query(ctx, `SELECT p.id,COALESCE(c.name,''),p.name,p.description,p.price::float8,p.currency,
 		COUNT(i.id) FILTER (WHERE i.status='available') FROM commerce_products p
 		JOIN commerce_stores st ON st.id=p.store_id
@@ -57,6 +72,9 @@ func (s Service) Products(ctx context.Context, botID string, chatID int64) ([]Pr
 }
 
 func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegramUserID int64, username, productID string) (Order, error) {
+	if err := s.ReleaseReservations(ctx, botID, chatID); err != nil {
+		return Order{}, err
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		return Order{}, err
@@ -67,37 +85,54 @@ func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegram
 	var limit int
 	err = tx.QueryRow(ctx, `SELECT p.tenant_id,p.store_id,p.name,p.price::float8,p.currency,p.per_user_limit
 		FROM commerce_products p JOIN commerce_stores s ON s.id=p.store_id
-		WHERE p.id=$1 AND s.bot_id=$2 AND s.chat_id=$3 AND s.enabled AND p.status='published' FOR UPDATE`, productID, botID, chatID).
+		WHERE p.id=$1 AND s.bot_id=$2 AND s.chat_id=$3 AND s.enabled AND p.status='published' FOR UPDATE OF p`, productID, botID, chatID).
 		Scan(&tenantID, &storeID, &o.ProductName, &o.Amount, &o.Currency, &limit)
 	if err != nil {
 		return Order{}, fmt.Errorf("商品不存在或未上架")
 	}
-	var stock int
-	if err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM commerce_inventory_items WHERE tenant_id=$1 AND product_id=$2 AND status='available'`, tenantID, productID).Scan(&stock); err != nil || stock == 0 {
-		return Order{}, fmt.Errorf("商品库存不足")
-	}
 	if limit > 0 {
 		var bought int
-		_ = tx.QueryRow(ctx, `SELECT COUNT(*) FROM commerce_orders WHERE tenant_id=$1 AND product_id=$2 AND telegram_user_id=$3 AND status IN ('paid','completed')`, tenantID, productID, telegramUserID).Scan(&bought)
+		if err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM commerce_orders WHERE tenant_id=$1 AND product_id=$2 AND telegram_user_id=$3 AND status IN ('pending','paid_pending_stock','paid','completed')`, tenantID, productID, telegramUserID).Scan(&bought); err != nil {
+			return Order{}, err
+		}
 		if bought >= limit {
 			return Order{}, fmt.Errorf("已达到限购数量")
 		}
 	}
+	var inventoryID string
+	err = tx.QueryRow(ctx, `SELECT id FROM commerce_inventory_items WHERE tenant_id=$1 AND product_id=$2 AND status='available'
+		ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`, tenantID, productID).Scan(&inventoryID)
+	if err == pgx.ErrNoRows {
+		return Order{}, fmt.Errorf("商品库存不足")
+	}
+	if err != nil {
+		return Order{}, err
+	}
 	o.ID = uuid.NewString()
 	o.Number = "TBH-" + time.Now().UTC().Format("20060102") + "-" + strings.ToUpper(strings.ReplaceAll(o.ID[:8], "-", ""))
 	o.Status = "pending"
-	o.DeliveryStatus = "pending"
+	o.DeliveryStatus = "reserved"
 	o.CreatedAt = time.Now()
-	_, err = tx.Exec(ctx, `INSERT INTO commerce_orders(id,order_number,tenant_id,store_id,product_id,bot_id,chat_id,telegram_user_id,telegram_username,product_name,amount,currency)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, o.ID, o.Number, tenantID, storeID, productID, botID, chatID, telegramUserID, username, o.ProductName, o.Amount, o.Currency)
+	_, err = tx.Exec(ctx, `INSERT INTO commerce_orders(id,order_number,tenant_id,store_id,product_id,bot_id,chat_id,telegram_user_id,telegram_username,product_name,amount,currency,delivery_status)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'reserved')`, o.ID, o.Number, tenantID, storeID, productID, botID, chatID, telegramUserID, username, o.ProductName, o.Amount, o.Currency)
 	if err != nil {
 		return Order{}, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE commerce_inventory_items SET status='reserved',order_id=$2 WHERE id=$1 AND status='available'`, inventoryID, o.ID)
+	if err != nil {
+		return Order{}, err
+	}
+	if tag.RowsAffected() != 1 {
+		return Order{}, fmt.Errorf("商品库存预留失败")
 	}
 	return o, tx.Commit(ctx)
 }
 
 func (s Service) SetCheckout(ctx context.Context, orderID, sessionID, url string) error {
-	_, err := s.DB.Exec(ctx, `UPDATE commerce_orders SET provider_session_id=$2,checkout_url=$3,updated_at=NOW() WHERE id=$1 AND status='pending'`, orderID, sessionID, url)
+	tag, err := s.DB.Exec(ctx, `UPDATE commerce_orders SET provider_session_id=$2,checkout_url=$3,updated_at=NOW() WHERE id=$1 AND status='pending' AND expires_at>NOW()`, orderID, sessionID, url)
+	if err == nil && tag.RowsAffected() != 1 {
+		return fmt.Errorf("订单已失效")
+	}
 	return err
 }
 
@@ -129,7 +164,12 @@ func (s Service) CreateStripeCheckout(ctx context.Context, order Order) (string,
 	form.Set("line_items[0][price_data][currency]", strings.ToLower(order.Currency))
 	form.Set("line_items[0][price_data][unit_amount]", strconv.FormatInt(int64(order.Amount*100+0.5), 10))
 	form.Set("line_items[0][price_data][product_data][name]", order.ProductName)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.stripe.com/v1/checkout/sessions", strings.NewReader(form.Encode()))
+	ctx, cancelRequest := context.WithTimeout(ctx, 15*time.Second)
+	defer cancelRequest()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.stripe.com/v1/checkout/sessions", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := http.DefaultClient.Do(req)
@@ -153,30 +193,33 @@ func (s Service) MarkPaid(ctx context.Context, orderID, channel, transactionID s
 		return "", err
 	}
 	defer tx.Rollback(ctx)
-	var tenantID, productID, status string
+	var tenantID, productID, status, orderCurrency string
 	var expected int64
-	err = tx.QueryRow(ctx, `SELECT tenant_id,product_id,status,ROUND(amount*100)::bigint FROM commerce_orders WHERE id=$1 AND channel=$2 FOR UPDATE`, orderID, channel).Scan(&tenantID, &productID, &status, &expected)
+	err = tx.QueryRow(ctx, `SELECT tenant_id,product_id,status,currency,ROUND(amount*100)::bigint FROM commerce_orders WHERE id=$1 AND channel=$2 FOR UPDATE`, orderID, channel).Scan(&tenantID, &productID, &status, &orderCurrency, &expected)
 	if err != nil {
 		return "", fmt.Errorf("商城订单不存在")
 	}
 	if status == "completed" || status == "paid" {
 		return "", tx.Commit(ctx)
 	}
-	if status != "pending" && status != "paid_pending_stock" {
+	if status != "pending" && status != "expired" && status != "paid_pending_stock" {
 		return "", fmt.Errorf("商城订单状态不可支付")
 	}
 	if expected != amountCents {
 		return "", fmt.Errorf("商城订单金额不匹配")
 	}
-	var orderCurrency string
-	_ = tx.QueryRow(ctx, `SELECT currency FROM commerce_orders WHERE id=$1`, orderID).Scan(&orderCurrency)
 	if !strings.EqualFold(orderCurrency, currency) {
 		return "", fmt.Errorf("商城订单币种不匹配")
 	}
 	var inventoryID string
-	err = tx.QueryRow(ctx, `SELECT id FROM commerce_inventory_items WHERE tenant_id=$1 AND product_id=$2 AND status='available' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`, tenantID, productID).Scan(&inventoryID)
+	err = tx.QueryRow(ctx, `SELECT id FROM commerce_inventory_items WHERE order_id=$1 AND tenant_id=$2 AND product_id=$3 AND status='reserved' FOR UPDATE`, orderID, tenantID, productID).Scan(&inventoryID)
 	if err == pgx.ErrNoRows {
-		_, _ = tx.Exec(ctx, `UPDATE commerce_orders SET status='paid_pending_stock',paid_at=NOW(),provider_transaction_id=NULLIF($2,''),updated_at=NOW() WHERE id=$1`, orderID, transactionID)
+		err = tx.QueryRow(ctx, `SELECT id FROM commerce_inventory_items WHERE tenant_id=$1 AND product_id=$2 AND status='available' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`, tenantID, productID).Scan(&inventoryID)
+	}
+	if err == pgx.ErrNoRows {
+		if _, err = tx.Exec(ctx, `UPDATE commerce_orders SET status='paid_pending_stock',delivery_status='pending',paid_at=COALESCE(paid_at,NOW()),provider_transaction_id=NULLIF($2,''),updated_at=NOW() WHERE id=$1`, orderID, transactionID); err != nil {
+			return "", err
+		}
 		return "", tx.Commit(ctx)
 	}
 	if err != nil {
@@ -204,7 +247,10 @@ func (s Service) MarkPaid(ctx context.Context, orderID, channel, transactionID s
 }
 
 func (s Service) Orders(ctx context.Context, botID string, telegramUserID int64) ([]Order, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id,order_number,product_name,amount::float8,currency,status,delivery_status,COALESCE(checkout_url,''),created_at FROM commerce_orders WHERE bot_id=$1 AND telegram_user_id=$2 ORDER BY created_at DESC LIMIT 10`, botID, telegramUserID)
+	rows, err := s.DB.Query(ctx, `SELECT id,order_number,product_name,amount::float8,currency,
+		CASE WHEN status='pending' AND expires_at<=NOW() THEN 'expired' ELSE status END,
+		CASE WHEN status='pending' AND expires_at<=NOW() THEN 'pending' ELSE delivery_status END,
+		COALESCE(checkout_url,''),created_at FROM commerce_orders WHERE bot_id=$1 AND telegram_user_id=$2 ORDER BY created_at DESC LIMIT 10`, botID, telegramUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,29 +274,35 @@ func (s Service) PickupCode(ctx context.Context, botID, orderID string, telegram
 	return middleware.DecryptToken(cipher)
 }
 
-func (s Service) Redeem(ctx context.Context, botID string, telegramUserID int64, code string) (string, error) {
+func (s Service) Redeem(ctx context.Context, botID string, telegramUserID int64, code string, deliver func(string) error) error {
+	if deliver == nil {
+		return fmt.Errorf("提货回复不可用")
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer tx.Rollback(ctx)
 	var pickupID, orderID, cipher string
-	err = tx.QueryRow(ctx, `SELECT pc.id,o.id,i.secret_ciphertext FROM commerce_pickup_codes pc JOIN commerce_orders o ON o.id=pc.order_id JOIN commerce_inventory_items i ON i.order_id=o.id WHERE pc.code_hash=$1 AND o.bot_id=$2 AND o.telegram_user_id=$3 AND pc.claimed_at IS NULL AND pc.expires_at>NOW() FOR UPDATE`, hashCode(code), botID, telegramUserID).Scan(&pickupID, &orderID, &cipher)
+	err = tx.QueryRow(ctx, `SELECT pc.id,o.id,i.secret_ciphertext FROM commerce_pickup_codes pc JOIN commerce_orders o ON o.id=pc.order_id JOIN commerce_inventory_items i ON i.order_id=o.id WHERE pc.code_hash=$1 AND o.bot_id=$2 AND o.telegram_user_id=$3 AND pc.claimed_at IS NULL AND pc.expires_at>NOW() AND o.status='completed' AND i.status='delivered' FOR UPDATE OF pc`, hashCode(code), botID, telegramUserID).Scan(&pickupID, &orderID, &cipher)
 	if err != nil {
-		return "", fmt.Errorf("提货码无效、已使用或已过期")
+		return fmt.Errorf("提货码无效、已使用或已过期")
 	}
 	secret, err := middleware.DecryptToken(cipher)
 	if err != nil {
-		return "", err
+		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE commerce_pickup_codes SET claimed_at=NOW() WHERE id=$1`, pickupID)
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE commerce_orders SET delivery_status='claimed',updated_at=NOW() WHERE id=$1`, orderID)
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	return secret, tx.Commit(ctx)
+	if err = deliver(secret); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func hashCode(code string) string {

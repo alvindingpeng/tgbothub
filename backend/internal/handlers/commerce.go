@@ -121,6 +121,10 @@ func (h *CommerceHandler) Products(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if err := h.service.ReleaseReservations(c.Request.Context(), botID, chatID); err != nil {
+		Error(c, 500, "刷新库存失败")
+		return
+	}
 	rows, err := database.Pool.Query(c, `SELECT p.id,p.name,p.description,p.price::float8,p.currency,p.status,p.per_user_limit,p.category_id,COALESCE(cat.name,''),COUNT(i.id) FILTER(WHERE i.status='available') FROM commerce_products p JOIN commerce_stores s ON s.id=p.store_id LEFT JOIN commerce_categories cat ON cat.id=p.category_id LEFT JOIN commerce_inventory_items i ON i.product_id=p.id WHERE s.tenant_id=$1 AND s.bot_id=$2 AND s.chat_id=$3 GROUP BY p.id,cat.name ORDER BY p.created_at DESC`, middleware.GetTenantID(c), botID, chatID)
 	if err != nil {
 		Error(c, 500, "查询商品失败")

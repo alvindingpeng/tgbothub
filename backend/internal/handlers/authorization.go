@@ -54,7 +54,10 @@ func requireWorkspaceOwner(c *gin.Context) bool {
 }
 
 func AuthorizeBot(c *gin.Context, userID, botID string) bool {
-	_ = userID // retained for call-site compatibility
+	return authorizeBot(c, botID, PermissionOperate)
+}
+
+func authorizeBot(c *gin.Context, botID, permission string) bool {
 	var tenantID string
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT tenant_id FROM bots WHERE id = $1`, botID).Scan(&tenantID)
@@ -62,11 +65,11 @@ func AuthorizeBot(c *gin.Context, userID, botID string) bool {
 		Error(c, http.StatusNotFound, "Bot 不存在")
 		return false
 	}
-	if tenantID != middleware.GetTenantID(c) || !AuthorizeWorkspace(c, PermissionOperate) {
+	if tenantID != middleware.GetTenantID(c) {
 		Error(c, http.StatusForbidden, "无权操作")
 		return false
 	}
-	return true
+	return AuthorizeWorkspace(c, permission)
 }
 
 func AuthorizeChat(c *gin.Context, userID, botID string, chatID int64) bool {

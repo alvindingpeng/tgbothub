@@ -108,6 +108,9 @@ func (s *Commerce) orders(c telebot.Context) error {
 	b.WriteString("📦 我的订单\n")
 	for _, o := range orders {
 		fmt.Fprintf(&b, "\n%s\n%s · %.2f %s\n状态：%s / %s\n", o.Number, o.ProductName, o.Amount, o.Currency, o.Status, o.DeliveryStatus)
+		if o.Status == "pending" && o.CheckoutURL != "" {
+			fmt.Fprintf(&b, "支付链接：%s\n", o.CheckoutURL)
+		}
 		if o.Status == "completed" {
 			if code, e := svc.PickupCode(context.Background(), ctx.BotID, o.ID, c.Message().Sender.ID); e == nil {
 				fmt.Fprintf(&b, "提货码：%s\n请私聊机器人发送 /redeem %s\n", code, code)
@@ -128,9 +131,13 @@ func (s *Commerce) redeem(c telebot.Context) error {
 	if len(parts) != 2 {
 		return c.Reply("用法：/redeem <提货码>")
 	}
-	secret, err := svc.Redeem(context.Background(), ctx.BotID, c.Message().Sender.ID, parts[1])
-	if err != nil {
-		return c.Reply("⚠️ " + err.Error())
+	attempted := false
+	err := svc.Redeem(context.Background(), ctx.BotID, c.Message().Sender.ID, parts[1], func(secret string) error {
+		attempted = true
+		return c.Reply("✅ 提取成功\n\n商品内容：\n" + secret + "\n\n该提货码已失效，请立即妥善保存。")
+	})
+	if err != nil && !attempted {
+		return c.Reply("⚠️ 提货码无效、已使用、已过期或服务暂不可用。")
 	}
-	return c.Reply("✅ 提取成功\n\n商品内容：\n" + secret + "\n\n该提货码已失效，请立即妥善保存。")
+	return err
 }

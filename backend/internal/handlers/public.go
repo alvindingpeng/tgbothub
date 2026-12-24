@@ -23,13 +23,13 @@ func NewPublicAPIHandler(registry *skills.SkillRegistry) *PublicAPIHandler {
 }
 
 func (h *PublicAPIHandler) ListBots(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT id, user_id, username, first_name, status, created_at, updated_at
+		`SELECT id, user_id, COALESCE(username,''), COALESCE(first_name,''), status, created_at, updated_at
 		 FROM bots
 		 WHERE tenant_id = $1
-		 ORDER BY created_at DESC`, userID)
+		 ORDER BY created_at DESC`, tenantID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
 		return
@@ -51,15 +51,14 @@ func (h *PublicAPIHandler) ListBots(c *gin.Context) {
 }
 
 func (h *PublicAPIHandler) ListBotChats(c *gin.Context) {
-	userID := middleware.GetUserID(c)
 	botID := c.Param("id")
 
-	if !AuthorizeBot(c, userID, botID) {
+	if !authorizeBot(c, botID, PermissionView) {
 		return
 	}
 
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT id, bot_id, title, type, member_count, created_at
+		`SELECT id, bot_id, COALESCE(title,''), COALESCE(type,''), COALESCE(member_count,0), created_at
 		 FROM chats WHERE bot_id = $1 ORDER BY created_at DESC`, botID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
@@ -87,13 +86,13 @@ func (h *PublicAPIHandler) ListSkills(c *gin.Context) {
 
 // ListGroups R7 开放 API：列出租户全部群组（跨 bot，scope: read:groups）。
 func (h *PublicAPIHandler) ListGroups(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT c.id, c.bot_id, c.title, c.type, c.member_count, c.created_at
+		`SELECT c.id, c.bot_id, COALESCE(c.title,''), COALESCE(c.type,''), COALESCE(c.member_count,0), c.created_at
 		 FROM chats c JOIN bots b ON b.id = c.bot_id
 		 WHERE b.tenant_id = $1
-		 ORDER BY c.created_at DESC`, userID)
+		 ORDER BY c.created_at DESC`, tenantID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
 		return
@@ -117,7 +116,7 @@ func (h *PublicAPIHandler) ListGroups(c *gin.Context) {
 // SendMessage R7 开放 API：通过指定 bot 向群组发送文本消息（scope: write:messages）。
 // server 进程不持有 bot 长轮询实例，因此解密 token 后直调 Telegram Bot API。
 func (h *PublicAPIHandler) SendMessage(c *gin.Context) {
-	userID := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	var req struct {
 		BotID     string `json:"bot_id" binding:"required"`
@@ -139,7 +138,7 @@ func (h *PublicAPIHandler) SendMessage(c *gin.Context) {
 	}
 
 	// 归属校验：bot 必须属于该 API Key 的租户
-	if !AuthorizeBot(c, userID, req.BotID) {
+	if !AuthorizeBot(c, tenantID, req.BotID) {
 		return
 	}
 	// 群归属校验：chat 必须属于该 bot

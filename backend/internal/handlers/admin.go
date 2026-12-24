@@ -131,13 +131,10 @@ func (h *AdminHandler) GetAllBots(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT b.id, COALESCE(b.username, ''), COALESCE(b.first_name, ''),
 		        b.status, b.created_at, u.email, COALESCE(NULLIF(u.name, ''), u.email),
-		        COUNT(DISTINCT ch.id) AS chat_count,
-		        COUNT(ml.id) FILTER (WHERE ml.created_at > NOW() - INTERVAL '24 hours') AS msg_count
+		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
 		 FROM bots b
 		 JOIN users u ON b.user_id = u.id
-		 LEFT JOIN chats ch ON ch.bot_id = b.id
-		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
-		 GROUP BY b.id, u.id
+		 `+botStatsJoins+`
 		 ORDER BY b.created_at DESC`)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")

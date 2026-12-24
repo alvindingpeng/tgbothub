@@ -275,7 +275,12 @@ func APIKeyAuthMiddleware(requiredPermission string) gin.HandlerFunc {
 
 		c.Set("api_key_id", claims.ID)
 		c.Set("api_permissions", claims.Permissions)
-		c.Set("user_id", claims.TenantID)
+		c.Set("tenant_id", claims.TenantID)
+		role := "viewer"
+		if requiredPermission == "write:rules" || requiredPermission == "write:messages" || requiredPermission == "write:subscriptions" {
+			role = "operator"
+		}
+		c.Set("workspace_role", role)
 		c.Next()
 	}
 }

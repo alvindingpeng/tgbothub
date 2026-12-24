@@ -134,14 +134,10 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 	userID := middleware.GetTenantID(c)
 
 	rows, err := database.Pool.Query(context.Background(),
-		`SELECT b.id, b.username, b.first_name, b.status,
-		        COUNT(DISTINCT ch.id) as chat_count,
-		        COUNT(ml.id) FILTER (WHERE ml.created_at > NOW() - INTERVAL '24 hours') as msg_count
-		 FROM bots b
-		 LEFT JOIN chats ch ON ch.bot_id = b.id
-		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
+		`SELECT b.id, COALESCE(b.username,''), COALESCE(b.first_name,''), b.status,
+		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
+		 FROM bots b `+botStatsJoins+`
 		 WHERE b.tenant_id = $1
-		 GROUP BY b.id
 		 ORDER BY b.created_at DESC`, userID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "查询失败")
@@ -165,7 +161,7 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.ChatCount, &b.MsgCount); err != nil {
 			continue
 		}
-		b.Online = h.engine.IsOnline(b.ID)
+		b.Online = h.engine != nil && h.engine.IsOnline(b.ID)
 		bots = append(bots, b)
 	}
 

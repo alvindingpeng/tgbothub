@@ -26,6 +26,18 @@ func NewBotHandler(engine *botengine.Engine) *BotHandler {
 	return &BotHandler{engine: engine}
 }
 
+const botStatsJoins = `LEFT JOIN (SELECT bot_id, COUNT(*) AS chat_count FROM chats GROUP BY bot_id) ch ON ch.bot_id = b.id
+	LEFT JOIN (
+		SELECT bot_id, COUNT(*) AS msg_count FROM message_logs
+		WHERE created_at > NOW() - INTERVAL '24 hours' GROUP BY bot_id
+	) ml ON ml.bot_id = b.id`
+
+const botListStatsQuery = `SELECT b.id, b.user_id, COALESCE(b.username,''), COALESCE(b.first_name,''), b.status, b.created_at, b.updated_at,
+	COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
+	FROM bots b ` + botStatsJoins + `
+	WHERE b.tenant_id = $1
+	ORDER BY b.created_at DESC`
+
 // List 获取当前用户的 bot 列表
 func (h *BotHandler) List(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
@@ -33,16 +45,7 @@ func (h *BotHandler) List(c *gin.Context) {
 		return
 	}
 
-	rows, err := database.Pool.Query(context.Background(),
-		`SELECT b.id, b.user_id, b.username, b.first_name, b.status, b.created_at, b.updated_at,
-		        COUNT(DISTINCT ch.id) as chat_count,
-		        COUNT(ml.id) FILTER (WHERE ml.created_at > NOW() - INTERVAL '24 hours') as msg_count
-		 FROM bots b
-		 LEFT JOIN chats ch ON ch.bot_id = b.id
-		 LEFT JOIN message_logs ml ON ml.bot_id = b.id
-		 WHERE b.tenant_id = $1
-		 GROUP BY b.id
-		 ORDER BY b.created_at DESC`, tenantID)
+	rows, err := database.Pool.Query(context.Background(), botListStatsQuery, tenantID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询失败: " + err.Error()})
 		return
@@ -56,7 +59,7 @@ func (h *BotHandler) List(c *gin.Context) {
 			&b.CreatedAt, &b.UpdatedAt, &b.ChatCount, &b.MsgCount); err != nil {
 			continue
 		}
-		b.Online = h.engine.IsOnline(b.ID)
+		b.Online = h.engine != nil && h.engine.IsOnline(b.ID)
 		bots = append(bots, b)
 	}
 
