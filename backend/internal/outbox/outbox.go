@@ -58,7 +58,8 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool, handler Handler) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status='pending',locked_at=NULL,locked_by=NULL
+	_, _ = tx.Exec(ctx, `UPDATE outbox_events SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+		locked_at=NULL,locked_by=NULL
 		WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
 	var event Event
 	err = tx.QueryRow(ctx, `SELECT id,kind,payload,attempts+1,max_attempts FROM outbox_events

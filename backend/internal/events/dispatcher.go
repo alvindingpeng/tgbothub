@@ -158,7 +158,8 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	_, _ = tx.Exec(ctx, `UPDATE webhook_deliveries SET status='pending',locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
+	_, _ = tx.Exec(ctx, `UPDATE webhook_deliveries SET status=CASE WHEN attempts>=max_attempts THEN 'dead' ELSE 'pending' END,
+		locked_at=NULL WHERE status='running' AND locked_at<NOW()-INTERVAL '2 minutes'`)
 	var id string
 	var attempts, maxAttempts int
 	var leaseToken int64
@@ -171,7 +172,7 @@ func deliverOne(ctx context.Context, db *pgxpool.Pool) {
 	if err != nil {
 		return
 	}
-	if err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,lease_token=lease_token+1,locked_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING attempts,lease_token`, id).Scan(&attempts, &leaseToken); err != nil {
+	if err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='running',attempts=attempts+1,lease_token = lease_token + 1,locked_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING attempts,lease_token`, id).Scan(&attempts, &leaseToken); err != nil {
 		return
 	}
 	if tx.Commit(ctx) != nil {

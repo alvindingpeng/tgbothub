@@ -124,3 +124,26 @@ func TestStaleDeliveryCannotOverwriteCurrentLease(t *testing.T) {
 		t.Fatalf("stale worker overwrote current lease: status=%q last_error=%q", status, lastError)
 	}
 }
+
+func TestExpiredDeliveryAtAttemptLimitIsDeadLettered(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload,status,attempts,max_attempts,locked_at)
+		VALUES($1,'test','expired-at-limit','{}','running',2,2,NOW()-INTERVAL '3 minutes')`, uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	deliverOne(ctx, pool, func(context.Context, Event) error {
+		calls.Add(1)
+		return nil
+	})
+	var status string
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT status,attempts FROM outbox_events WHERE idempotency_key='expired-at-limit'`).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "dead" || attempts != 2 || calls.Load() != 0 {
+		t.Fatalf("expired final attempt was retried: status=%q attempts=%d handler_calls=%d", status, attempts, calls.Load())
+	}
+}

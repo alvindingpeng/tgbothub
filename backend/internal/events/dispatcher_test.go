@@ -117,4 +117,15 @@ func TestWebhookDeliveryFencingAndRetryLimit(t *testing.T) {
 	if status != "dead" || attempts != 2 {
 		t.Fatalf("retry limit not enforced: status=%q attempts=%d", status, attempts)
 	}
+	if _, err := db.Exec(ctx, `UPDATE webhook_deliveries SET status='running',locked_at=NOW()-INTERVAL '3 minutes',lease_token = lease_token + 1 WHERE id=$1`, deliveryID); err != nil {
+		t.Fatal(err)
+	}
+	requestsBeforeRecovery := requests.Load()
+	deliverOne(ctx, db)
+	if err := db.QueryRow(ctx, `SELECT status,attempts FROM webhook_deliveries WHERE id=$1`, deliveryID).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "dead" || attempts != 2 || requests.Load() != requestsBeforeRecovery {
+		t.Fatalf("expired final attempt was retried: status=%q attempts=%d requests=%d before=%d", status, attempts, requests.Load(), requestsBeforeRecovery)
+	}
 }
