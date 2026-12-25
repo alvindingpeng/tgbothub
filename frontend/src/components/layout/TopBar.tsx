@@ -3,7 +3,9 @@
 import { LogOut, Menu, Plus, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useRouter } from '@/i18n/navigation';
-import { logout } from '@/lib/api';
+import { useEffect, useState } from 'react';
+import { Link } from '@/i18n/navigation';
+import api, { logout } from '@/lib/api';
 import LangDropdown from './LangDropdown';
 import NotificationCenter from './NotificationCenter';
 
@@ -18,6 +20,14 @@ interface TopBarProps {
 export default function TopBar({ title, subtitle, onAddBot, onMenu, onSearch }: TopBarProps) {
   const router = useRouter();
   const t = useTranslations('topbar');
+
+  const [counts, setCounts] = useState<{online:number;total:number} | null>(null);
+  useEffect(() => {
+    const load = () => api.get('/ops/online').then(({data}) => setCounts(typeof data?.online === 'number' ? data : null)).catch(() => setCounts(null));
+    void load();
+    const timer = setInterval(load, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -40,10 +50,10 @@ export default function TopBar({ title, subtitle, onAddBot, onMenu, onSearch }: 
       </div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
         <button type="button" onClick={onSearch} className="hidden h-9 items-center gap-2 rounded-lg px-2.5 text-text-secondary hover:bg-tertiary sm:flex" aria-label="Search"><Search className="h-4 w-4" /><span className="hidden text-xs lg:inline">Ctrl K</span></button>
-        <div className="hidden items-center gap-2 px-3 py-1.5 rounded-lg bg-tertiary lg:flex">
-          <div className="w-2 h-2 rounded-full pulse-dot bg-success" />
-          <span className="text-xs font-medium">{t('allOnline')}</span>
-        </div>
+        <Link href="/health-center" className="hidden items-center gap-2 px-3 py-1.5 rounded-lg bg-tertiary lg:flex">
+          <span className={counts?.total && counts.online === counts.total ? 'text-success' : 'text-text-secondary'}>●</span>
+          <span className="text-xs font-medium">{t('online')} {counts ? counts.online + '/' + counts.total : '—'}</span>
+        </Link>
         {onAddBot && (
           <button
             type="button"

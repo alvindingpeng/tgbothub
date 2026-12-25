@@ -53,7 +53,7 @@
     "backHome": "返回首页"
   },
   "topbar": {
-    "allOnline": "全部在线",
+    "online": "在线",
     "addBot": "添加机器人",
     "logout": "退出登录"
   },
@@ -69,6 +69,7 @@
       "groups": "群组管理",
       "skills": "技能商店",
       "automation": "自动化规则",
+      "health": "机器人健康中心",
       "analytics": "数据分析",
       "profile": "用户中心",
       "settings": "设置",

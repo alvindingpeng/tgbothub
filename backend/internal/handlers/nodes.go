@@ -28,7 +28,7 @@ type NodeHandler struct{ engine *botengine.Engine }
 
 func NewNodeHandler(engine *botengine.Engine) *NodeHandler {
 	h := &NodeHandler{engine: engine}
-	go h.monitorMigrations()
+
 	return h
 }
 
@@ -121,14 +121,16 @@ func nodeWireGuardHandshake(publicKey string, now time.Time) *time.Time {
 }
 
 func (h *NodeHandler) refreshLocal() {
-	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='online',last_heartbeat=NOW(),lease_expires_at=NOW()+INTERVAL '90 seconds',updated_at=NOW(),worker_count=(SELECT COUNT(*) FROM bots WHERE status='active' AND COALESCE(node_id,'local')='local') WHERE id='local'`)
+	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status=CASE WHEN status='draining' THEN status ELSE 'online' END,last_heartbeat=NOW(),lease_expires_at=NOW()+INTERVAL '90 seconds',updated_at=NOW(),worker_count=(SELECT COUNT(*) FROM bots WHERE status='active' AND COALESCE(node_id,'local')='local') WHERE id='local'`)
 	_, _ = database.Pool.Exec(context.Background(), `UPDATE nodes SET status='offline' WHERE id<>'local' AND last_heartbeat<NOW()-INTERVAL '2 minutes' AND status<>'draining'`)
 }
 
-func (h *NodeHandler) monitorMigrations() {
+func (h *NodeHandler) MonitorMigrations() {
+	h.refreshLocal()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
+		h.refreshLocal()
 		h.sweepExpiredMigrations(context.Background())
 	}
 }

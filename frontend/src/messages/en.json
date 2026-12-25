@@ -53,7 +53,7 @@
     "backHome": "Back to home"
   },
   "topbar": {
-    "allOnline": "All online",
+    "online": "Online",
     "addBot": "Add bot",
     "logout": "Sign out"
   },
@@ -69,6 +69,7 @@
       "groups": "Groups",
       "skills": "Skill store",
       "automation": "Automation rules",
+      "health": "Bot health",
       "analytics": "Analytics",
       "profile": "Account",
       "settings": "Settings",

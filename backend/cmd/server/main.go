@@ -213,6 +213,9 @@ func main() {
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		})
 		nodeHandler := handlers.NewNodeHandler(engine)
+		if workersEnabled {
+			go nodeHandler.MonitorMigrations()
+		}
 		// These endpoints reject public proxy traffic inside the handlers; only
 		// loopback and WireGuard peers with a node token are accepted.
 		api.POST("/internal/nodes/register", nodeHandler.Register)
@@ -246,6 +249,10 @@ func main() {
 
 			// Dashboard
 			dashHandler := handlers.NewDashboardHandler(engine)
+			authed.GET("/ops/health", handlers.FleetHealth)
+			authed.GET("/ops/online", handlers.OnlineCount)
+			authed.POST("/bots/:id/health/check", handlers.RequestCheck)
+			authed.POST("/bots/:id/chats/:chatId/health/repair", handlers.RepairMenu)
 			authed.GET("/dashboard/stats", dashHandler.Stats)
 			authed.GET("/dashboard/activity", dashHandler.RecentActivity)
 			authed.GET("/dashboard/trend", dashHandler.MessageTrend)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/skills"
 	"github.com/telegrambothub/backend/internal/taskqueue"
@@ -140,6 +141,7 @@ func main() {
 	go startHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort)
 	go startNodeHeartbeat(supervisorURL, os.Getenv("TBH_NODE_ID"), os.Getenv("TBH_NODE_TOKEN"))
 	go monitorBotLease(botID)
+	go handlers.MonitorConfiguration(inst)
 	stopQueue := make(chan struct{})
 	go startTaskQueue(botID, inst, stopQueue)
 
@@ -179,9 +181,13 @@ func monitorBotLease(botID string) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	failures := 0
-	for range ticker.C {
+	for ; ; <-ticker.C {
 		var valid bool
-		err = database.Pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM bot_runtime_leases WHERE bot_id=$1 AND owner_id=$2 AND fencing_token=$3 AND expires_at>NOW())`, botID, ownerID, token).Scan(&valid)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		tag, dbErr := database.Pool.Exec(ctx, `UPDATE bot_runtime_leases SET worker_seen_at=now() WHERE bot_id=$1 AND owner_id=$2 AND fencing_token=$3 AND expires_at>now()`, botID, ownerID, token)
+		cancel()
+		err = dbErr
+		valid = tag.RowsAffected() == 1
 		if err != nil {
 			failures++
 			if failures < 3 {
@@ -341,6 +347,7 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			}
 		}
 		botengine.InvalidateStudioConfig(botID, req.ChatID)
+		database.Pool.Exec(r.Context(), `UPDATE bot_runtime_leases SET check_requested=true WHERE bot_id=$1 AND owner_id=$2`, botID, os.Getenv("TBH_BOT_LEASE_OWNER"))
 		if len(syncErrors) > 0 {
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(botengine.IPCSyncCommandsResponse{

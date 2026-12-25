@@ -142,7 +142,7 @@ func (i *Instance) executeNativeCommand(c telebot.Context, cmd skills.CommandDef
 	if msg == nil || msg.Chat == nil || msg.Sender == nil {
 		return fmt.Errorf("该技能当前不可用")
 	}
-	if !i.platformAllowsSkill(cmd.SkillID) {
+	if !i.PlatformAllowsSkill(cmd.SkillID) {
 		return c.Reply("⚠️ 该技能当前不可用。")
 	}
 	var cfg map[string]interface{}
@@ -192,7 +192,7 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 		return
 	}
 	log.Printf("📨 收到消息 chat_id=%d type=%s", msg.Chat.ID, msg.Chat.Type)
-	if msg.Chat.Type == telebot.ChatPrivate && i.platformAllowsSkill("two-way-inbox") {
+	if msg.Chat.Type == telebot.ChatPrivate && i.PlatformAllowsSkill("two-way-inbox") {
 		handled, err := twoway.ProcessPrivateMessage(context.Background(), database.Pool, i.ID, i.Bot, msg)
 		if err != nil {
 			log.Printf("⚠️ 双向私聊消息入队失败 bot_id=%s chat_id=%d: %v", i.ID, msg.Chat.ID, err)
@@ -588,7 +588,7 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 		if cfg != nil {
 			_ = json.Unmarshal(cfg, &si.Config)
 		}
-		if !i.platformAllowsSkill(si.SkillID) {
+		if !i.PlatformAllowsSkill(si.SkillID) {
 			continue
 		}
 		result = append(result, si)
@@ -596,7 +596,7 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 	return result
 }
 
-func (i *Instance) platformAllowsSkill(skillID string) bool {
+func (i *Instance) PlatformAllowsSkill(skillID string) bool {
 	skill, ok := i.Registry.Get(skillID)
 	if !ok || !database.GetBoolSetting(context.Background(), "skill_enabled."+skillID, true) {
 		return false
@@ -608,7 +608,7 @@ func (i *Instance) platformAllowsSkill(skillID string) bool {
 }
 
 func (i *Instance) ScheduledSkillConfig(skillID string, chatID int64) (map[string]interface{}, bool) {
-	if !i.platformAllowsSkill(skillID) {
+	if !i.PlatformAllowsSkill(skillID) {
 		return nil, false
 	}
 	var config map[string]interface{}

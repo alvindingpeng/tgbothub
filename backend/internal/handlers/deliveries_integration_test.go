@@ -237,4 +237,42 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 			t.Fatal("skill config was reset")
 		}
 	})
+	t.Run("health detects drift and fences manual repair", func(t *testing.T) {
+		router.GET("/api/ops/health", middleware.AuthMiddleware(), FleetHealth)
+		router.GET("/api/ops/online", middleware.AuthMiddleware(), OnlineCount)
+		router.POST("/api/bots/:id/chats/:chatId/health/repair", middleware.AuthMiddleware(), RepairMenu)
+		exec(`UPDATE bots SET status='active',node_id='local' WHERE id=$1`, bot)
+		exec(`INSERT INTO bot_runtime_leases(bot_id,node_id,owner_id,expires_at,worker_seen_at) VALUES($1,'local','w',now()+interval '1 minute',now())`, bot)
+		mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/botfixture/getWebhookInfo":
+				fmt.Fprint(w, `{"ok":true,"result":{"url":"","pending_update_count":3}}`)
+			case "/botfixture/getMyCommands":
+				fmt.Fprint(w, `{"ok":true,"result":[]}`)
+			default:
+				t.Error("unexpected write")
+			}
+		}))
+		defer mock.Close()
+		worker, err := telebot.NewBot(telebot.Settings{Offline: true, URL: mock.URL, Token: "fixture"})
+		check(err)
+		probeConfiguration(&botengine.Instance{ID: bot, Bot: worker, Registry: registry}, "w")
+		health := string(request("GET", "/api/ops/health", "", 200))
+		if !strings.Contains(health, "drift") || !strings.Contains(health, `"pending_updates":3`) {
+			t.Fatal(health)
+		}
+		if !strings.Contains(string(request("GET", "/api/ops/online", "", 200)), `"online":1`) {
+			t.Fatal("missing live worker")
+		}
+		path := "/api/bots/" + bot + "/chats/-123/health/repair"
+		exec("UPDATE workspace_members SET can_publish=false")
+		request("POST", path, "", 403)
+		exec("UPDATE workspace_members SET can_publish=true")
+		request("POST", path, "", 200)
+		request("POST", path, "", 409)
+		exec("UPDATE bot_runtime_leases SET worker_seen_at=now()-interval '1 minute'")
+		if !strings.Contains(string(request("GET", "/api/ops/online", "", 200)), `"online":0`) {
+			t.Fatal("stale worker counted")
+		}
+	})
 }
