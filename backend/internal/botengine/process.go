@@ -45,7 +45,6 @@ type BotProcess struct {
 	WorkerPort    int
 	LeaseToken    int64
 	EncToken      string // 保留用于重启
-	stopChan      chan struct{}
 	done          chan struct{}
 }
 
@@ -59,6 +58,8 @@ type ProcessManager struct {
 	leases        botLeaseStore
 	mu            sync.RWMutex
 	startMu       sync.Mutex
+	closed        bool
+	controlURL    string
 }
 
 func NewProcessManager(workerBin, supervisorURL string) *ProcessManager {
@@ -74,9 +75,9 @@ func NewProcessManager(workerBin, supervisorURL string) *ProcessManager {
 		processes:     make(map[string]*BotProcess),
 		workerBin:     workerBin,
 		supervisorURL: supervisorURL,
-		nodeID:        nodeID,
-		ownerID:       nodeID + ":" + uuid.NewString(),
-		leases:        leases,
+		nodeID:        nodeID, controlURL: strings.TrimRight(os.Getenv("TBH_CONTROL_URL"), "/"),
+		ownerID: nodeID + ":" + uuid.NewString(),
+		leases:  leases,
 	}
 }
 
@@ -84,6 +85,9 @@ func NewProcessManager(workerBin, supervisorURL string) *ProcessManager {
 func (pm *ProcessManager) StartBot(botID, encToken string) error {
 	pm.startMu.Lock()
 	defer pm.startMu.Unlock()
+	if pm.closed {
+		return fmt.Errorf("supervisor stopped")
+	}
 	pm.mu.Lock()
 	// 已存在则先停止
 	if existing, ok := pm.processes[botID]; ok {
@@ -96,7 +100,14 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 
 	var leaseToken int64
 	if pm.leases != nil {
-		var err error
+		var allowed bool
+		err := database.Pool.QueryRow(context.Background(), `SELECT EXISTS(SELECT 1 FROM bots b JOIN nodes n ON n.id=$2
+ LEFT JOIN node_migrations m ON m.bot_id=b.id AND m.status='starting_target' AND m.expires_at>now()
+ WHERE b.id=$1 AND b.status='active' AND (n.id='local' OR (n.agent_ready AND n.lease_expires_at>now()))
+ AND ((m.id IS NULL AND coalesce(b.node_id,'local')=$2) OR (m.target_node_id=$2 AND n.status='online' AND n.scheduling_enabled AND n.fencing_token=m.target_fencing_token)))`, botID, pm.nodeID).Scan(&allowed)
+		if err != nil || !allowed {
+			return fmt.Errorf("assignment not active on this node")
+		}
 		leaseToken, err = pm.leases.Acquire(context.Background(), botID, pm.nodeID, pm.ownerID, botLeaseTTL)
 		if err != nil {
 			return fmt.Errorf("acquire bot runtime lease: %w", err)
@@ -119,7 +130,6 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		Status:     StatusStarting,
 		LeaseToken: leaseToken,
 		StartedAt:  time.Now(),
-		stopChan:   make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 
@@ -141,7 +151,7 @@ func (pm *ProcessManager) StartBot(botID, encToken string) error {
 		"TBH_SUPERVISOR_URL="+pm.supervisorURL,
 		"TBH_BOT_LEASE_OWNER="+pm.ownerID,
 		"TBH_BOT_LEASE_TOKEN="+strconv.FormatInt(leaseToken, 10),
-		"TBH_NODE_TOKEN="+os.Getenv("TBH_NODE_TOKEN"),
+		"TBH_NODE_TOKEN=",
 		"TBH_NODE_ID="+pm.nodeID,
 		"TBH_NODE_ADDRESS="+autoDetectNodeAddress(),
 		"TBH_RUNTIME_VERSION="+os.Getenv("TBH_RUNTIME_VERSION"),
@@ -190,85 +200,26 @@ func (pm *ProcessManager) waitProcess(proc *BotProcess) {
 	close(proc.done)
 
 	pm.mu.Lock()
-	if proc.Status == StatusStopped {
+	if pm.processes[proc.BotID] != proc || proc.Status == StatusStopped {
 		// 手动停止，不重启
 		log.Printf("🛑 Bot %s 进程已正常停止", proc.BotID)
-		delete(pm.processes, proc.BotID)
 		pm.mu.Unlock()
 		return
 	}
+	// The next assignment pass retries only active, still-owned bots.
+	proc.Status = StatusCrashed
+	proc.RestartCount++
+	proc.LastHeartbeat = time.Now()
+	proc.WorkerPort = 0
 	pm.mu.Unlock()
-
-	if err != nil {
-		log.Printf("💥 Bot %s 进程异常退出: %v", proc.BotID, err)
-	}
-
-	// 自动重启（指数退避，最多 5 次）
-	pm.autoRestart(proc)
-}
-
-// autoRestart 自动重启崩溃的子进程
-func (pm *ProcessManager) autoRestart(proc *BotProcess) {
-	maxRestarts := 5
-	delay := 5 * time.Second
-
-	for attempt := 1; attempt <= maxRestarts; attempt++ {
-		// 检查是否被手动停止
-		pm.mu.RLock()
-		current, exists := pm.processes[proc.BotID]
-		pm.mu.RUnlock()
-		if !exists || current.Status == StatusStopped {
-			log.Printf("🛑 Bot %s 已停止，不再重启", proc.BotID)
-			return
-		}
-
-		log.Printf("🔄 Bot %s 第 %d 次重启（%v 后）", proc.BotID, attempt, delay)
-		time.Sleep(delay)
-		delay *= 2
-
-		// 重新设置状态
-		pm.mu.Lock()
-		current.Status = StatusRestarting
-		current.RestartCount = attempt
-		pm.mu.Unlock()
-
-		// 重新启动
-		if err := pm.StartBot(proc.BotID, proc.EncToken); err != nil {
-			log.Printf("❌ Bot %s 第 %d 次重启失败: %v", proc.BotID, attempt, err)
-			continue
-		}
-
-		// 启动成功，等待新进程
-		pm.mu.RLock()
-		newProc, exists := pm.processes[proc.BotID]
-		pm.mu.RUnlock()
-		if !exists {
-			return
-		}
-		// 新进程的 waitProcess 会接管监控
-		_ = newProc
-		return
-	}
-
-	// 超过最大重启次数
-	log.Printf("❌ Bot %s 超过最大重启次数 %d，标记为 error", proc.BotID, maxRestarts)
-	pm.mu.Lock()
-	delete(pm.processes, proc.BotID)
-	pm.mu.Unlock()
-	database.Pool.Exec(context.Background(),
-		`UPDATE bots SET status = 'error' WHERE id = $1`, proc.BotID)
+	log.Printf("worker exited bot=%s err=%v", proc.BotID, err)
 }
 
 // stopProcess 停止单个进程（内部方法，不持锁）
 func (pm *ProcessManager) stopProcess(proc *BotProcess) {
+	pm.mu.Lock()
 	proc.Status = StatusStopped
-	// Webhook 模式下，停止前撤销 Telegram Webhook，避免回调继续发往已停止的实例
-	webhookEnabled, _, _ := loadWebhookConfig()
-	if webhookEnabled {
-		if rawToken, derr := middleware.DecryptToken(proc.EncToken); derr == nil {
-			deleteTelegramWebhook(rawToken)
-		}
-	}
+	pm.mu.Unlock()
 	if proc.Cmd != nil && proc.Cmd.Process != nil {
 		proc.Cmd.Process.Signal(syscall.SIGTERM)
 		select {
@@ -285,6 +236,8 @@ func (pm *ProcessManager) stopProcess(proc *BotProcess) {
 
 // StopBot 停止 Bot 子进程
 func (pm *ProcessManager) StopBot(botID string) {
+	pm.startMu.Lock()
+	defer pm.startMu.Unlock()
 	pm.mu.Lock()
 	proc, ok := pm.processes[botID]
 	pm.mu.Unlock()
@@ -304,7 +257,7 @@ func (pm *ProcessManager) RestartBot(botID string) error {
 	proc, ok := pm.processes[botID]
 	pm.mu.RUnlock()
 	if !ok {
-		return fmt.Errorf("bot %s 未运行", botID)
+		return pm.remote(botID, "restart", nil, nil)
 	}
 	encToken := proc.EncToken
 	pm.StopBot(botID)
@@ -376,7 +329,7 @@ func (pm *ProcessManager) HandleHeartbeat(req HeartbeatRequest) {
 	pm.mu.Lock()
 	defer pm.mu.Unlock()
 	proc, ok := pm.processes[req.BotID]
-	if !ok {
+	if !ok || req.PID != proc.PID || req.Status != "running" || req.WorkerPort < 1 || req.WorkerPort > 65535 || (proc.Status != StatusStarting && proc.Status != StatusRunning) {
 		// 收到未知 bot 的心跳，可能进程刚被停止
 		return
 	}
@@ -388,24 +341,34 @@ func (pm *ProcessManager) HandleHeartbeat(req HeartbeatRequest) {
 }
 
 // MonitorLoop 监控循环，检查心跳超时
-func (pm *ProcessManager) MonitorLoop() {
+func (pm *ProcessManager) MonitorLoop() { pm.Run(context.Background()) }
+
+func (pm *ProcessManager) Run(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 		pm.reconcileAssignments()
 		pm.mu.RLock()
 		var timedOut []*BotProcess
 		for _, proc := range pm.processes {
-			if proc.Status == StatusRunning && (time.Since(proc.LastHeartbeat) > 30*time.Second || !workerHealthy(proc.WorkerPort)) {
+			if (proc.Status == StatusStarting && time.Since(proc.StartedAt) > 45*time.Second) || proc.Status == StatusRunning && (time.Since(proc.LastHeartbeat) > 30*time.Second || !workerHealthy(proc.WorkerPort)) {
 				timedOut = append(timedOut, proc)
 			}
 		}
 		pm.mu.RUnlock()
 
 		for _, proc := range timedOut {
-			log.Printf("⚠️ Bot %s 心跳超时（最后心跳: %v），标记为 crashed", proc.BotID, proc.LastHeartbeat)
 			pm.mu.Lock()
-			proc.Status = StatusCrashed
+			if pm.processes[proc.BotID] != proc || proc.Status == StatusStopped {
+				pm.mu.Unlock()
+				continue
+			}
+			log.Printf("heartbeat timeout bot=%s", proc.BotID)
 			pm.mu.Unlock()
 			// 杀死进程，触发自动重启
 			if proc.Cmd != nil && proc.Cmd.Process != nil {
@@ -486,6 +449,9 @@ func (pm *ProcessManager) reconcileAssignments() {
 		}
 	}
 	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
 	pm.mu.RLock()
 	running := make([]string, 0, len(pm.processes))
 	for id := range pm.processes {
@@ -506,14 +472,29 @@ func (pm *ProcessManager) reconcileAssignments() {
 		}
 	}
 	for id, token := range assigned {
-		if !pm.IsOnline(id) {
+		pm.mu.RLock()
+		p := pm.processes[id]
+		running := p != nil && p.Status == StatusRunning
+		start := p == nil
+		attempts := 0
+		if p != nil && p.Status == StatusCrashed {
+			attempts = max(p.RestartCount, 1)
+			start = time.Since(p.LastHeartbeat) >= time.Second*time.Duration(5<<min(attempts-1, 6))
+		}
+		pm.mu.RUnlock()
+		if running && handoffs[id] {
+			go pm.acknowledgeAssignment(id)
+		}
+		if start {
 			if err := pm.StartBot(id, token); err != nil {
 				log.Printf("assignment start failed bot=%s node=%s: %v", id, nodeID, err)
 				continue
 			}
-			if handoffs[id] && !sourceHandoffs[id] {
-				go pm.acknowledgeAssignment(id)
+			pm.mu.Lock()
+			if current := pm.processes[id]; current != nil {
+				current.RestartCount += attempts
 			}
+			pm.mu.Unlock()
 		}
 	}
 }
@@ -534,15 +515,15 @@ func (pm *ProcessManager) acknowledgeAssignment(botID string) {
 		return
 	}
 	nodeToken := os.Getenv("TBH_NODE_TOKEN")
-	if nodeToken == "" || pm.supervisorURL == "" {
+	if nodeToken == "" || pm.controlURL == "" {
 		return
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(pm.supervisorURL, "/")+"/api/internal/node-migrations/"+migrationID+"/ack", nil)
+	req, err := http.NewRequest(http.MethodPost, pm.controlURL+"/api/internal/node-migrations/"+migrationID+"/ack", nil)
 	if err != nil {
 		return
 	}
 	req.Header.Set("X-Node-Token", nodeToken)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(req)
 	if err != nil {
 		log.Printf("migration acknowledgement failed bot=%s migration=%s: %v", botID, migrationID, err)
 		return
@@ -555,6 +536,9 @@ func (pm *ProcessManager) acknowledgeAssignment(botID string) {
 
 // StopAll 停止所有子进程
 func (pm *ProcessManager) StopAll() {
+	pm.startMu.Lock()
+	defer pm.startMu.Unlock()
+	pm.closed = true
 	pm.mu.Lock()
 	processes := make([]*BotProcess, 0, len(pm.processes))
 	for _, proc := range pm.processes {
@@ -569,65 +553,39 @@ func (pm *ProcessManager) StopAll() {
 	pm.mu.Unlock()
 }
 
-// IPCChatByID 通过 Worker IPC 解析群组
 func (pm *ProcessManager) IPCChatByID(botID string, chatID int64) (*IPCChatByIDResponse, error) {
-	pm.mu.RLock()
-	proc, ok := pm.processes[botID]
-	pm.mu.RUnlock()
-	if !ok || proc.WorkerPort == 0 {
-		return nil, fmt.Errorf("bot 未运行或 IPC 端口未知")
-	}
-
-	reqBody, _ := json.Marshal(IPCChatByIDRequest{ChatID: chatID})
-	resp, err := http.Post(
-		fmt.Sprintf("http://127.0.0.1:%d/ipc/chat-by-id", proc.WorkerPort),
-		"application/json",
-		bytes.NewReader(reqBody),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("IPC 调用失败: %w", err)
-	}
-	defer resp.Body.Close()
-
 	var result IPCChatByIDResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	err := pm.invoke(botID, "chat-by-id", IPCChatByIDRequest{ChatID: chatID}, &result)
+	return &result, err
 }
 
-// IPCSyncCommands 通过 Worker IPC 同步命令
 func (pm *ProcessManager) IPCSyncCommands(botID string, req IPCSyncCommandsRequest) (*IPCSyncCommandsResponse, error) {
-	pm.mu.RLock()
-	proc, ok := pm.processes[botID]
-	pm.mu.RUnlock()
-	if !ok || proc.WorkerPort == 0 {
-		return nil, fmt.Errorf("bot 未运行或 IPC 端口未知")
+	var result IPCSyncCommandsResponse
+	err := pm.invoke(botID, "sync-commands", req, &result)
+	if err == nil && !result.Success {
+		err = fmt.Errorf("worker command sync failed")
 	}
+	return &result, err
+}
 
-	reqBody, _ := json.Marshal(req)
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(
-		fmt.Sprintf("http://127.0.0.1:%d/ipc/sync-commands", proc.WorkerPort),
-		"application/json",
-		bytes.NewReader(reqBody),
-	)
+func (pm *ProcessManager) invoke(bot, method string, req, result any) error {
+	port := pm.GetWorkerPort(bot)
+	if port == 0 {
+		return pm.remote(bot, method, req, result)
+	}
+	raw, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("IPC 调用失败: %w", err)
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(fmt.Sprintf("http://127.0.0.1:%d/ipc/%s", port, method), "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("worker command sync failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("worker IPC failed: %d", resp.StatusCode)
 	}
-
-	var result IPCSyncCommandsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-	if !result.Success {
-		return &result, fmt.Errorf("worker command sync failed: %s", result.Message)
-	}
-	return &result, nil
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result)
 }
 
 // ============ Telegram Webhook 注册（仅 Webhook 模式使用） ============
@@ -638,7 +596,7 @@ func setTelegramWebhook(token, domain, secret, botID string) {
 	}
 	payload := map[string]interface{}{
 		"url":                  fmt.Sprintf("https://%s/webhook/%s", domain, botID),
-		"drop_pending_updates": true,
+		"drop_pending_updates": false,
 		"allowed_updates": []string{
 			"message", "edited_message", "channel_post", "edited_channel_post",
 			"callback_query", "my_chat_member", "chat_member", "chat_join_request",
@@ -650,29 +608,18 @@ func setTelegramWebhook(token, domain, secret, botID string) {
 	postTelegramWebhook(fmt.Sprintf("https://api.telegram.org/bot%s/setWebhook", token), payload)
 }
 
-func deleteTelegramWebhook(token string) {
-	if token == "" {
-		return
-	}
-	postTelegramWebhook(
-		fmt.Sprintf("https://api.telegram.org/bot%s/deleteWebhook", token),
-		map[string]interface{}{"drop_pending_updates": false},
-	)
-}
-
 func postTelegramWebhook(url string, payload map[string]interface{}) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
-	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Printf("⚠️ Telegram Webhook API 调用失败: %v", err)
+		log.Print("Telegram Webhook API request failed")
 		return
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	log.Printf("Telegram Webhook API status=%d response=%s", resp.StatusCode, string(respBody))
+	log.Printf("Telegram Webhook API status=%d", resp.StatusCode)
 }
 
 func loadWebhookConfig() (bool, string, string) {

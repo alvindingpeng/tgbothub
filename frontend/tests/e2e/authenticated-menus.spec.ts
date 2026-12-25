@@ -1,8 +1,9 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-const routes = ['/CN/bots', '/CN/bots/e2e-bot', '/CN/groups', '/CN/skills', '/CN/skills/config/e2e-bot/e2e-chat', '/CN/commands', '/CN/automation', '/CN/studio/e2e-bot/e2e-chat', '/CN/analytics', '/CN/team', '/CN/profile', '/CN/settings', '/CN/upgrade'];
+const routes = ['/CN/health-center', '/CN/tasks', '/CN/bots', '/CN/bots/e2e-bot', '/CN/groups', '/CN/skills', '/CN/skills/config/e2e-bot/e2e-chat', '/CN/commands', '/CN/automation', '/CN/studio/e2e-bot/e2e-chat', '/CN/analytics', '/CN/team', '/CN/profile', '/CN/settings', '/CN/upgrade'];
 
 function payload(url: string): unknown {
+  if (url.includes('/ops/tasks')) return {items:[],failed:0,active:0,total:0};
   if (url.includes('/auth/me')) return { id: 'e2e-user', email: 'e2e@example.com', name: 'E2E', role: 'admin', plan: 'pro' };
   if (url.includes('/interaction/versions')) return [];
   if (url.includes('/interaction')) return { schema_version: 1, bot_id: 'e2e-bot', chat_id: 1, meta: {}, commands: [], menus: [], settings: { menu_button: { type: 'commands', text: '', web_app_url: '' }, callback_ttl_hours: 24, fallback: { enabled: false, text: '' } } };
@@ -199,4 +200,23 @@ test('command inspector surfaces impact of a referenced command', async ({ page 
   await page.goto('/CN/studio/e2e-bot/1');
   await page.getByText('/help', { exact: true }).first().click();
   await expect(page.getByText(/变更影响预览|Change impact preview/)).toBeVisible();
+});
+
+test('operations center validates repairs and replays on tablet', async ({page})=>{
+  await page.setViewportSize({width:768,height:1024});
+  let repairs=0, retries=0;
+  await page.route('**/api/ops/health',r=>r.fulfill({json:[{id:'fixture',status:'active',node:'local',node_online:true,worker_online:true,webhook:'ok',chats:[{chat_id:'-123',title:'Probe',version:2,fresh:true,user_menu:'drift',admin_menu:'ok'}]}]}));
+  await page.route('**/api/bots/fixture/chats/-123/health/repair',r=>{repairs++;return r.fulfill({json:{}});});
+  await page.goto('/CN/health-center');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:/修复菜单|Repair menus/}).click();
+  await expect.poll(()=>repairs).toBe(1);
+  await page.route('**/api/ops/tasks?*',r=>r.fulfill({json:{items:[{id:'example',source:'alert',state:'failed',status:'dead',attempts:5,updated_at:'2026-12-25'}],total:1,failed:1,active:0}}));
+  await page.route('**/api/ops/tasks/alert/example/retry',r=>{retries++;return r.fulfill({json:{}});});
+  await page.goto('/CN/tasks');
+  await page.getByRole('combobox',{name:/来源|Source/}).selectOption('alert');
+  const retry=page.getByRole('button',{name:/重试|Retry/});
+  page.once('dialog',d=>d.dismiss());await retry.click();expect(retries).toBe(0);
+  page.once('dialog',d=>d.accept());await retry.click();await expect.poll(()=>retries).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
 });

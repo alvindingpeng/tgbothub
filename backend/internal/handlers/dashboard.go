@@ -135,7 +135,7 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT b.id, COALESCE(b.username,''), COALESCE(b.first_name,''), b.status,
-		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
+		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0), `+workerOnlineSQL+`
 		 FROM bots b `+botStatsJoins+`
 		 WHERE b.tenant_id = $1
 		 ORDER BY b.created_at DESC`, userID)
@@ -158,10 +158,9 @@ func (h *DashboardHandler) BotStatus(c *gin.Context) {
 	var bots []BotStatus
 	for rows.Next() {
 		var b BotStatus
-		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.ChatCount, &b.MsgCount); err != nil {
+		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.ChatCount, &b.MsgCount, &b.Online); err != nil {
 			continue
 		}
-		b.Online = h.engine != nil && h.engine.IsOnline(b.ID)
 		bots = append(bots, b)
 	}
 

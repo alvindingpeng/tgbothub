@@ -42,7 +42,8 @@ func TestBotStatsAndAPIKeyRoutes(t *testing.T) {
 	defer func() { database.Pool = oldPool }()
 	exec := func(query string, args ...any) { t.Helper(); _, err := db.Exec(ctx, query, args...); check(err) }
 	exec(`CREATE TEMP TABLE users(id uuid PRIMARY KEY,email text,name text);
-		CREATE TEMP TABLE bots(id uuid PRIMARY KEY,user_id uuid,tenant_id uuid,username text,first_name text,status text DEFAULT 'active',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
+		CREATE TEMP TABLE bot_runtime_leases(bot_id uuid,node_id text,worker_seen_at timestamptz,expires_at timestamptz);
+ CREATE TEMP TABLE bots(node_id text,id uuid PRIMARY KEY,user_id uuid,tenant_id uuid,username text,first_name text,status text DEFAULT 'active',created_at timestamptz DEFAULT now(),updated_at timestamptz DEFAULT now());
 		CREATE TEMP TABLE chats(bot_id uuid,id bigint,title text,type text,member_count int,created_at timestamptz DEFAULT now());
 		CREATE TEMP TABLE message_logs(id bigserial,bot_id uuid,chat_id bigint,created_at timestamptz DEFAULT now());
 		CREATE TEMP TABLE api_keys(id uuid DEFAULT gen_random_uuid(),tenant_id uuid,key_hash text,permissions jsonb,rate_limit int DEFAULT 0,enabled boolean DEFAULT true,expires_at timestamptz,last_used_at timestamptz);
@@ -54,6 +55,7 @@ func TestBotStatsAndAPIKeyRoutes(t *testing.T) {
 	exec(`INSERT INTO bots(id,user_id,tenant_id) VALUES($1,$2,$3),($4,$2,$3),($5,$2,$6)`, bot, user, tenant, empty, foreign, other)
 	exec(`INSERT INTO chats(bot_id,id) VALUES($1,-1001),($1,-1002),($1,-1003)`, bot)
 	exec(`INSERT INTO message_logs(bot_id,chat_id,created_at) VALUES($1,-1001,now()),($1,-1002,now()),($1,-1001,now()-interval '25 hours')`, bot)
+	exec(`INSERT INTO bot_runtime_leases VALUES ($1,'local',now(),now()+interval '1 minute'),($2,'local',now()-interval '2 minutes',now()+interval '1 minute')`, bot, empty)
 	for name, handler := range map[string]gin.HandlerFunc{"bots": NewBotHandler(nil).List, "dashboard": NewDashboardHandler(nil).BotStatus, "admin": NewAdminHandler(nil, nil).GetAllBots} {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
@@ -71,6 +73,9 @@ func TestBotStatsAndAPIKeyRoutes(t *testing.T) {
 			t.Fatalf("%s: expected %d bots; got %s", name, want, recorder.Body.String())
 		}
 		for _, b := range list {
+			if b.Online != (b.ID == bot) {
+				t.Errorf("%s: incorrect runtime health", name)
+			}
 			if b.ID == bot && (b.ChatCount != 3 || b.MsgCount != 2) || b.ID != bot && (b.ChatCount != 0 || b.MsgCount != 0) || b.ID == foreign && name != "admin" {
 				t.Fatalf("%s: wrong stats for %+v", name, b)
 			}

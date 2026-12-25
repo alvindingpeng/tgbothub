@@ -21,12 +21,18 @@ type HeartbeatRequest struct {
 	WorkerPort    int    `json:"worker_port"`
 }
 
-// NodeHeartbeatSnapshot is sent by a remote execution worker. Resource
-// sampling is expanded by the node agent, not by one Bot process.
+// NodeHeartbeatSnapshot is sampled once per agent, even on idle nodes.
 type NodeHeartbeatSnapshot struct {
-	NodeID  string `json:"node_id"`
-	Address string `json:"address"`
-	Version string `json:"version"`
+	Ready   bool    `json:"agent_ready"`
+	CPU     float64 `json:"cpu_percent"`
+	Load    float64 `json:"load1"`
+	Memory  float64 `json:"mem_percent"`
+	Total   int64   `json:"mem_total_mb"`
+	Used    int64   `json:"mem_used_mb"`
+	Workers int     `json:"worker_count"`
+	NodeID  string  `json:"node_id"`
+	Address string  `json:"address"`
+	Version string  `json:"version"`
 }
 
 // ProcessStatusInfo 进程状态信息（返回给前端）
@@ -74,15 +80,13 @@ type IPCSyncCommandsResponse struct {
 // ForwardWebhook Supervisor → Worker：将 Telegram Webhook 原始更新转发给 worker
 // 由 worker 的 /ipc/webhook 端点接收并喂给 telebot.ProcessUpdate 处理
 func (pm *ProcessManager) ForwardWebhook(botID string, body []byte) error {
-	pm.mu.RLock()
-	proc, ok := pm.processes[botID]
-	pm.mu.RUnlock()
-	if !ok || proc.WorkerPort == 0 {
+	port := pm.GetWorkerPort(botID)
+	if port == 0 {
 		return taskqueue.Enqueue(context.Background(), database.Pool, botID, "telegram_update", body)
 	}
 
 	resp, err := http.Post(
-		fmt.Sprintf("http://127.0.0.1:%d/ipc/webhook", proc.WorkerPort),
+		fmt.Sprintf("http://127.0.0.1:%d/ipc/webhook", port),
 		"application/json",
 		bytes.NewReader(body),
 	)

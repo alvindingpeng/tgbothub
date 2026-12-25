@@ -304,6 +304,7 @@ export interface AdminNodeItem {
   wg_last_handshake?: string | null;
   heartbeat_age_sec?: number;
   schedulable?: boolean;
+  agent_ready?: boolean;
   capacity: number;
   cpu_percent: number;
   mem_percent: number;

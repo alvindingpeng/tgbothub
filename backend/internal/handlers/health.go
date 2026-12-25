@@ -136,6 +136,23 @@ func probeConfiguration(inst *botengine.Instance, owner string) {
 				blocked = append(blocked, id)
 			}
 		}
+		if t.version > 0 && user != "unknown" && admin != "unknown" && (user == "drift" || admin == "drift") {
+			// Only repair a repeated, confirmed difference against the same applied release.
+			tag, err := db.Exec(ctx, `WITH repair AS (
+ UPDATE chat_health h SET last_repair_at=now(),user_menu='pending',admin_menu='pending',checked_at=now()
+ FROM interaction_versions v,bot_runtime_leases l
+ WHERE h.bot_id=$1 AND h.chat_id=$2 AND h.owner_id=$3 AND h.auto_repair AND h.version=$4
+ AND h.user_menu=$5 AND h.admin_menu=$6 AND h.checked_at>now()-interval '12 minutes'
+ AND (h.last_repair_at IS NULL OR h.last_repair_at<now()-interval '1 hour')
+ AND l.bot_id=h.bot_id AND l.owner_id=h.owner_id AND l.expires_at>now() AND l.worker_seen_at>now()-interval '35 seconds'
+ AND v.bot_id=h.bot_id AND v.chat_id=h.chat_id AND v.version=h.version AND v.status='published' AND v.deployment_status='applied'
+ AND NOT EXISTS(SELECT 1 FROM outbox_events e WHERE e.status IN ('pending','running') AND e.payload->>'bot_id'=h.bot_id::text AND e.payload->>'chat_id'=h.chat_id::text)
+ RETURNING v.tenant_id,h.bot_id,h.chat_id,h.version)
+ INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload) SELECT tenant_id,$7,'health:'||gen_random_uuid(),to_jsonb(repair) FROM repair`, inst.ID, t.chat, owner, t.version, user, admin, skillSyncEvent)
+			if err == nil && tag.RowsAffected() == 1 {
+				continue
+			}
+		}
 		tag, err := db.Exec(ctx, `INSERT INTO chat_health(bot_id,chat_id,owner_id,version,user_menu,admin_menu,blocked_skills)
     SELECT bot_id,$2,owner_id,$4,$5,$6,$7 FROM bot_runtime_leases WHERE bot_id=$1 AND owner_id=$3 AND expires_at>now()
     ON CONFLICT(bot_id,chat_id) DO UPDATE SET owner_id=EXCLUDED.owner_id,checked_at=now(),version=EXCLUDED.version,user_menu=EXCLUDED.user_menu,admin_menu=EXCLUDED.admin_menu,blocked_skills=EXCLUDED.blocked_skills`, inst.ID, t.chat, owner, t.version, user, admin, blocked)
@@ -159,7 +176,7 @@ func FleetHealth(c *gin.Context) {
  COALESCE(l.expires_at>now() AND l.worker_seen_at>now()-interval '35 seconds',false) worker_online,
  l.worker_seen_at,l.checked_at,l.pending_updates,CASE WHEN l.checked_at>now()-interval '12 minutes' THEN l.webhook_state ELSE 'unknown' END webhook,
  (SELECT count(*) FROM worker_tasks WHERE bot_id=b.id AND status IN ('pending','running')) queued,
- COALESCE((SELECT json_agg(g) FROM (SELECT c.id::text chat_id,c.title,h.checked_at,h.blocked_skills,h.user_menu,h.admin_menu,
+ COALESCE((SELECT json_agg(g) FROM (SELECT c.id::text chat_id,c.title,h.checked_at,h.auto_repair,h.blocked_skills,h.user_menu,h.admin_menu,
  v.version,v.deployment_status,COALESCE(h.checked_at>now()-interval '12 minutes' AND h.version=COALESCE(v.version,0),false) fresh
  FROM chats c LEFT JOIN chat_health h ON h.bot_id=b.id AND h.chat_id=c.id AND h.owner_id=l.owner_id
  LEFT JOIN interaction_versions v ON v.bot_id=b.id AND v.chat_id=c.id AND v.status='published'
@@ -198,7 +215,7 @@ func RepairMenu(c *gin.Context) {
 		return
 	}
 	defer tx.Rollback(context.Background())
-	tag, err := tx.Exec(c.Request.Context(), `UPDATE chat_health h SET user_menu='pending',admin_menu='pending' FROM bot_runtime_leases l WHERE h.bot_id=$1 AND h.chat_id=$2 AND l.bot_id=h.bot_id AND h.owner_id=l.owner_id AND l.expires_at>now() AND h.checked_at>now()-interval '12 minutes' AND (h.user_menu='drift' OR h.admin_menu='drift')`, bot, chat)
+	tag, err := tx.Exec(c.Request.Context(), `UPDATE chat_health h SET user_menu='pending',admin_menu='pending' FROM bot_runtime_leases l WHERE h.bot_id=$1 AND h.chat_id=$2 AND l.bot_id=h.bot_id AND h.owner_id=l.owner_id AND l.expires_at>now() AND l.worker_seen_at>now()-interval '35 seconds' AND h.version=coalesce((SELECT v.version FROM interaction_versions v WHERE v.bot_id=h.bot_id AND v.chat_id=h.chat_id AND v.status='published'),0) AND h.checked_at>now()-interval '12 minutes' AND (h.user_menu='drift' OR h.admin_menu='drift')`, bot, chat)
 	if err != nil || tag.RowsAffected() != 1 {
 		Error(c, 409, "check menu before repair")
 		return
@@ -209,4 +226,25 @@ func RepairMenu(c *gin.Context) {
 	}
 	Audit(c, "health.menu.repair", "bot", bot, gin.H{"chat_id": chat})
 	OKMessage(c, "queued")
+}
+
+func SetAutoRepair(c *gin.Context) {
+	bot, chat, ok := interactionScope(c)
+	if !ok || !AuthorizeWorkspace(c, PermissionPublish) {
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if c.ShouldBindJSON(&req) != nil || req.Enabled == nil {
+		Error(c, 400, "enabled required")
+		return
+	}
+	tag, err := database.Pool.Exec(c.Request.Context(), `UPDATE chat_health h SET auto_repair=$3 WHERE bot_id=$1 AND chat_id=$2 AND (NOT $3 OR EXISTS(SELECT 1 FROM interaction_versions v WHERE v.bot_id=h.bot_id AND v.chat_id=h.chat_id AND v.status='published' AND v.version=h.version))`, bot, chat, *req.Enabled)
+	if err != nil || tag.RowsAffected() != 1 {
+		Error(c, 409, "diagnose published menu first")
+		return
+	}
+	Audit(c, "health.auto_repair", "bot", bot, gin.H{"chat_id": chat, "enabled": *req.Enabled})
+	OKMessage(c, "ok")
 }

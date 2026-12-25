@@ -20,6 +20,7 @@ import (
 	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/observability"
+	"github.com/telegrambothub/backend/internal/opsalerts"
 	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/skills"
 )
@@ -81,6 +82,8 @@ func main() {
 	if workersEnabled {
 		stopWebhookDeliveries := events.StartDeliveryWorker(database.Pool)
 		defer stopWebhookDeliveries()
+		stopAlerts := opsalerts.Start(database.Pool)
+		defer stopAlerts()
 	}
 
 	// 初始化技能注册中 ?
@@ -249,9 +252,12 @@ func main() {
 
 			// Dashboard
 			dashHandler := handlers.NewDashboardHandler(engine)
+			authed.GET("/ops/tasks", handlers.ListTasks)
+			authed.POST("/ops/tasks/:source/:id/retry", handlers.RetryTask)
 			authed.GET("/ops/health", handlers.FleetHealth)
 			authed.GET("/ops/online", handlers.OnlineCount)
 			authed.POST("/bots/:id/health/check", handlers.RequestCheck)
+			authed.POST("/bots/:id/chats/:chatId/health/auto", handlers.SetAutoRepair)
 			authed.POST("/bots/:id/chats/:chatId/health/repair", handlers.RepairMenu)
 			authed.GET("/dashboard/stats", dashHandler.Stats)
 			authed.GET("/dashboard/activity", dashHandler.RecentActivity)

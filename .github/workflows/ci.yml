@@ -36,6 +36,8 @@ jobs:
           version="$(cat ../VERSION)"
           CGO_ENABLED=0 go build -ldflags "-X main.version=$version" -o dist/bot-server ./cmd/server
           CGO_ENABLED=0 go build -o dist/bot-worker ./cmd/bot-worker
+          CGO_ENABLED=0 go build -ldflags "-X main.version=$version" -o dist/node-agent ./cmd/node-agent
+          test "$(./dist/node-agent --version)" = "$version"
           test "$(./dist/bot-server --version)" = "$version"
 
       - name: Validate P2/P3 API contract

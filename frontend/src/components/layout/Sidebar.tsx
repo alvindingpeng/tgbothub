@@ -6,6 +6,7 @@ import { Link } from '@/i18n/navigation';
 import { usePathname, useRouter } from '@/i18n/navigation';
 import {
   Activity,
+  ListChecks,
   BarChart3,
   Bot as BotIcon,
   ChevronDown,
@@ -40,6 +41,7 @@ const navSections = [
     key: 'operations',
     items: [
       { icon: Activity, key: 'health', href: '/health-center' },
+      { icon: ListChecks, key: 'tasks', href: '/tasks' },
       { icon: BarChart3, key: 'analytics', href: '/analytics' },
       { icon: UserIcon, key: 'profile', href: '/profile' },
 	  { icon: Users, key: 'team', href: '/team' },

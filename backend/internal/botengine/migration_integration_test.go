@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/telegrambothub/backend/internal/database"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -41,8 +45,8 @@ func TestMigrationHandoffRequiresSourceReleaseAndTargetLease(t *testing.T) {
 	defer pool.Close()
 	botID, migrationID := uuid.NewString(), uuid.NewString()
 	schemaSQL := []string{
-		`CREATE TABLE bots(id UUID PRIMARY KEY,node_id TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
-		`CREATE TABLE nodes(id TEXT PRIMARY KEY,fencing_token BIGINT NOT NULL,
+		`CREATE TABLE bots(status text DEFAULT 'active',id UUID PRIMARY KEY,node_id TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+		`CREATE TABLE nodes(agent_ready bool default true,status text DEFAULT 'online',scheduling_enabled boolean DEFAULT true,lease_expires_at timestamptz DEFAULT now()+interval '1 minute',id TEXT PRIMARY KEY,fencing_token BIGINT NOT NULL,
 			last_ack_at TIMESTAMPTZ,ack_kind TEXT,ack_ref TEXT,
 			ack_payload JSONB NOT NULL DEFAULT '{}',updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 		`CREATE TABLE node_migrations(id UUID PRIMARY KEY,bot_id UUID NOT NULL,
@@ -50,7 +54,7 @@ func TestMigrationHandoffRequiresSourceReleaseAndTargetLease(t *testing.T) {
 			target_fencing_token BIGINT NOT NULL,status TEXT NOT NULL,
 			expires_at TIMESTAMPTZ NOT NULL,completed_at TIMESTAMPTZ,
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
-		`CREATE TABLE bot_runtime_leases(bot_id UUID PRIMARY KEY,node_id TEXT NOT NULL,
+		`CREATE TABLE bot_runtime_leases(worker_seen_at timestamptz,checked_at timestamptz,pending_updates int,webhook_state text,check_requested bool,bot_id UUID PRIMARY KEY,node_id TEXT NOT NULL,
 			owner_id TEXT NOT NULL,fencing_token BIGINT NOT NULL,
 			expires_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
 	}
@@ -94,6 +98,12 @@ func TestMigrationHandoffRequiresSourceReleaseAndTargetLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("target acquire fence=%d err=%v", targetFence, err)
 	}
+	if err = FinalizeMigrationForNode(ctx, pool, migrationID, "node-b"); !errors.Is(err, ErrMigrationLease) {
+		t.Fatal("accepted target before first heartbeat", err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE bot_runtime_leases SET worker_seen_at=now()`); err != nil {
+		t.Fatal(err)
+	}
 	if err = FinalizeMigrationForNode(ctx, pool, migrationID, "node-b"); err != nil {
 		t.Fatal(err)
 	}
@@ -106,5 +116,43 @@ func TestMigrationHandoffRequiresSourceReleaseAndTargetLease(t *testing.T) {
 	}
 	if assigned != "node-b" || status != "succeeded" {
 		t.Fatalf("ownership=%s status=%s, want node-b/succeeded", assigned, status)
+	}
+	if _, err = pool.Exec(ctx, `CREATE TABLE agent_requests(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),bot_id UUID,owner_id TEXT,method TEXT,request JSONB,response JSONB,claimed BOOLEAN DEFAULT false,expires_at TIMESTAMPTZ DEFAULT now()+interval '15 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	old := database.Pool
+	database.Pool = pool
+	defer func() { database.Pool = old }()
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ipc/sync-commands" {
+			t.Error(r.URL.Path)
+		}
+		fmt.Fprint(w, `{"success":true,"version":5,"checksum":"ok"}`)
+	}))
+	defer worker.Close()
+	remote := NewProcessManager("", "")
+	remote.nodeID = "node-b"
+	remote.ownerID = "target-b"
+	remote.processes[botID] = &BotProcess{Status: StatusStarting, PID: 123}
+	remote.HandleHeartbeat(HeartbeatRequest{BotID: botID, PID: 100, Status: "running", WorkerPort: 1})
+	if remote.GetWorkerPort(botID) != 0 {
+		t.Fatal("stale pid accepted")
+	}
+	remote.HandleHeartbeat(HeartbeatRequest{BotID: botID, PID: 123, Status: "running", WorkerPort: worker.Listener.Addr().(*net.TCPAddr).Port})
+	local := NewProcessManager("", "")
+	local.nodeID = "local"
+	serveCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); remote.ServeRequests(serveCtx) }()
+	defer func() { stop(); <-done }()
+	result, err := local.IPCSyncCommands(botID, IPCSyncCommandsRequest{Version: 5})
+	if err != nil || !result.Success || result.Version != 5 || result.Checksum != "ok" {
+		t.Fatal(result, err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE bot_runtime_leases SET expires_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = local.IPCSyncCommands(botID, IPCSyncCommandsRequest{}); !errors.Is(err, errUnavailable) {
+		t.Fatal("stale lease used", err)
 	}
 }

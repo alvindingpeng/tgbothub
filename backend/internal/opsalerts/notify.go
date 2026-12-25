@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/google/uuid"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"log"
 )
 
 type payload struct {
@@ -21,53 +23,79 @@ type payload struct {
 	Detail   interface{} `json:"detail"`
 }
 
-func Notify(db *pgxpool.Pool, alertID, tenantID, severity, title, source string, detail interface{}) {
-	rows, err := db.Query(context.Background(), `SELECT id,kind,config_enc FROM alert_channels WHERE tenant_id=$1 AND enabled=TRUE AND $2=ANY(severities)`, tenantID, severity)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var channelID, kind, enc string
-		if rows.Scan(&channelID, &kind, &enc) != nil {
-			continue
-		}
-		raw, err := middleware.DecryptToken(enc)
-		if err != nil {
-			continue
-		}
-		var cfg map[string]string
-		if json.Unmarshal([]byte(raw), &cfg) != nil {
-			continue
-		}
-		deliveryID := uuid.NewString()
-		if _, err := db.Exec(context.Background(), `INSERT INTO alert_deliveries(id,alert_id,tenant_id,channel_id) VALUES($1,$2,$3,$4)`, deliveryID, alertID, tenantID, channelID); err != nil {
-			continue
-		}
-		go deliver(db, deliveryID, kind, cfg, payload{severity, title, source, detail})
-	}
+func Raise(ctx context.Context, db *pgxpool.Pool, tenant, severity, source, title string, detail []byte, key string) (string, error) {
+	var id string
+	err := db.QueryRow(ctx, `WITH raised AS (
+ INSERT INTO ops_alerts(tenant_id,severity,source,title,detail,dedupe_key) VALUES($1,$2,$3,$4,$5,$6)
+ ON CONFLICT(tenant_id,dedupe_key) WHERE dedupe_key<>'' AND status IN ('open','acknowledged')
+ DO UPDATE SET severity=EXCLUDED.severity,detail=EXCLUDED.detail,occurrence_count=ops_alerts.occurrence_count+1,last_seen_at=NOW()
+ RETURNING *), queued AS (
+ INSERT INTO alert_deliveries(alert_id,tenant_id,channel_id)
+ SELECT a.id,a.tenant_id,c.id FROM raised a JOIN alert_channels c ON c.tenant_id=a.tenant_id
+ WHERE c.enabled AND a.severity=ANY(c.severities) AND (a.muted_until IS NULL OR a.muted_until<=now()))
+ SELECT id FROM raised`, tenant, severity, source, title, detail, key).Scan(&id)
+	return id, err
 }
 
-func deliver(db *pgxpool.Pool, deliveryID, kind string, cfg map[string]string, p payload) {
-	for attempt := 1; attempt <= 5; attempt++ {
-		err := send(kind, cfg, p)
-		if err == nil {
-			_, _ = db.Exec(context.Background(), `UPDATE alert_deliveries SET status='delivered',attempts=$2,delivered_at=NOW(),updated_at=NOW() WHERE id=$1`, deliveryID, attempt)
-			return
+func Start(db *pgxpool.Pool) context.CancelFunc {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := DeliverOne(ctx, db); err != nil && ctx.Err() == nil {
+					log.Print("alert queue processing failed")
+				}
+			}
 		}
-		status := "pending"
-		if attempt == 5 {
-			status = "dead"
-		}
-		_, _ = db.Exec(context.Background(), `UPDATE alert_deliveries SET status=$2,attempts=$3,last_error=$4,available_at=NOW()+($5::text||' seconds')::interval,updated_at=NOW() WHERE id=$1`, deliveryID, status, attempt, err.Error(), 1<<min(attempt, 6))
-		if attempt < 5 {
-			time.Sleep(time.Duration(1<<min(attempt, 6)) * time.Second)
+	}()
+	return cancel
+}
+
+// available_at doubles as a claim deadline. Late receipts cannot finish a newer claim.
+func DeliverOne(ctx context.Context, db *pgxpool.Pool) error {
+	var id, kind, enc string
+	var p payload
+	var deadline time.Time
+	var attempt, maxAttempts int
+	var enabled bool
+	err := db.QueryRow(ctx, `WITH job AS (
+ UPDATE alert_deliveries SET status='running',available_at=now()+interval '30 seconds',attempts=attempts+1,updated_at=now()
+ WHERE id=(SELECT id FROM alert_deliveries WHERE status IN ('pending','running') AND available_at<=now() ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT 1)
+ RETURNING *)
+ SELECT d.id,d.available_at,d.attempts,d.max_attempts,a.severity,a.title,a.source,a.detail,coalesce(c.kind,''),coalesce(c.config_enc,''),
+ coalesce(c.enabled AND a.severity=ANY(c.severities) AND a.status<>'resolved' AND (a.muted_until IS NULL OR a.muted_until<=now()),false)
+ FROM job d JOIN ops_alerts a ON a.id=d.alert_id AND a.tenant_id=d.tenant_id LEFT JOIN alert_channels c ON c.id=d.channel_id AND c.tenant_id=d.tenant_id`).Scan(&id, &deadline, &attempt, &maxAttempts, &p.Severity, &p.Title, &p.Source, &p.Detail, &kind, &enc, &enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	state, reason := "cancelled", ""
+	if enabled {
+		state, reason = "dead", "delivery failed"
+		if attempt <= maxAttempts {
+			raw, err := middleware.DecryptToken(enc)
+			var cfg map[string]string
+			if err == nil && json.Unmarshal([]byte(raw), &cfg) == nil && send(kind, cfg, p) == nil {
+				state, reason = "delivered", ""
+			} else if attempt < maxAttempts {
+				state = "pending"
+			}
 		}
 	}
+	_, err = db.Exec(ctx, `UPDATE alert_deliveries SET status=$3,last_error=$4,delivered_at=CASE WHEN $3='delivered' THEN now() END,
+ available_at=now()+$5*interval '1 second',attempts=least(attempts,max_attempts),updated_at=now() WHERE id=$1 AND status='running' AND available_at=$2`, id, deadline, state, reason, 1<<min(attempt, 6))
+	return err
 }
 
 func send(kind string, cfg map[string]string, p payload) error {
-	client := http.Client{Timeout: 5 * time.Second}
+	client := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	body, _ := json.Marshal(p)
 	target := ""
 	switch kind {

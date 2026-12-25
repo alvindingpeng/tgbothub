@@ -314,13 +314,22 @@ func (h *InteractionHandler) HandleOutbox(ctx context.Context, event outbox.Even
 		WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND status='published' ORDER BY version DESC LIMIT 1`,
 		payload.TenantID, payload.BotID, payload.ChatID).Scan(&version, &payload.Checksum, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if event.Kind == skillSyncEvent {
+		if event.Kind == skillSyncEvent && payload.Version == 0 {
 			return h.syncTelegramCommands(payload.BotID, payload.ChatID, 0, "", nil)
 		}
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if event.Kind == skillSyncEvent && payload.Version > 0 {
+		var enabled bool
+		if err := database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_health WHERE bot_id=$1 AND chat_id=$2 AND auto_repair)`, payload.BotID, payload.ChatID).Scan(&enabled); err != nil {
+			return err
+		}
+		if !enabled || version != payload.Version {
+			return nil
+		}
 	}
 	if event.Kind == interactionSyncEvent && version != payload.Version {
 		return nil

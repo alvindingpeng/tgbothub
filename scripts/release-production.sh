@@ -14,9 +14,12 @@ fi
 release="$root/releases/$release_id"
 previous="$(readlink -f "$root/current" 2>/dev/null || true)"
 version="$(cat "$artifact_dir/VERSION" 2>/dev/null || echo unknown)"
+test ! -e "$release"
 install -d "$release/opt" "$release/www"
 install -m 0755 "$artifact_dir/server" "$release/opt/server"
 install -m 0755 "$artifact_dir/bot-worker" "$release/opt/bot-worker"
+install -m 0755 "$artifact_dir/node-agent" "$release/opt/node-agent"
+test "$("$release/opt/node-agent" --version)" = "$version"
 cp -a "$artifact_dir/migrations" "$release/opt/"
 cp -a "$artifact_dir/frontend/." "$release/www/"
 install -d -o telegrambothub -g telegrambothub "$release/www/.next/cache"
@@ -44,6 +47,14 @@ for _ in $(seq 1 20); do
 done
 kill "$canary_pid" 2>/dev/null || true
 test "$ready" = 1
+rollback() {
+  if [ -n "$previous" ]; then
+    ln -sfn "$previous" "$root/current.new"
+    mv -Tf "$root/current.new" "$root/current"
+    systemctl restart telegrambothub telegrambothub-frontend
+  fi
+}
+trap rollback ERR
 ln -sfn "$release" "$root/current.new"
 mv -Tf "$root/current.new" "$root/current"
 install -d /etc/systemd/system/telegrambothub-frontend.service.d
@@ -65,7 +76,9 @@ if curl -fsS http://127.0.0.1:8080/health >/dev/null &&
   health_failed=0
 fi
 if [ "$health_failed" = 1 ]; then
-  if [ -n "$previous" ]; then ln -sfn "$previous" "$root/current"; systemctl restart telegrambothub telegrambothub-frontend; fi
+  trap - ERR
+  rollback
   exit 1
 fi
+trap - ERR
 echo "$previous" > "$release/previous-release"

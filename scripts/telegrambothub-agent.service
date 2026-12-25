@@ -1,0 +1,21 @@
+[Unit]
+Description=TelegramBotHub trusted worker node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=telegrambothub
+Group=telegrambothub
+EnvironmentFile=/etc/telegrambothub/agent.env
+ExecStart=/opt/telegrambothub/current/opt/node-agent
+Restart=always
+RestartSec=15
+KillMode=mixed
+TimeoutStopSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

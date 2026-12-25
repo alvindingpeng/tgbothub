@@ -580,8 +580,8 @@ export default function AdminPage() {
       // Remote handoff is asynchronous. Confirm its terminal state instead of
       // reporting success from the initial 202 response.
       if (dispatched?.migration_id) {
-        for (let attempt = 0; attempt < 10; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
+        for (let attempt = 0; attempt < 50; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
           const migration = await adminGetMigration(dispatched.migration_id);
           if (migration.status === 'succeeded' || migration.status === 'failed') {
             setMigrateErr(migration.status === 'failed');
@@ -1157,7 +1157,7 @@ export default function AdminPage() {
                           <td className="px-4 py-3 text-sm text-text-secondary">{n.cpu_percent.toFixed(1)}%</td>
                           <td className="px-4 py-3 text-sm text-text-secondary">{n.mem_percent.toFixed(1)}% <span className="text-[11px] text-text-muted">({formatMB(n.mem_used_mb)}/{formatMB(n.mem_total_mb)})</span></td>
                           <td className="px-4 py-3 text-sm text-text-secondary">{n.load1.toFixed(2)}</td>
-                          <td className="px-4 py-3 text-xs font-mono text-text-muted">{n.version || '-'}</td>
+                          <td className="px-4 py-3 text-xs font-mono text-text-muted">{n.version || '-'}<div>Agent · {n.id==='local'?'Local':n.agent_ready && n.status==='online'?'Ready':'—'}</div></td>
                           <td className="px-4 py-3 text-xs">
                             <span className={stale ? 'text-danger' : 'text-text-muted'}>{tr('nodes.agentHeartbeat')}{timeAgo(n.last_heartbeat)}{stale ? tr('nodes.lost') : ''}</span>
                             {typeof n.heartbeat_age_sec === 'number' && <span className="ml-2 text-[10px] text-text-muted">{n.heartbeat_age_sec}s</span>}
@@ -1338,7 +1338,7 @@ export default function AdminPage() {
                           ) : (
                             <div className="space-y-1.5">
                               {migrateOnNode.map((b: any) => (
-                                <MigrateAwayRow key={b.id} bot={b} targets={nodes.filter((x) => x.id !== migrateNode.id)} onMigrate={doMigrate} />
+                                <MigrateAwayRow key={b.id} bot={b} targets={nodes.filter((x) => x.id !== migrateNode.id && x.schedulable)} onMigrate={doMigrate} />
                               ))}
                             </div>
                           )}

@@ -33,7 +33,7 @@ func FinalizeMigrationForNode(ctx context.Context, db *pgxpool.Pool, migrationID
 		m.expires_at,n.fencing_token
 		FROM node_migrations m
 		JOIN nodes n ON n.id=m.target_node_id
-		WHERE m.id=$1 AND m.target_node_id=$2
+		WHERE m.id=$1 AND m.target_node_id=$2 AND n.lease_expires_at>NOW() AND n.status='online' AND n.scheduling_enabled
 		FOR UPDATE OF m,n`, migrationID, targetNodeID).
 		Scan(&botID, &sourceNodeID, &status, &targetFencingToken, &expiresAt, &nodeFencingToken)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -47,7 +47,7 @@ func FinalizeMigrationForNode(ctx context.Context, db *pgxpool.Pool, migrationID
 	}
 
 	err = tx.QueryRow(ctx, `SELECT owner_id,fencing_token FROM bot_runtime_leases
-		WHERE bot_id=$1 AND node_id=$2 AND expires_at>NOW()
+		WHERE bot_id=$1 AND node_id=$2 AND expires_at>NOW() AND worker_seen_at>NOW()-interval '35 seconds'
 		FOR UPDATE`, botID, targetNodeID).Scan(&leaseOwner, &leaseFence)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrMigrationLease
@@ -57,7 +57,7 @@ func FinalizeMigrationForNode(ctx context.Context, db *pgxpool.Pool, migrationID
 	}
 
 	var assignedNode string
-	err = tx.QueryRow(ctx, `SELECT COALESCE(node_id,'local') FROM bots WHERE id=$1 FOR UPDATE`, botID).Scan(&assignedNode)
+	err = tx.QueryRow(ctx, `SELECT COALESCE(node_id,'local') FROM bots WHERE id=$1 AND status='active' FOR UPDATE`, botID).Scan(&assignedNode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrMigrationNotFound
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/telegrambothub/backend/internal/botengine"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/opsalerts"
 	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/skills"
 	"golang.org/x/crypto/bcrypt"
@@ -270,9 +271,112 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 		exec("UPDATE workspace_members SET can_publish=true")
 		request("POST", path, "", 200)
 		request("POST", path, "", 409)
+		router.POST("/api/bots/:id/chats/:chatId/health/auto", middleware.AuthMiddleware(), SetAutoRepair)
+		request("POST", strings.TrimSuffix(path, "repair")+"auto", `{"enabled":true}`, 200)
+		exec(`UPDATE interaction_versions SET deployment_status='applied';UPDATE outbox_events SET status='succeeded'`)
+		for i := 0; i < 3; i++ {
+			probeConfiguration(&botengine.Instance{ID: bot, Bot: worker, Registry: registry}, "w")
+		}
+		var count int
+		check(db.QueryRow(ctx, `SELECT count(*) FROM outbox_events WHERE status='pending' AND idempotency_key LIKE 'health:%'`).Scan(&count))
+		if count != 1 {
+			t.Fatal("auto repair count", count)
+		}
 		exec("UPDATE bot_runtime_leases SET worker_seen_at=now()-interval '1 minute'")
 		if !strings.Contains(string(request("GET", "/api/ops/online", "", 200)), `"online":0`) {
 			t.Fatal("stale worker counted")
+		}
+	})
+	t.Run("task center recovers interrupted deliveries without exposing payloads", func(t *testing.T) {
+		router.GET("/api/ops/tasks", middleware.AuthMiddleware(), ListTasks)
+		router.POST("/api/ops/tasks/:source/:id/retry", middleware.AuthMiddleware(), RetryTask)
+		middleware.InitEncryption(uuid.NewString())
+		var hits atomic.Int32
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hits.Add(1) == 1 {
+				w.WriteHeader(503)
+			}
+		}))
+		defer target.Close()
+		enc, err := middleware.EncryptToken(fmt.Sprintf(`{"url":"%s/private"}`, target.URL))
+		check(err)
+		exec("INSERT INTO alert_channels(tenant_id,name,kind,config_enc) VALUES($1,'test','webhook',$2)", user, enc)
+		id, err := opsalerts.Raise(ctx, db, user, "warning", "test", "secret title", []byte("{}"), "fixture")
+		check(err)
+		var d string
+		check(db.QueryRow(ctx, "UPDATE alert_deliveries SET status='running',attempts=1,available_at=now()-interval '1 minute',max_attempts=2 WHERE alert_id=$1 RETURNING id", id).Scan(&d))
+		check(opsalerts.DeliverOne(ctx, db))
+		exec("INSERT INTO tenants(id,name,plan) VALUES($1,'elsewhere','pro')", id)
+		exec("INSERT INTO alert_deliveries(id,tenant_id,status) VALUES($1,$1,'dead')", id)
+		body := string(request("GET", "/api/ops/tasks?source=alert&state=failed", "", 200))
+		if !strings.Contains(body, d) || strings.Contains(body, id) || strings.Contains(body, "secret") || strings.Contains(body, "private") {
+			t.Fatal(body)
+		}
+		exec("UPDATE workspace_members SET role='owner'")
+		retry := "/api/ops/tasks/alert/"
+		request("POST", retry+id+"/retry", "", 409)
+		exec("UPDATE workspace_members SET role='viewer'")
+		request("POST", retry+d+"/retry", "", 403)
+		exec("UPDATE workspace_members SET role='owner'")
+		request("POST", retry+d+"/retry", "", 202)
+		request("POST", retry+d+"/retry", "", 409)
+		errors := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() { errors <- opsalerts.DeliverOne(ctx, db) }()
+		}
+		check(<-errors)
+		check(<-errors)
+		var state string
+		check(db.QueryRow(ctx, "SELECT status FROM alert_deliveries WHERE id=$1", d).Scan(&state))
+		if state != "delivered" || hits.Load() != 2 {
+			t.Fatal(state, hits.Load())
+		}
+		_, err = opsalerts.Raise(ctx, db, user, "warning", "test", "secret title", []byte("{}"), "fixture")
+		check(err)
+		exec("UPDATE ops_alerts SET status='resolved'")
+		check(opsalerts.DeliverOne(ctx, db))
+		if hits.Load() != 2 {
+			t.Fatal("sent resolved alert")
+		}
+		request("GET", "/api/ops/tasks", "", 200)
+	})
+	t.Run("scheduler reserves capacity and fails back on timeout", func(t *testing.T) {
+		exec(`INSERT INTO nodes(id,name,status,capacity,lease_expires_at,region,labels) VALUES('remote','remote','online',1,now()+interval '1 minute','hk','{"tier":"pro"}')`)
+		exec(`UPDATE nodes SET status='draining' WHERE id='local'`)
+		h := NewNodeHandler(nil)
+		router.POST("/migrate/:botId", h.MigrateBot)
+		tx, err := db.Begin(ctx)
+		check(err)
+		_, _, err = selectNode(ctx, tx, "", "", "", nil)
+		check(tx.Rollback(ctx))
+		if err == nil {
+			t.Fatal("accepted unready node for new bot")
+		}
+		request("POST", "/migrate/"+bot, `{"node_id":"remote"}`, 409)
+		exec(`UPDATE nodes SET token_hash=$1 WHERE id='remote'`, nodeTokenHash("test"))
+		router.POST("/agent/:id", func(c *gin.Context) { c.Request.Header.Set("X-Node-Token", c.Query("fixture")); h.Heartbeat(c) })
+		request("POST", "/agent/remote?fixture=bad", `{"agent_ready":true}`, 401)
+		request("POST", "/agent/remote?fixture=test", `{"agent_ready":true}`, 200)
+		router.GET("/nodes/:id", h.Get)
+		if !strings.Contains(string(request("GET", "/nodes/remote", "", 200)), `"schedulable":true`) {
+			t.Fatal("idle node not ready")
+		}
+		request("POST", "/migrate/"+bot, `{"region":"missing"}`, 409)
+		request("POST", "/migrate/"+bot, `{"region":"hk","required_labels":{"tier":"pro"}}`, 202)
+		other := uuid.NewString()
+		exec(`INSERT INTO bots(id,tenant_id,user_id,token_enc,status) VALUES($1,$2,$2,'other','active')`, other, user)
+		request("POST", "/migrate/"+other, `{"node_id":"remote"}`, 409)
+		exec(`UPDATE node_migrations SET expires_at=now()-interval '1 second'`)
+		h.sweepExpiredMigrations(ctx)
+		h.recoverAssignments(ctx)
+		var status, source string
+		check(db.QueryRow(ctx, `SELECT m.status,b.node_id FROM node_migrations m JOIN bots b ON b.id=m.bot_id WHERE b.id=$1`, bot).Scan(&status, &source))
+		if status != "failed" || source != "local" {
+			t.Fatal(status, source)
+		}
+		check(db.QueryRow(ctx, `SELECT status FROM node_migrations WHERE bot_id=$1`, other).Scan(&status))
+		if status != "starting_target" {
+			t.Fatal(status)
 		}
 	})
 }

@@ -39,7 +39,7 @@ func TestPostgresBotLeaseFencing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err = pool.Exec(ctx, `CREATE TABLE bot_runtime_leases(bot_id UUID PRIMARY KEY,node_id TEXT NOT NULL,owner_id TEXT NOT NULL,fencing_token BIGINT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
+	if _, err = pool.Exec(ctx, `CREATE TABLE bot_runtime_leases(worker_seen_at timestamptz,checked_at timestamptz,pending_updates int,webhook_state text,check_requested bool,bot_id UUID PRIMARY KEY,node_id TEXT NOT NULL,owner_id TEXT NOT NULL,fencing_token BIGINT NOT NULL,expires_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
 		t.Fatal(err)
 	}
 	store := postgresBotLeaseStore{db: pool}

@@ -6,7 +6,7 @@ import AppShell from '@/components/layout/AppShell';
 import {toast} from '@/components/ToastViewport';
 import api from '@/lib/api';
 
-type Group = {chat_id:string; title:string; user_menu:string; admin_menu:string; blocked_skills:string[]; fresh:boolean; version:number; deployment_status:string; checked_at:string};
+type Group = {auto_repair:boolean; chat_id:string; title:string; user_menu:string; admin_menu:string; blocked_skills:string[]; fresh:boolean; version:number; deployment_status:string; checked_at:string};
 type Bot = {id:string; username:string; status:string; node:string; worker_online:boolean; node_online:boolean; webhook:string; queued:number; checked_at:string; pending_updates:number; chats:Group[]};
 const button = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-tertiary disabled:opacity-50';
 
@@ -26,10 +26,10 @@ export default function HealthCenter() {
     const timer = setInterval(load, 15000);
     return () => clearInterval(timer);
   }, [load]);
-  async function act(bot:Bot, path:string) {
+  async function act(bot:Bot, path:string,body?:object) {
     setBusy(true);
     try {
-      await api.post('/bots/' + bot.id + '/' + path);
+      await api.post('/bots/' + bot.id + '/' + path,body);
       toast(zh ? '请求已提交，等待 Worker 确认' : 'Request submitted. Waiting for the worker.');
       await load();
     } catch { /* API interceptor shows request details */ } finally { setBusy(false); }
@@ -63,6 +63,10 @@ export default function HealthCenter() {
               {!!g.blocked_skills?.length && <p className="text-danger">{zh?'配置开启但被策略限制':'Blocked by policy'}: {g.blocked_skills.join(', ')}</p>}
               {g.checked_at && <time className="text-xs text-text-secondary">{new Date(g.checked_at).toLocaleString()}</time>}
             </div>
+            {(g.auto_repair || (g.fresh && !!g.version)) && <label className="flex items-center gap-2 py-2">
+              <input type="checkbox" checked={!!g.auto_repair} disabled={busy} onChange={()=>{if(g.auto_repair || window.confirm(zh?'连续两次发现差异时，用已发布版本自动覆盖 Telegram 菜单？每小时最多一次。':'Replace Telegram menus after two mismatches? At most once per hour.')) void act(b,'chats/'+g.chat_id+'/health/auto',{enabled:!g.auto_repair});}} />
+              {zh?'自动修复菜单':'Auto-repair menus'}
+            </label>}
             {g.fresh && [g.user_menu,g.admin_menu].includes('drift') && <button disabled={busy || !b.worker_online} className={button} onClick={()=>{if(window.confirm(zh?'用当前已发布配置覆盖该群 Telegram 菜单？':'Replace this group’s Telegram menus with the published configuration?')) void act(b,'chats/'+g.chat_id+'/health/repair');}}>{zh?'修复菜单':'Repair menus'}</button>}
           </div>)}
         </section>)}

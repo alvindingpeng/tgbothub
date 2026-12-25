@@ -131,7 +131,7 @@ func (h *AdminHandler) GetAllBots(c *gin.Context) {
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT b.id, COALESCE(b.username, ''), COALESCE(b.first_name, ''),
 		        b.status, b.created_at, u.email, COALESCE(NULLIF(u.name, ''), u.email),
-		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
+		        COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0), `+workerOnlineSQL+`
 		 FROM bots b
 		 JOIN users u ON b.user_id = u.id
 		 `+botStatsJoins+`
@@ -161,18 +161,21 @@ func (h *AdminHandler) GetAllBots(c *gin.Context) {
 	var bots []AdminBotItem
 	for rows.Next() {
 		var b AdminBotItem
-		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.CreatedAt, &b.OwnerEmail, &b.OwnerName, &b.ChatCount, &b.MsgCount); err != nil {
+		if err := rows.Scan(&b.ID, &b.Username, &b.FirstName, &b.Status, &b.CreatedAt, &b.OwnerEmail, &b.OwnerName, &b.ChatCount, &b.MsgCount, &b.Online); err != nil {
 			log.Printf("⚠️ 读取后台 Bot 数据失败: %v", err)
 			continue
 		}
 		b.Source = "database"
 		b.ProcessStatus = "stopped"
 		if h.engine != nil {
-			b.Online = h.engine.IsOnline(b.ID)
+
 			if ps := h.engine.GetProcessStatus(b.ID); ps != nil {
 				b.PID = ps.PID
 				b.ProcessStatus = ps.Status
 			}
+		}
+		if b.Online {
+			b.ProcessStatus = "running"
 		}
 		botMap[b.ID] = b
 		bots = append(bots, b)
@@ -376,17 +379,7 @@ func (h *AdminHandler) GetHealth(c *gin.Context) {
 		 FROM bots`).Scan(&totalBots, &activeBots, &pausedBots, &errorBots)
 
 	var activeWorkers int
-	rows, err := database.Pool.Query(ctx, `SELECT id FROM bots WHERE status='active'`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err == nil && h.engine != nil && h.engine.IsOnline(id) {
-				activeWorkers++
-			}
-		}
-	}
-
+	_ = database.Pool.QueryRow(ctx, `SELECT count(*) FROM bots b WHERE `+workerOnlineSQL).Scan(&activeWorkers)
 	stats := database.Pool.Stat()
 	c.JSON(http.StatusOK, gin.H{
 		"status": "ok",

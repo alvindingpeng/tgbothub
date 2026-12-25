@@ -1,0 +1,11 @@
+# Trusted worker nodes (1.1.0)
+
+The API supervises local bots. Do not start a second agent on the API node. An agent is a trusted Linux worker host, **not** a sandbox for third parties. Existing bot workers require access to the same encrypted application data and compatible encryption material. The node token authenticates control requests, not database queries. There is no automatic database role provisioning or untrusted-host isolation. Never copy the server environment or expose Redis or PostgreSQL publicly.
+
+1. Apply migrations 043 and 044 on the controller. Create a node in Admin, exchange its 15-minute bootstrap credential once via POST /api/internal/node-bootstrap (JSON field bootstrap_token) over HTTPS. Store node_id and node_token privately. Rotate in Admin to revoke. Do not log the request or response.
+2. On the approved node install the matching Linux node-agent and bot-worker files under /opt/telegrambothub/current/opt, executable by telegrambothub. Configure private storage connectivity, a dedicated database login, and a protected Redis tunnel. Supply /etc/telegrambothub/agent.env (root, 0600) from the secret manager:
+   - TBH_CONTROL_URL: HTTPS controller origin without /api; TBH_NODE_ID, TBH_NODE_TOKEN: exchanged identity.
+   - TBH_WORKER_BIN: absolute path to bot-worker. DATABASE_URL: PostgreSQL runtime DSN. REDIS_HOST, REDIS_PORT, ENCRYPTION_KEY: trusted worker runtime settings. No JWT or SSH credentials needed.
+3. Install scripts/telegrambothub-agent.service, reload systemd and start it. Verify the version, zero-worker heartbeat and available capacity in Admin before moving a test bot. The worker callback binds only to loopback. No remote IPC port is needed.
+4. A handoff reserves capacity for two minutes. Check the task center for completion and the health center for a fresh worker and verified menus. Draining triggers reassignment; expired nodes additionally wait 45 seconds and require an expired worker lease. Failed handoffs retain source assignment and cool down for five minutes. Menu auto-repair is opt-in and applies only to published menus.
+5. Before rollback, drain remote workers back to a compatible controller, wait for confirmation and stop the agent. Keep additive migrations while using the old controller. Never downgrade the schema while new workers are running.

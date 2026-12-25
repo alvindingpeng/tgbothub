@@ -311,18 +311,12 @@ func (h *CollaborationHandler) CreateAlert(c *gin.Context) {
 		Error(c, 400, "invalid alert")
 		return
 	}
-	id := uuid.NewString()
 	raw, _ := json.Marshal(req.Detail)
 	dedupeKey := fmt.Sprintf("%x", sha256.Sum256([]byte(req.Source+"\x00"+req.Title)))
-	err := database.Pool.QueryRow(context.Background(), `INSERT INTO ops_alerts(id,tenant_id,severity,source,title,detail,dedupe_key)
-		VALUES($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT(tenant_id,dedupe_key) WHERE dedupe_key<>'' AND status IN ('open','acknowledged')
-		DO UPDATE SET severity=EXCLUDED.severity,detail=EXCLUDED.detail,occurrence_count=ops_alerts.occurrence_count+1,last_seen_at=NOW()
-		RETURNING id`, id, middleware.GetTenantID(c), req.Severity, req.Source, req.Title, raw, dedupeKey).Scan(&id)
+	id, err := opsalerts.Raise(c.Request.Context(), database.Pool, middleware.GetTenantID(c), req.Severity, req.Source, req.Title, raw, dedupeKey)
 	if err != nil {
 		Error(c, 500, "create alert failed")
 		return
 	}
-	opsalerts.Notify(database.Pool, id, middleware.GetTenantID(c), req.Severity, req.Title, req.Source, req.Detail)
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }

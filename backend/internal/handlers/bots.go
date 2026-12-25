@@ -32,8 +32,10 @@ const botStatsJoins = `LEFT JOIN (SELECT bot_id, COUNT(*) AS chat_count FROM cha
 		WHERE created_at > NOW() - INTERVAL '24 hours' GROUP BY bot_id
 	) ml ON ml.bot_id = b.id`
 
+const workerOnlineSQL = `(b.status='active' AND EXISTS(SELECT 1 FROM bot_runtime_leases l WHERE l.bot_id=b.id AND l.node_id=coalesce(b.node_id,'local') AND l.expires_at>now() AND l.worker_seen_at>now()-interval '35 seconds'))`
+
 const botListStatsQuery = `SELECT b.id, b.user_id, COALESCE(b.username,''), COALESCE(b.first_name,''), b.status, b.created_at, b.updated_at,
-	COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0)
+	COALESCE(ch.chat_count, 0), COALESCE(ml.msg_count, 0), ` + workerOnlineSQL + `
 	FROM bots b ` + botStatsJoins + `
 	WHERE b.tenant_id = $1
 	ORDER BY b.created_at DESC`
@@ -56,10 +58,9 @@ func (h *BotHandler) List(c *gin.Context) {
 	for rows.Next() {
 		var b models.BotWithStats
 		if err := rows.Scan(&b.ID, &b.UserID, &b.Username, &b.FirstName, &b.Status,
-			&b.CreatedAt, &b.UpdatedAt, &b.ChatCount, &b.MsgCount); err != nil {
+			&b.CreatedAt, &b.UpdatedAt, &b.ChatCount, &b.MsgCount, &b.Online); err != nil {
 			continue
 		}
-		b.Online = h.engine != nil && h.engine.IsOnline(b.ID)
 		bots = append(bots, b)
 	}
 
@@ -197,31 +198,25 @@ func (h *BotHandler) Create(c *gin.Context) {
 	// 存入数据库
 	log.Printf("🤖 正在保存 bot 到数据库...")
 	var bot models.Bot
-	err = database.Pool.QueryRow(context.Background(),
-		`INSERT INTO bots (user_id, tenant_id, token_enc, username, first_name, status)
-		 VALUES ($1, $2, $3, $4, $5, 'active')
-		 RETURNING id, user_id, username, first_name, status, created_at, updated_at`,
-		userID, tenantID, encToken, botUsername, botFirstName).
-		Scan(&bot.ID, &bot.UserID, &bot.Username, &bot.FirstName, &bot.Status, &bot.CreatedAt, &bot.UpdatedAt)
+	ctx := c.Request.Context()
+	tx, err := database.Pool.Begin(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败: " + err.Error()})
+		Error(c, 500, "storage unavailable")
 		return
 	}
-	log.Printf("🤖 bot 已保存到数据库, id=%s", bot.ID)
-
-	// 异步启动 bot 实例（不阻塞用户请求）
-	go func() {
-		log.Printf("🤖 后台启动 bot id=%s", bot.ID)
-		if err := h.engine.StartBot(bot.ID, encToken); err != nil {
-			log.Printf("🤖 bot 启动失败 id=%s: %v", bot.ID, err)
-			database.Pool.Exec(context.Background(),
-				`UPDATE bots SET status = 'error' WHERE id = $1`, bot.ID)
-		} else {
-			log.Printf("🤖 bot 启动成功 id=%s", bot.ID)
-		}
-	}()
-
-	log.Printf("🤖 创建完成，返回响应")
+	defer tx.Rollback(ctx)
+	node, _, err := selectNode(ctx, tx, "", "", "", nil)
+	if err != nil {
+		Error(c, 409, "no node with available capacity")
+		return
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO bots(user_id,tenant_id,token_enc,username,first_name,status,node_id) VALUES($1,$2,$3,$4,$5,'active',$6)
+ RETURNING id,user_id,username,first_name,status,created_at,updated_at`, userID, tenantID, encToken, botUsername, botFirstName, node).Scan(&bot.ID, &bot.UserID, &bot.Username, &bot.FirstName, &bot.Status, &bot.CreatedAt, &bot.UpdatedAt)
+	if err != nil || tx.Commit(ctx) != nil {
+		Error(c, 500, "保存失败")
+		return
+	}
+	// Only the assigned node starts the bot on its next reconciliation pass.
 	c.JSON(http.StatusCreated, bot)
 }
 
@@ -417,32 +412,47 @@ func (h *BotHandler) ToggleStatus(c *gin.Context) {
 		}
 	}
 
-	var encToken string
-	err = database.Pool.QueryRow(context.Background(),
-		`SELECT token_enc FROM bots WHERE id = $1`, botID).Scan(&encToken)
-	if err != nil {
-		Error(c, http.StatusInternalServerError, "查询失败")
-		return
-	}
-
 	switch req.Action {
-	case "stop":
-		h.engine.StopBot(botID)
-		database.Pool.Exec(context.Background(),
-			`UPDATE bots SET status = 'paused' WHERE id = $1`, botID)
-		Audit(c, "bot.stop", "bot", botID, nil)
-		c.JSON(http.StatusOK, gin.H{"status": "paused"})
-
-	case "start":
-		if err := h.engine.StartBot(botID, encToken); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "启动失败: " + err.Error()})
-			return
+	case "start", "stop":
+		status := "active"
+		if req.Action == "stop" {
+			status = "paused"
 		}
-		database.Pool.Exec(context.Background(),
-			`UPDATE bots SET status = 'active' WHERE id = $1`, botID)
-		Audit(c, "bot.start", "bot", botID, nil)
-		c.JSON(http.StatusOK, gin.H{"status": "active"})
-
+		ctx := c.Request.Context()
+		if status == "active" && currentStatus != "active" {
+			tx, err := database.Pool.Begin(ctx)
+			if err != nil {
+				Error(c, 500, "storage unavailable")
+				return
+			}
+			defer tx.Rollback(ctx)
+			var current string
+			if tx.QueryRow(ctx, `SELECT coalesce(node_id,'local') FROM bots WHERE id=$1 AND status<>'active' FOR UPDATE`, botID).Scan(&current) != nil {
+				Error(c, 409, "bot state changed")
+				return
+			}
+			target, _, err := selectNode(ctx, tx, "", current, "", nil)
+			if err != nil {
+				target, _, err = selectNode(ctx, tx, "", "", "", nil)
+			}
+			if err != nil {
+				Error(c, 409, "no node with available capacity")
+				return
+			}
+			if _, err = tx.Exec(ctx, `UPDATE bots SET status='active',node_id=$2 WHERE id=$1`, botID, target); err != nil || tx.Commit(ctx) != nil {
+				Error(c, 500, "update bot failed")
+				return
+			}
+		}
+		if status == "paused" {
+			if _, err = database.Pool.Exec(ctx, `UPDATE bots SET status='paused' WHERE id=$1`, botID); err != nil {
+				Error(c, 500, "update bot failed")
+				return
+			}
+			h.engine.StopBot(botID)
+		}
+		Audit(c, "bot."+req.Action, "bot", botID, nil)
+		c.JSON(200, gin.H{"status": status})
 	default:
 		Error(c, http.StatusBadRequest, "无效操作")
 	}
