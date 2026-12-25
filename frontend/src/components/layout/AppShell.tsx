@@ -52,9 +52,9 @@ export default function AppShell({ children, title, subtitle, onAddBot }: AppShe
 
   return (
     <div className="flex min-h-[100dvh] overflow-hidden">
-      <Sidebar className="hidden md:flex" />
-      {menuOpen && <div className="fixed inset-0 z-[70] md:hidden"><button type="button" className="absolute inset-0 bg-black/35" onClick={() => setMenuOpen(false)} aria-label="Close menu backdrop" /><Sidebar className="relative h-full shadow-xl" onNavigate={() => setMenuOpen(false)} /><button type="button" onClick={() => setMenuOpen(false)} className="absolute left-[15.5rem] top-3 flex h-10 w-10 items-center justify-center rounded-lg bg-card text-text-secondary shadow-lg" aria-label="Close menu"><X className="h-5 w-5" /></button></div>}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <Sidebar className="hidden lg:flex" />
+      {menuOpen && <div className="fixed inset-0 z-[70] lg:hidden"><button type="button" className="absolute inset-0 bg-black/35" onClick={() => setMenuOpen(false)} aria-label="Close menu backdrop" /><Sidebar className="relative h-full shadow-xl" onNavigate={() => setMenuOpen(false)} /><button type="button" onClick={() => setMenuOpen(false)} className="absolute left-[15.5rem] top-3 flex h-10 w-10 items-center justify-center rounded-lg bg-card text-text-secondary shadow-lg" aria-label="Close menu"><X className="h-5 w-5" /></button></div>}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar title={title ?? t('dashboard')} subtitle={subtitle} onAddBot={onAddBot} onMenu={() => setMenuOpen(true)} onSearch={() => setPaletteOpen(true)} />
         <div className="flex-1 overflow-y-auto p-3 sm:p-6"><GuidedSetup />{children}</div>
       </main>

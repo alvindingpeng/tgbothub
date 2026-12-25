@@ -92,8 +92,9 @@ export default function BotsPage() {
           </button>
         </div>
       ) : (
-        <div className="bg-card border border-border rounded-card shadow-sm overflow-hidden">
-          <table className="w-full">
+        <div className="overflow-hidden rounded-card border border-border bg-card shadow-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[620px]">
             <thead>
               <tr className="border-b border-border bg-tertiary">
                 <th className="px-5 py-3 text-left text-xs font-semibold text-text-secondary">{tc('name')}</th>
@@ -172,13 +173,14 @@ export default function BotsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {/* Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-          <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-card border border-border bg-card p-6 shadow-lg">
             <h3 className="text-lg font-bold mb-4">{t('addBot')}</h3>
             {error && <div className="mb-4 p-3 rounded-lg bg-danger/10 text-danger text-sm">{error}</div>}
             <div className="space-y-4">

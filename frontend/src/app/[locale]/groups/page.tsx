@@ -78,8 +78,9 @@ export default function GroupsPage() {
           <Link href="/bots" className="inline-block mt-3 text-xs text-accent hover:underline">{t('goToBots')}</Link>
         </div>
       ) : (
-        <div className="bg-card border border-border rounded-card overflow-hidden">
-          <table className="w-full">
+        <div className="overflow-hidden rounded-card border border-border bg-card">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px]">
             <thead>
               <tr className="border-b border-border bg-tertiary">
                 {([t('colName'), t('colType'), t('colMembers'), t('colBot'), tc('actions')]).map(h => (
@@ -126,6 +127,7 @@ export default function GroupsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </AppShell>

@@ -130,7 +130,7 @@ export default function SkillsPage() {
           <p className="text-sm text-text-secondary">{t('empty')}</p>
         </div>
       ) : (
-        <div className="grid grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filtered.map((skill) => {
             const Icon = iconMap[skill.icon] || Package;
             const colors =

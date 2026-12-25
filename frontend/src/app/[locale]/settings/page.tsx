@@ -429,7 +429,7 @@ export default function SettingsPage() {
             <h3 className="text-sm font-semibold">{tr('planInfo')}</h3>
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             {/* Current plan card */}
             <div
               className="rounded-xl p-5 border"
@@ -451,7 +451,7 @@ export default function SettingsPage() {
             </div>
 
             {/* Usage stats */}
-            <div className="col-span-2 space-y-3">
+            <div className="space-y-3 xl:col-span-2">
               {usageItems.map((item) => (
                 <div key={item.label}>
                   <div className="flex justify-between text-[11px] mb-1">
@@ -511,8 +511,8 @@ export default function SettingsPage() {
 
       {/* Create Key Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-          <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-card border border-border bg-card p-6 shadow-lg">
             <h3 className="text-lg font-bold mb-4">{tr('keys.createTitle')}</h3>
             {error && <div className="mb-4 p-3 rounded-lg bg-danger/10 text-danger text-sm">{error}</div>}
             <div className="space-y-4">
@@ -574,7 +574,7 @@ export default function SettingsPage() {
 
       {/* Create Subscription Modal */}
       {showSubModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md max-h-[85vh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">{tr('sub.createTitle')}</h3>
             {subError && <div className="mb-4 p-3 rounded-lg bg-danger/10 text-danger text-sm">{subError}</div>}
@@ -653,8 +653,8 @@ export default function SettingsPage() {
 
       {/* Show Created Key Modal */}
       {showKeyModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-          <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-card border border-border bg-card p-6 shadow-lg">
             <div className="flex items-center gap-2 mb-2">
               <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-success/10">
                 <Check className="w-5 h-5 text-success" />

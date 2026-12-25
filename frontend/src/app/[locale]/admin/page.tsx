@@ -845,7 +845,7 @@ export default function AdminPage() {
 
           {/* Overview */}
           {tab === 'overview' && stats && (
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               {[
                 { key: 'totalUsers', value: stats.total_users, icon: Users, color: 'var(--accent)' },
                 { key: 'totalBots', value: stats.total_bots, icon: Bot, color: 'var(--telegram)' },
@@ -866,7 +866,7 @@ export default function AdminPage() {
           )}
 
           {tab === 'health' && health && (
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               {[
                 { label: tr('health.database'), value: health.database.status, detail: tr('health.connections', { n: health.database.open_connections }) },
                 { label: 'Redis', value: health.redis.status, detail: tr('health.cacheAndLimit') },
@@ -881,9 +881,9 @@ export default function AdminPage() {
                   <div className="mt-1 text-xs text-text-secondary">{item.detail}</div>
                 </div>
               ))}
-              <div className="col-span-3 bg-card border border-border rounded-card p-4">
+              <div className="sm:col-span-3 bg-card border border-border rounded-card p-4">
                 <div className="text-sm font-semibold mb-2">{tr('health.runtimeTitle')}</div>
-                <div className="grid grid-cols-5 gap-3 text-sm">
+                <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
                   <div>{tr('health.botTotal')}{health.bots.total}</div>
                   <div>{tr('health.botActive')}{health.bots.active}</div>
                   <div>{tr('health.botPaused')}{health.bots.paused}</div>
@@ -902,7 +902,8 @@ export default function AdminPage() {
                 <input value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('users.searchPlaceholder')}
                   className="flex-1 bg-transparent text-sm focus:outline-none" />
               </div>
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px]">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
                     {[tr('users.colUser'), tr('users.colRole'), tr('users.colPlan'), 'Bot', tc('createdAt'), tc('actions')].map(h =>
@@ -958,13 +959,15 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
           {/* Bots */}
           {tab === 'bots' && (
             <div className="bg-card border border-border rounded-card overflow-hidden">
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[880px]">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
                     {['Bot', tr('botsTab.colChats'), tr('botsTab.colMessages'), tr('botsTab.colProcess'), tr('botsTab.colPid'), tr('botsTab.colOwner'), tc('createdAt')].map(h =>
@@ -1000,6 +1003,7 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
@@ -1043,7 +1047,7 @@ export default function AdminPage() {
                         <div className="text-xs text-text-muted">{tr('wg.noPeers')}</div>
                       ) : (
                         <div className="overflow-x-auto">
-                          <table className="w-full text-xs">
+                          <table className="w-full min-w-[640px] text-xs">
                             <thead><tr className="border-b border-border text-text-secondary">
                               <th className="text-left py-1 pr-2">{tr('wg.colNode')}</th><th className="text-left py-1 pr-2">{tr('wg.colInternalIp')}</th><th className="text-left py-1 pr-2">{tr('wg.colEndpoint')}</th><th className="text-left py-1 pr-2">{tr('wg.colHandshake')}</th><th className="text-left py-1 pr-2">{tr('wg.colTraffic')}</th><th className="text-left py-1 pr-2">{tr('wg.colActions')}</th>
                             </tr></thead>
@@ -1089,7 +1093,8 @@ export default function AdminPage() {
               </div>
 
               <div className="bg-card border border-border rounded-card overflow-hidden">
-                <table className="w-full">
+                <div className="overflow-x-auto">
+                <table className="w-full min-w-[1080px]">
                   <thead>
                     <tr className="border-b border-border bg-tertiary">
                       {['colName', 'colStatus', 'colOrder', 'colCapacity', 'colCpu', 'colMem', 'colLoad', 'colVersion', 'colHeartbeat', 'colActions'].map((h) =>
@@ -1207,6 +1212,7 @@ export default function AdminPage() {
                     })}
                   </tbody>
                 </table>
+                </div>
                 {nodeMsg && (
                   <div className={cn('mt-2 text-xs', nodeErr ? 'text-danger' : 'text-success')}>{nodeMsg}</div>
                 )}
@@ -1429,7 +1435,7 @@ export default function AdminPage() {
                 'maintenance_mode',
               ].map((key) => (
                 <div key={key} className="flex items-center gap-3">
-                  <label className="text-xs text-text-muted w-56 truncate">{tr(`settings.k.${key}`)}</label>
+                  <label className="w-28 shrink-0 truncate text-xs text-text-muted sm:w-56">{tr(`settings.k.${key}`)}</label>
                   {['registration_enabled','maintenance_mode'].includes(key) ? (
                     <label className="inline-flex items-center cursor-pointer select-none">
                       <input type="checkbox" className="sr-only peer" checked={settings[key] === 'true'}
@@ -1457,7 +1463,7 @@ export default function AdminPage() {
             <div className="bg-card border border-border rounded-card p-4 space-y-3">
               <div className="text-sm font-semibold mb-2">{tr('webhook.title')}</div>
               <div className="flex items-center gap-3">
-                <label className="text-xs text-text-muted w-56">{tr('webhook.enableLabel')}</label>
+                <label className="w-28 shrink-0 text-xs text-text-muted sm:w-56">{tr('webhook.enableLabel')}</label>
                 <select value={settings.bot_webhook_enabled || 'false'} onChange={e => setSettings({ ...settings, bot_webhook_enabled: e.target.value })}
                   className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent">
                   <option value="true">{tr('webhook.yes')}</option>
@@ -1465,12 +1471,12 @@ export default function AdminPage() {
                 </select>
               </div>
               <div className="flex items-center gap-3">
-                <label className="text-xs text-text-muted w-56">{tr('webhook.domainLabel')}</label>
+                <label className="w-28 shrink-0 text-xs text-text-muted sm:w-56">{tr('webhook.domainLabel')}</label>
                 <input value={settings.bot_webhook_domain || ''} onChange={e => setSettings({ ...settings, bot_webhook_domain: e.target.value })}
                   className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent" placeholder="example.com" />
               </div>
               <div className="flex items-center gap-3">
-                <label className="text-xs text-text-muted w-56">Secret Token</label>
+                <label className="w-28 shrink-0 text-xs text-text-muted sm:w-56">Secret Token</label>
                 <input value={settings.bot_webhook_secret || ''} onChange={e => setSettings({ ...settings, bot_webhook_secret: e.target.value })}
                   className="flex-1 px-2 py-1 text-sm rounded border border-border bg-tertiary focus:outline-none focus:border-accent font-mono" />
               </div>
@@ -1596,7 +1602,8 @@ export default function AdminPage() {
           {/* Orders */}
           {tab === 'orders' && (
             <div className="bg-card border border-border rounded-card overflow-hidden">
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[840px]">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
                     {['colId', 'colUser', 'colPlan', 'colAmount', 'colChannel', 'colStatus', 'colTime'].map(h => <th key={h} className="px-4 py-2 text-left text-xs font-semibold text-text-secondary">{tr(`orders.${h}`)}</th>)}
@@ -1618,6 +1625,7 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
@@ -1739,7 +1747,7 @@ export default function AdminPage() {
 
             // ---- 卡片列表视图 ----
             return (
-              <div className="grid grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {skills.map(s => {
                   const Icon = skillIconMap[s.icon] || Package;
                   const colors = skillIconColors[s.id] || { bg: 'rgba(100,116,139,0.1)', color: 'var(--text-secondary)' };
@@ -1868,7 +1876,8 @@ export default function AdminPage() {
                 {monitorAlerts.alerts.length === 0 ? (
                   <div className="text-xs text-text-muted">{tr('monitor.recentEmpty')}</div>
                 ) : (
-                  <table className="w-full text-xs">
+                  <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] text-xs">
                     <thead>
                       <tr className="border-b border-border text-text-secondary">
                         <th className="px-2 py-1 text-left">{tr('monitor.colKey')}</th>
@@ -1886,6 +1895,7 @@ export default function AdminPage() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </div>
             </div>
@@ -1906,7 +1916,8 @@ export default function AdminPage() {
                 {tr('audit.refresh')}
                 </button>
               </div>
-              <table className="w-full">
+              <div className="overflow-x-auto">
+              <table className="w-full min-w-[880px]">
                 <thead>
                   <tr className="border-b border-border bg-tertiary">
                     {['colTime', 'colActor', 'colAction', 'colTarget', 'colIp', 'colDetail'].map(h => (
@@ -1943,6 +1954,7 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>

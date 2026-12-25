@@ -253,7 +253,7 @@ export default function InteractionPage() {
         )}
 
         {/* 3-column workspace */}
-        <div className={`min-h-0 flex-1 grid-cols-1 lg:grid-cols-[340px_1fr_300px] ${tab === 'panels' || tab === 'menubutton' ? 'hidden' : 'grid'}`}>
+        <div className={`min-h-0 flex-1 grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)_300px] ${tab === 'panels' || tab === 'menubutton' ? 'hidden' : 'grid'}`}>
           {/* left: list */}
           <aside className="overflow-auto border-r border-zinc-200 p-2 dark:border-zinc-800">
             {tab === 'commands' ? (

@@ -177,7 +177,7 @@ export default function BotDetailPage() {
                 {restarting ? tr('proc.restarting') : tr('proc.restart')}
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-4 text-xs">
+            <div className="grid grid-cols-2 gap-4 text-xs sm:grid-cols-4">
               <div>
                 <div className="text-text-muted mb-1">{tr('proc.state')}</div>
                 <div className="flex items-center gap-1.5">
@@ -286,8 +286,8 @@ export default function BotDetailPage() {
 
       {/* Add Chat Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
-          <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-card border border-border bg-card p-6 shadow-lg">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">{tr('modal.title')}</h3>
               <button

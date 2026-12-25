@@ -91,7 +91,7 @@ export default function UpgradePage() {
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-6 max-w-4xl mx-auto">
+      <div className="mx-auto grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-3">
         {plans.sort((a, b) => {
           const order: Record<string, number> = { free: 0, pro: 1, enterprise: 2 };
           return (order[a.plan] || 0) - (order[b.plan] || 0);
@@ -147,7 +147,7 @@ export default function UpgradePage() {
 
       {/* Payment Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/30 flex items-center justify-center z-50">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
           <div className="bg-card border border-border rounded-card shadow-lg p-6 w-full max-w-md">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">{t('confirmUpgrade')}</h3>
