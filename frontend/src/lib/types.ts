@@ -171,6 +171,7 @@ export interface SkillInstance {
 // ============ Rule Engine Schema (from GET /rule-schemas) ============
 // 后端注册表驱动的元数据，前端据此渲染规则编辑器，不再硬编码。
 export interface SchemaParamOption {
+  skill_id?: string;
   value: string;
   label_zh: string;
   label_en: string;

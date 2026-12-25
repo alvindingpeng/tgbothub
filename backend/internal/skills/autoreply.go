@@ -117,6 +117,7 @@ func (s *AutoReply) HandleMessage(ctx SkillContext, msg *telebot.Message) error 
 		}
 		if err == nil {
 			ctx.Logger("replied", "auto-reply", fmt.Sprintf("匹配关键词「%s」已回复", rule.Keyword))
+			ctx.emit("skill.auto-reply.replied", msg.Sender)
 		}
 		return err
 	}

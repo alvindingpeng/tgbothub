@@ -98,6 +98,9 @@ func (h *RuleHandler) CreateRule(c *gin.Context) {
 	if !AuthorizeRuleScope(c, userID, req.BotID, req.ChatID) {
 		return
 	}
+	if !allowSkillBindings(c, automationDefinition{BotID: req.BotID, ChatID: req.ChatID, Trigger: req.Trigger, Actions: req.Actions}) {
+		return
+	}
 
 	triggerJSON, _ := json.Marshal(req.Trigger)
 	conditionsJSON, _ := json.Marshal(req.Conditions)
@@ -155,6 +158,11 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 
 	if !AuthorizeRule(c, userID, ruleID) {
 		return
+	}
+	if req.Trigger != nil || req.Actions != nil || req.Enabled != nil && *req.Enabled {
+		if !allowStoredSkillBindings(c, userID, ruleID, req.Trigger, req.Actions) {
+			return
+		}
 	}
 
 	// 构建动态 UPDATE 语句
@@ -222,6 +230,21 @@ func (h *RuleHandler) UpdateRule(c *gin.Context) {
 	OKMessage(c, "规则已更新")
 }
 
+func allowStoredSkillBindings(c *gin.Context, tenant, id string, trigger *ruleengine.TriggerConfig, actions *[]ruleengine.Action) bool {
+	var d automationDefinition
+	if err := database.Pool.QueryRow(c.Request.Context(), "SELECT bot_id,chat_id,trigger,actions FROM rules WHERE id=$1 AND tenant_id=$2", id, tenant).Scan(&d.BotID, &d.ChatID, &d.Trigger, &d.Actions); err != nil {
+		Error(c, 500, "cannot verify skill bindings")
+		return false
+	}
+	if trigger != nil {
+		d.Trigger = *trigger
+	}
+	if actions != nil {
+		d.Actions = *actions
+	}
+	return allowSkillBindings(c, d)
+}
+
 // DeleteRule 删除规则
 func (h *RuleHandler) DeleteRule(c *gin.Context) {
 	userID := middleware.GetTenantID(c)
@@ -258,6 +281,9 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 		return
 	}
 
+	if req.Enabled && !allowStoredSkillBindings(c, userID, ruleID, nil, nil) {
+		return
+	}
 	_, err := database.Pool.Exec(context.Background(),
 		`UPDATE rules SET enabled = $2, updated_at = NOW() WHERE id = $1`,
 		ruleID, req.Enabled)

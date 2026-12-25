@@ -19,6 +19,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/middleware"
 	"github.com/telegrambothub/backend/internal/outbox"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
@@ -184,11 +185,78 @@ func (h *InteractionHandler) Validate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	issues := validateInteractionConfig(cfg)
+	issues := append(validateInteractionConfig(cfg), interactionSkillIssues(c, cfg)...)
 	c.JSON(http.StatusOK, gin.H{"ok": len(issues) == 0, "issues": issues})
 }
 
 var studioCommandName = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+type studioFlow struct {
+	Path, Label string
+	Actions     []ruleengine.Action
+}
+
+func studioFlows(cfg interactionConfig) ([]studioFlow, []ruleengine.CommandPolicy, error) {
+	var flows []studioFlow
+	policies := make([]ruleengine.CommandPolicy, 0, len(cfg.Commands))
+	for n, raw := range cfg.Commands {
+		var cmd struct {
+			ruleengine.CommandPolicy
+			Actions []ruleengine.Action
+		}
+		if err := json.Unmarshal(raw, &cmd); err != nil {
+			return nil, nil, err
+		}
+		policies = append(policies, cmd.CommandPolicy)
+		if cmd.Enabled && !cmd.MenuOnly {
+			flows = append(flows, studioFlow{fmt.Sprintf("commands[%d].actions", n), "/" + cmd.Name, cmd.Actions})
+		}
+	}
+	for n, raw := range cfg.Menus {
+		var menu struct {
+			Enabled bool
+			Title   string
+			OnEnter []ruleengine.Action `json:"on_enter"`
+			Buttons []struct {
+				Text     string
+				Enabled  bool
+				Behavior struct {
+					Type string
+					Run  struct{ Actions []ruleengine.Action } `json:"run_actions"`
+				}
+			}
+		}
+		if err := json.Unmarshal(raw, &menu); err != nil {
+			return nil, nil, err
+		}
+		if !menu.Enabled {
+			continue
+		}
+		flows = append(flows, studioFlow{fmt.Sprintf("menus[%d].on_enter", n), menu.Title, menu.OnEnter})
+		for j, b := range menu.Buttons {
+			if b.Enabled && b.Behavior.Type == "run_actions" {
+				flows = append(flows, studioFlow{fmt.Sprintf("menus[%d].buttons[%d].behavior.run_actions.actions", n, j), menu.Title + " / " + b.Text, b.Behavior.Run.Actions})
+			}
+		}
+	}
+	return flows, policies, nil
+}
+
+func interactionSkillIssues(c *gin.Context, cfg interactionConfig) []gin.H {
+	flows, policies, err := studioFlows(cfg)
+	if err != nil {
+		return []gin.H{validationIssue("error", "invalid_actions", "actions", "动作格式无效", "Invalid actions")}
+	}
+	engine := ruleengine.NewEngine(database.Pool, nil, nil)
+	engine.DraftCommands = policies
+	var issues []gin.H
+	for _, flow := range flows {
+		for _, issue := range engine.SkillIssues(c.Request.Context(), ruleengine.Rule{TenantID: middleware.GetTenantID(c), BotID: &cfg.BotID, ChatID: &cfg.ChatID, Actions: flow.Actions}) {
+			issues = append(issues, validationIssue(issue.Severity, issue.Code, flow.Path, "请检查技能启用状态、命令权限和动作配置："+issue.Message, issue.Message))
+		}
+	}
+	return issues
+}
 
 func validateInteractionConfig(cfg interactionConfig) []gin.H {
 	issues := make([]gin.H, 0)
@@ -244,7 +312,7 @@ func (h *InteractionHandler) Publish(c *gin.Context) {
 	if req.Config.SchemaVersion == 0 {
 		req.Config.SchemaVersion = 1
 	}
-	if issues := validateInteractionConfig(req.Config); len(issues) > 0 {
+	if issues := append(validateInteractionConfig(req.Config), interactionSkillIssues(c, req.Config)...); len(issues) > 0 {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "interaction validation failed", "issues": issues})
 		return
 	}
@@ -535,6 +603,16 @@ func (h *InteractionHandler) Rollback(c *gin.Context) {
 	var raw []byte
 	if database.Pool.QueryRow(context.Background(), `SELECT config FROM interaction_versions WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, middleware.GetTenantID(c), botID, chatID, req.Version).Scan(&raw) != nil {
 		Error(c, http.StatusNotFound, "interaction version not found")
+		return
+	}
+	var snapshot interactionConfig
+	if json.Unmarshal(raw, &snapshot) != nil {
+		Error(c, 422, "invalid interaction version")
+		return
+	}
+	snapshot.BotID, snapshot.ChatID = botID, chatID
+	if issues := interactionSkillIssues(c, snapshot); len(issues) > 0 {
+		c.JSON(422, gin.H{"error": "interaction validation failed", "issues": issues})
 		return
 	}
 	checksum := interactionChecksum(raw)

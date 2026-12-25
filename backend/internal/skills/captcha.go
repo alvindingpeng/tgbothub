@@ -466,6 +466,7 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 	}
 
 	ctx.Logger("passed", "captcha", fmt.Sprintf("%s 验证通过", GetUserDisplayName(user)))
+	ctx.emit("skill.captcha.passed", user)
 	return nil
 }
 

@@ -93,6 +93,8 @@ export const getSkillInstances = (botId: string, chatId: string) =>
   api.get(`/bots/${botId}/chats/${chatId}/skills`).then((r) => r.data);
 export type SkillImpact = {
   commands: string[]; tasks: number; draft?: string[]; published?: string[];
+  automations?: string[]; incomplete?: boolean;
+  orchestration_24h?: { sent: number; failed: number };
   preflight?: { permissions: string[] | null; missing: string[] };
 };
 export const getSkillImpact = (botId: string, chatId: string, skillId: string, config?: Record<string, unknown>) => {

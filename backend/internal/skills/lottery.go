@@ -237,19 +237,30 @@ func (s *Lottery) handleStatus(c telebot.Context) error {
 		return c.Reply("⚠️ 服务不可用，请稍后重试")
 	}
 
-	lot, err := s.loadLottery(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
-	if err != nil || lot == nil {
-		if errors.Is(err, redis.Nil) {
-			last, err := skillCtx.Redis.Get(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID)+":last").Result()
-			if err == nil {
-				return c.Reply(last)
-			}
-		}
-		return c.Reply("📭 当前没有进行中的抽奖")
+	text, opts, err := s.statusText(skillCtx)
+	if err != nil {
+		return c.Reply("⚠️ 查询失败，请稍后重试")
 	}
+	return c.Reply(text, opts)
+}
 
+func (s *Lottery) statusText(ctx SkillContext) (string, *telebot.SendOptions, error) {
+	if ctx.Redis == nil {
+		return "", nil, errors.New("lottery store unavailable")
+	}
+	lot, err := s.loadLottery(ctx.Redis, ctx.BotID, ctx.ChatID)
+	if errors.Is(err, redis.Nil) {
+		last, err := ctx.Redis.Get(context.Background(), s.redisKey(ctx.BotID, ctx.ChatID)+":last").Result()
+		if errors.Is(err, redis.Nil) {
+			last, err = "📭 当前没有进行中的抽奖", nil
+		}
+		return last, &telebot.SendOptions{}, err
+	}
+	if err != nil {
+		return "", nil, err
+	}
 	text := s.formatLotteryMessage(lot) + fmt.Sprintf("\n👥 当前参与人数: %d", len(lot.Participants))
-	return c.Reply(text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+	return text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown}, nil
 }
 
 func (s *Lottery) handleCancel(c telebot.Context) error {

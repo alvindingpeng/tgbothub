@@ -89,78 +89,49 @@ type Branch struct {
 // ============ 规则执行引擎 ============
 
 type Engine struct {
-	DB    *pgxpool.Pool
-	Redis *redis.Client
-	Bot   *telebot.Bot
+	DraftCommands []CommandPolicy
+	SendSkill     func(botID string, chat *telebot.Chat, command string, cfg map[string]any) error
+	DB            *pgxpool.Pool
+	Redis         *redis.Client
+	Bot           *telebot.Bot
 }
 
 func NewEngine(db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot) *Engine {
 	return &Engine{DB: db, Redis: rdb, Bot: bot}
 }
 
-// EvaluateMessage 评估消息是否匹配规则
 func (e *Engine) EvaluateMessage(ctx context.Context, rule Rule, msg *telebot.Message) (bool, error) {
-	if !rule.Enabled {
-		return false, nil
-	}
-	if rule.Trigger.Type != TriggerMessage {
-		return false, nil
-	}
-
-	// 检查所有条件
-	for _, cond := range rule.Conditions {
-		matched, err := e.evaluateCondition(cond, msg)
-		if err != nil {
-			return false, err
-		}
-		if !matched {
-			return false, nil
-		}
-	}
-
-	return true, nil
+	return e.EvaluateEvent(rule, TriggerMessage, msg)
 }
 
-// EvaluateMemberJoin 评估成员加入事件
 func (e *Engine) EvaluateMemberJoin(ctx context.Context, rule Rule, msg *telebot.Message) (bool, error) {
-	if !rule.Enabled || rule.Trigger.Type != TriggerMemberJoin {
-		return false, nil
-	}
-
-	for _, cond := range rule.Conditions {
-		matched, err := e.evaluateCondition(cond, msg)
-		if err != nil {
-			return false, err
-		}
-		if !matched {
-			return false, nil
-		}
-	}
-
-	return true, nil
+	return e.EvaluateEvent(rule, TriggerMemberJoin, msg)
 }
 
-// EvaluateMemberLeave 评估成员退出事件
 func (e *Engine) EvaluateMemberLeave(ctx context.Context, rule Rule, msg *telebot.Message) (bool, error) {
-	if !rule.Enabled || rule.Trigger.Type != TriggerMemberLeave {
+	return e.EvaluateEvent(rule, TriggerMemberLeave, msg)
+}
+
+func (e *Engine) EvaluateEvent(rule Rule, trigger string, msg *telebot.Message) (bool, error) {
+	if !rule.Enabled || rule.Trigger.Type != trigger {
 		return false, nil
 	}
-
 	for _, cond := range rule.Conditions {
-		matched, err := e.evaluateCondition(cond, msg)
-		if err != nil {
+		if ok, err := e.evaluateCondition(cond, msg); err != nil || !ok {
 			return false, err
 		}
-		if !matched {
-			return false, nil
-		}
 	}
-
 	return true, nil
 }
 
 // ExecuteActions 执行规则动作
 func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Message) []string {
+	if rule.ChatID != nil && (msg == nil || msg.Chat == nil || *rule.ChatID != msg.Chat.ID) {
+		return []string{"❌ trigger: group mismatch"}
+	}
+	if err := e.checkSkillSource(ctx, rule); err != nil {
+		return []string{"❌ trigger: " + err.Error()}
+	}
 	if !consumeExecutionQuota(ctx, e.DB, rule.TenantID) {
 		return []string{"quota exceeded"}
 	}
@@ -168,16 +139,17 @@ func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Mes
 	if rule.BotID != nil {
 		botID = *rule.BotID
 	}
-	results, _ := e.executeActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, 0, map[string]bool{})
+	results, _ := e.executeActionTree(ctx, rule, botID, rule.Actions, msg, 0, map[string]bool{})
 	return results
 }
 
-func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) ([]string, bool) {
+func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) ([]string, bool) {
+	tenantID := rule.TenantID
 	if depth > 8 {
 		return []string{"❌ action: maximum execution depth exceeded"}, true
 	}
 	var results []string
-	for _, action := range actions {
+	for index, action := range actions {
 		if action.Type == "branch" || action.Type == "if" {
 			branch, _, branchErr := branchForAction(action)
 			if branchErr != nil {
@@ -200,7 +172,7 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, trigger
 				selected, name = branch.Then, "then"
 			}
 			results = append(results, "✅ branch: "+name)
-			nested, stopped := e.executeActionTree(ctx, tenantID, botID, triggerType, selected, msg, depth+1, active)
+			nested, stopped := e.executeActionTree(ctx, rule, botID, selected, msg, depth+1, active)
 			results = append(results, nested...)
 			if stopped {
 				return results, true
@@ -224,7 +196,7 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, trigger
 				continue
 			}
 			active[key] = true
-			child, stopped := e.executeActionTree(ctx, tenantID, botID, triggerType, nested, msg, depth+1, active)
+			child, stopped := e.executeActionTree(ctx, rule, botID, nested, msg, depth+1, active)
 			results = append(results, child...)
 			delete(active, key)
 			if stopped && action.OnError == "stop" {
@@ -232,9 +204,16 @@ func (e *Engine) executeActionTree(ctx context.Context, tenantID, botID, trigger
 			}
 			continue
 		}
-		result, err := e.executeAction(ctx, action, msg, triggerType, botID)
+		if action.Type == "call_skill" && rule.ChatID == nil {
+			return append(results, "❌ call_skill: select a bot and group for skill orchestration"), true
+		}
+		result, err := e.executeAction(ctx, action, msg, rule.Trigger.Type, tenantID, botID)
 		if err != nil {
-			results = append(results, fmt.Sprintf("❌ %s: %v", action.Type, err))
+			label := action.Type
+			if action.Type == "call_skill" && depth == 0 {
+				label = fmt.Sprintf("call_skill[action-%d]", index)
+			}
+			results = append(results, fmt.Sprintf("❌ %s: %v", label, err))
 			if action.OnError == "stop" {
 				return results, true
 			}
@@ -461,6 +440,9 @@ func eventInt64(value interface{}) int64 {
 func validateActionConfig(action Action) error {
 	config := action.Config
 	switch action.Type {
+	case "call_skill":
+		_, err := skillCommand(action)
+		return err
 	case "delete_message", "kick", "ban", "warn":
 		return nil
 	case "reply", "send_to_chat":
@@ -597,6 +579,9 @@ type SimulationStep struct {
 func (e *Engine) PlanRule(ctx context.Context, rule Rule, event map[string]interface{}) (bool, []SimulationStep) {
 	rule.Enabled = true
 	msg := messageFromEvent(event)
+	if rule.ChatID != nil {
+		msg.Chat = &telebot.Chat{ID: *rule.ChatID}
+	}
 	var matched bool
 	var err error
 	switch rule.Trigger.Type {
@@ -609,13 +594,25 @@ func (e *Engine) PlanRule(ctx context.Context, rule Rule, event map[string]inter
 	case TriggerScheduled:
 		matched = rule.Enabled
 	default:
-		err = fmt.Errorf("unsupported trigger type: %s", rule.Trigger.Type)
+		if SkillFor(rule.Trigger.Type, SkillEvents) == "" {
+			err = fmt.Errorf("unsupported trigger type: %s", rule.Trigger.Type)
+		} else {
+			msg = &telebot.Message{Chat: msg.Chat, Sender: msg.Sender}
+			trigger := eventString(event["event_type"])
+			if trigger == "" {
+				trigger = rule.Trigger.Type
+			}
+			matched, err = e.EvaluateEvent(rule, trigger, msg)
+			if err == nil && matched {
+				err = e.checkSkillSource(ctx, rule)
+			}
+		}
 	}
 	if err != nil {
 		return false, []SimulationStep{{NodeID: "trigger", ActionType: "condition", Status: "failed", Input: event, Output: map[string]interface{}{"dry_run": true}, Error: err.Error()}}
 	}
 	botID := ""
-	if rule.BotID != nil {
+	if rule.BotID != nil && rule.ChatID != nil {
 		botID = *rule.BotID
 	}
 	steps, _ := e.planActionTree(ctx, rule.TenantID, botID, rule.Trigger.Type, rule.Actions, msg, event, 0, map[string]bool{}, !matched)
@@ -627,6 +624,7 @@ func (e *Engine) PlanRule(ctx context.Context, rule Rule, event map[string]inter
 
 func (e *Engine) planActionTree(ctx context.Context, tenantID, botID, triggerType string, actions []Action, msg *telebot.Message, event map[string]interface{}, depth int, active map[string]bool, skipped bool) ([]SimulationStep, bool) {
 	var steps []SimulationStep
+	stoppedHere := false
 	for i, action := range actions {
 		step := SimulationStep{Position: len(steps), NodeID: fmt.Sprintf("action-%d", i), ActionType: action.Type, Status: "planned", Input: event, Output: map[string]interface{}{"dry_run": true, "would_execute": action.Type}}
 		if id := getStringConfig(action.Config, "node_id", ""); id != "" {
@@ -689,16 +687,27 @@ func (e *Engine) planActionTree(ctx context.Context, tenantID, botID, triggerTyp
 			}
 		} else if err := validateActionConfig(action); err != nil {
 			fail(err)
+		} else if action.Type == "call_skill" {
+			command, _ := skillCommand(action)
+			skill := SkillFor(command, SkillCommands)
+			step.Output["skill_id"], step.Output["command"] = skill, command
+			var chat int64
+			if msg.Chat != nil {
+				chat = msg.Chat.ID
+			}
+			if _, err := e.skillConfig(ctx, tenantID, botID, chat, skill, command); err != nil {
+				fail(err)
+			} else {
+				steps = append(steps, step)
+			}
 		} else {
 			steps = append(steps, step)
 		}
 		if len(steps) > 0 && steps[len(steps)-1].Status == "failed" && action.OnError == "stop" {
-			tail, _ := e.planActionTree(ctx, tenantID, botID, triggerType, actions[i+1:], msg, event, depth, active, true)
-			steps = append(steps, tail...)
-			return steps, true
+			stoppedHere, skipped = true, true
 		}
 	}
-	return steps, false
+	return steps, stoppedHere
 }
 
 func (e *Engine) loadSubflow(ctx context.Context, tenantID string, action Action) ([]Action, string, error) {
@@ -850,7 +859,7 @@ func ChangeWarning(ctx context.Context, rdb *redis.Client, botID string, chatID,
 	return changeWarning.Run(ctx, rdb, []string{key}, userID, remove, time.Now().UTC().Format(time.RFC3339), reason, days*86400).Int()
 }
 
-func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, botID string) (string, error) {
+func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, tenantID, botID string) (string, error) {
 	if err := validateAction(action, msg, botID); err != nil {
 		return "", err
 	}
@@ -859,6 +868,8 @@ func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.
 	}
 
 	switch action.Type {
+	case "call_skill":
+		return e.invokeSkill(ctx, tenantID, botID, msg, action)
 	case "delete_message":
 		return "deleted", e.Bot.Delete(msg)
 
@@ -867,7 +878,7 @@ func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.
 		if text == "" {
 			return "", fmt.Errorf("reply text is empty")
 		}
-		if msg.Sender == nil {
+		if msg.Sender == nil || msg.ID <= 0 {
 			// 定时触发等无来源消息场景：降级为发送到规则所在群
 			if _, err := e.Bot.Send(msg.Chat, text); err != nil {
 				return "", err
@@ -1116,7 +1127,8 @@ func LoadRules(ctx context.Context, db *pgxpool.Pool, botID string, chatID int64
 	rows, err := db.Query(ctx,
 		`SELECT id, tenant_id, bot_id, chat_id, name, description, 
 		        trigger, conditions, actions, priority, enabled, created_at, updated_at
-		 FROM rules WHERE enabled = true AND (bot_id IS NULL OR bot_id = $1)
+		 FROM rules WHERE enabled = true AND tenant_id = (SELECT tenant_id FROM bots WHERE id=$1)
+		 AND (bot_id IS NULL OR bot_id = $1)
 		 AND (chat_id IS NULL OR chat_id = $2)
 		 ORDER BY priority DESC`, botID, chatID)
 	if err != nil {

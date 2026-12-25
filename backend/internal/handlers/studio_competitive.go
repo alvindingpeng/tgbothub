@@ -51,7 +51,7 @@ func toString(v interface{}) string { return fmt.Sprint(v) }
 
 func simulationSteps(ctx context.Context, tenantID string, d automationDefinition, event map[string]interface{}) (bool, []gin.H) {
 	matched, planned := ruleengine.NewEngine(database.Pool, database.Redis, nil).PlanRule(ctx, ruleengine.Rule{
-		TenantID: tenantID, BotID: d.BotID, Enabled: true, Trigger: d.Trigger, Conditions: d.Conditions, Actions: d.Actions,
+		TenantID: tenantID, BotID: d.BotID, ChatID: d.ChatID, Enabled: true, Trigger: d.Trigger, Conditions: d.Conditions, Actions: d.Actions,
 	}, event)
 	steps := make([]gin.H, 0, len(planned))
 	for _, step := range planned {
@@ -306,16 +306,28 @@ func (h *AutomationHandler) Regression(c *gin.Context) {
 		return
 	}
 	results := make([]gin.H, 0, len(req.SampleIDs))
-	changed := 0
+	changed, failed := 0, 0
 	for _, id := range req.SampleIDs {
 		var raw []byte
-		if database.Pool.QueryRow(c.Request.Context(), `SELECT payload FROM automation_event_samples WHERE id=$1 AND tenant_id=$2`, id, middleware.GetTenantID(c)).Scan(&raw) != nil {
-			continue
+		var eventType string
+		if database.Pool.QueryRow(c.Request.Context(), `SELECT payload,event_type FROM automation_event_samples WHERE id=$1 AND tenant_id=$2`, id, middleware.GetTenantID(c)).Scan(&raw, &eventType) != nil {
+			Error(c, 422, "event sample unavailable")
+			return
 		}
 		var event map[string]interface{}
-		_ = json.Unmarshal(raw, &event)
+		if json.Unmarshal(raw, &event) != nil || event == nil {
+			Error(c, 422, "invalid event sample")
+			return
+		}
+		event["event_type"] = eventType
 		_, a := simulationSteps(c.Request.Context(), middleware.GetTenantID(c), req.Baseline, event)
 		_, b := simulationSteps(c.Request.Context(), middleware.GetTenantID(c), req.Candidate, event)
+		for _, step := range b {
+			if step["status"] == "failed" {
+				failed++
+				break
+			}
+		}
 		aj, _ := json.Marshal(a)
 		bj, _ := json.Marshal(b)
 		same := string(aj) == string(bj)
@@ -324,9 +336,12 @@ func (h *AutomationHandler) Regression(c *gin.Context) {
 		}
 		results = append(results, gin.H{"sample_id": id, "same": same, "baseline_steps": a, "candidate_steps": b})
 	}
-	result := gin.H{"total": len(results), "changed": changed, "passed": changed == 0, "samples": results}
+	result := gin.H{"total": len(results), "changed": changed, "failed": failed, "passed": changed == 0 && failed == 0, "samples": results}
 	var id string
-	_ = database.Pool.QueryRow(c.Request.Context(), `INSERT INTO automation_regression_runs(tenant_id,baseline,candidate,sample_ids,result,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, middleware.GetTenantID(c), req.Baseline, req.Candidate, req.SampleIDs, result, middleware.GetUserID(c)).Scan(&id)
+	if err := database.Pool.QueryRow(c.Request.Context(), `INSERT INTO automation_regression_runs(tenant_id,baseline,candidate,sample_ids,result,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, middleware.GetTenantID(c), req.Baseline, req.Candidate, req.SampleIDs, result, middleware.GetUserID(c)).Scan(&id); err != nil {
+		Error(c, 500, "cannot save regression")
+		return
+	}
 	result["id"] = id
 	c.JSON(200, result)
 }
@@ -348,7 +363,7 @@ func (h *AutomationHandler) StudioAssist(c *gin.Context) {
 	out := gin.H{"provider": "local-safe-assistant", "requires_review": true, "publish_allowed": false}
 	switch mode {
 	case "diagnose":
-		out["issues"] = analyzeAutomation(req.Definition)
+		out["issues"] = append(analyzeAutomation(req.Definition), skillIssues(c, req.Definition)...)
 		out["suggestions"] = []string{"Resolve errors before publishing", "Run saved event samples as regression tests"}
 	case "tests":
 		out["samples"] = []gin.H{{"name": "typical-message", "event_type": "message", "payload": gin.H{"text": "preview", "user_id": 1, "chat_id": 1}}, {"name": "empty-message", "event_type": "message", "payload": gin.H{"text": "", "user_id": 2, "chat_id": 1}}}

@@ -57,7 +57,7 @@ func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis
 		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger, config)
 		(&Lottery{}).tick(botID, db, rdb, bot, config)
 		(&MemberCountRefresher{}).TickRefresh(botID, db, rdb, bot, schedLogger)
-		ruleengine.TickScheduledRules(context.Background(), db, rdb, bot, botID, schedLogger)
+		NewRuleEngine(db, rdb, bot).TickScheduledRules(context.Background(), botID, schedLogger)
 	}
 
 	runTick() // 首次立即扫描

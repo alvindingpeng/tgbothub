@@ -146,6 +146,18 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 	}
 	base := "/api/bots/" + bot + "/chats/-123/deliveries"
 	request("GET", base, "", 401)
+	t.Run("new owners can orchestrate skills", func(t *testing.T) {
+		exec("UPDATE system_settings SET value='true' WHERE key='registration_enabled'")
+		router.POST("/register", NewAuthHandler().Register)
+		router.POST("/workspaces", middleware.AuthMiddleware(), (&WorkspaceHandler{}).Create)
+		request("POST", "/register", fmt.Sprintf(`{"email":"owner@example.invalid","name":"Owner","password":"%s"}`, uuid.NewString()), 201)
+		request("POST", "/workspaces", `{"name":"Studio team"}`, 201)
+		var count int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM workspace_members w JOIN users u ON w.user_id=u.id WHERE u.email='owner@example.invalid' AND w.role='owner' AND w.can_edit AND w.can_publish").Scan(&count))
+		if count != 2 {
+			t.Fatalf("owner workspaces with edit and publish: %d", count)
+		}
+	})
 	request("POST", "/api/auth/login", `{"email":"retry@example.invalid","password":"test-password"}`, 200)
 	var records []struct {
 		ID, State string
@@ -263,12 +275,51 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 				t.Fatalf("wrong scopes: %+v", got)
 			}
 		}
+		t.Run("command menu and button obey the draft policy", func(t *testing.T) {
+			exec("UPDATE workspace_members SET can_publish=true WHERE tenant_id=$1", user)
+			router.POST("/api/bots/:id/chats/:chatId/validate", middleware.AuthMiddleware(), ih.Validate)
+			router.POST("/api/bots/:id/chats/:chatId/publish", middleware.AuthMiddleware(), ih.Publish)
+			path := "/api/bots/" + bot + "/chats/-123"
+			action := `[{"type":"call_skill","config":{"command":"checkin_rank"}}]`
+			draft := fmt.Sprintf(`{"commands":[{"name":"top","enabled":true,"actions":%[1]s},{"name":"checkin_rank","enabled":true,"menu_only":true}],"menus":[{"title":"Rank","enabled":true,"on_enter":%[1]s,"buttons":[{"text":"Top","enabled":true,"behavior":{"type":"run_actions","run_actions":{"actions":%[1]s}}}]}]}`, action)
+			if out := request("POST", path+"/validate", draft, 200); !strings.Contains(string(out), `"ok":true`) {
+				t.Fatal(string(out))
+			}
+			restricted := strings.Replace(draft, `"menu_only":true`, `"menu_only":true,"scope":{"visibility":"admin"}`, 1)
+			out := string(request("POST", path+"/publish", `{"config":`+restricted+"}", 422))
+			for _, p := range []string{"commands[0].actions", "menus[0].on_enter", "menus[0].buttons[0].behavior.run_actions.actions"} {
+				if !strings.Contains(out, p) {
+					t.Fatalf("missing %s: %s", p, out)
+				}
+			}
+		})
 		request("PUT", prefix+"/config", `{"rank_size":-1}`, 400)
 		var marker string
 		check(db.QueryRow(ctx, `SELECT config->>'streak_bonus' FROM skill_instances WHERE skill_id='checkin' AND chat_id=-123`).Scan(&marker))
 		if marker != "0" {
 			t.Fatal("skill config was reset")
 		}
+	})
+	t.Run("regression requires real samples and a successful candidate", func(t *testing.T) {
+		exec("UPDATE workspace_members SET can_edit=true WHERE tenant_id=$1", user)
+		sample := uuid.NewString()
+		exec("INSERT INTO automation_event_samples(id,tenant_id,name,payload) VALUES($1,$2,'sample','{}')", sample, user)
+		router.POST("/regression", middleware.AuthMiddleware(), NewAutomationHandler().Regression)
+		regress := func(id, a, b string, want int) string {
+			return string(request("POST", "/regression", fmt.Sprintf(`{"sample_ids":["%s"],"baseline":%s,"candidate":%s}`, id, a, b), want))
+		}
+		valid := fmt.Sprintf(`{"bot_id":"%s","chat_id":-123,"trigger":{"type":"message"},"actions":[{"type":"call_skill","config":{"command":"checkin_rank"}}]}`, bot)
+		invalid := strings.Replace(valid, "checkin_rank", "lottery_status", 1)
+		if out := regress(sample, valid, valid, 200); !strings.Contains(out, `"passed":true`) {
+			t.Fatal(out)
+		}
+		if out := regress(sample, valid, invalid, 200); !strings.Contains(out, `"changed":1`) {
+			t.Fatal(out)
+		}
+		if out := regress(sample, invalid, invalid, 200); !strings.Contains(out, `"passed":false`) {
+			t.Errorf("failed candidate passed: %s", out)
+		}
+		regress(uuid.NewString(), valid, valid, 422)
 	})
 	t.Run("skill version lifecycle and atomic batch", func(t *testing.T) {
 		prefix := "/api/bots/" + bot + "/chats/-123/skills/checkin"

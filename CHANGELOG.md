@@ -4,6 +4,13 @@ All releases use semantic versions. Git tags are prefixed with `v`, for example
 `v1.0.0`, and the tag must match the version in the repository root `VERSION`
 file.
 
+## 1.3.0 - 2026-12-25
+
+- Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.
+- Check tenant, bot, group, skill and command policies in simulation, publishing and execution. Surface dependencies and 24-hour delivery counts in skill impact previews.
+- Add group-aware suggestions, four scene templates, bilingual diagnostics, failed skill action links and saved-rule plan comparisons. Fix canvas selection loops and mobile overflow.
+- Give newly created workspace owners edit and publish rights. No database migration beyond 046.
+
 ## 1.2.0 - 2026-12-25
 
 - Unify dashboard and Telegram skill validation, permission checks and command handling.

@@ -93,6 +93,13 @@ type SkillContext struct {
 	Redis          *redis.Client
 	Logger         func(action, skill, detail string)
 	LiveConfig     func(string, int64) (map[string]any, bool)
+	Emit           func(string, *telebot.User)
+}
+
+func (ctx SkillContext) emit(event string, user *telebot.User) {
+	if ctx.Emit != nil && user != nil {
+		ctx.Emit(event, user)
+	}
 }
 
 // ============ Skill 接口（增强版） ============

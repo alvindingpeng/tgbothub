@@ -117,6 +117,7 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	_, _ = ctx.Bot.Send(cb.Message.Chat, fmt.Sprintf("✅ %s 已确认阅读群规", displayName))
 
 	ctx.Logger("accepted", "rules", fmt.Sprintf("用户 %s 确认了群规", displayName))
+	ctx.emit("skill.rules.accepted", cb.Sender)
 	return nil
 }
 

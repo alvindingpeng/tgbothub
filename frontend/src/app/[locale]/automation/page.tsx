@@ -11,8 +11,9 @@ import ActionListEditor, {
   type Action,
   type ActionEditorCtx,
 } from './ActionListEditor';
-import api, { listBots, me, getRuleSchemas } from '@/lib/api';
-import type { RuleSchemas, SchemaParamSpec } from '@/lib/types';
+import { skillDiagnostic } from '@/lib/skillDiagnostics';
+import api, { listBots, me, getRuleSchemas, getSkillInstances } from '@/lib/api';
+import type { RuleSchemas, SchemaParamSpec, SkillInstance } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { TIMEZONE_OPTIONS, detectBrowserTimezone } from '@/lib/timezones';
 import {
@@ -77,6 +78,7 @@ interface Credential {
 export default function AutomationPage() {
   const tr = useTranslations('automation');
   const locale = useLocale();
+  const zh = locale === 'zh-CN';
   const [schemas, setSchemas] = useState<RuleSchemas | null>(null);
   const [visualMode, setVisualMode] = useState(false);
 
@@ -163,6 +165,15 @@ export default function AutomationPage() {
 
 
   const TEMPLATES: { name: string; desc: string; rule: Omit<Rule, 'id' | 'enabled' | 'created_at'> & { priority: number } }[] = [
+    ...[
+      ['skill.captcha.passed', 'rules', zh ? '验证后展示群规' : 'Show rules after verification', zh ? '需要入群验证和群规。仅展示内容，不会要求再次确认。' : 'Requires captcha and rules. Displays the rules without a second acceptance prompt.'],
+      ['skill.rules.accepted', 'checkin_rank', zh ? '确认群规后展示积分榜' : 'Welcome with the leaderboard', zh ? '需要强制确认群规和签到系统。' : 'Requires mandatory acceptance and check-in.'],
+      ['skill.checkin.completed', 'lottery_status', zh ? '签到后查看抽奖' : 'Show lottery after check-in', zh ? '入账后展示抽奖状态，不会自动报名。' : 'Shows lottery status after crediting points. Does not enroll anyone.'],
+      ['skill.rules.accepted', 'poll_list', zh ? '确认群规后展示投票' : 'Show polls after acceptance', zh ? '需要强制确认群规和投票系统。只展示列表，不会代为投票。' : 'Requires mandatory acceptance and polls. Lists polls without voting.'],
+    ].filter(([type]) => schemaTriggers.some(t => t.value === type)).map(([type, command, name, desc]) => ({
+      name, desc, rule: { name, description: desc, trigger: { type, config: {} }, conditions: [], priority: 0,
+        actions: [{ type: 'call_skill', config: { command }, on_error: 'stop' }] },
+    })),
     {
       name: tr('tmpl.advLinkName'),
       desc: tr('tmpl.advLinkDesc'),
@@ -241,6 +252,7 @@ export default function AutomationPage() {
       return `${base}: ${cond} → ${tr('m4.thenLabel')} ${countActions(a.branch.then || [])} / ${tr('m4.elseLabel')} ${countActions(a.branch.else || [])}`;
     }
     const parts: string[] = [base];
+    if (a.type === 'call_skill' && a.config?.command) parts.push('/' + a.config.command);
     if (a.config?.text) parts.push(tr('actDetail.detailText', { text: String(a.config.text) }));
     if (a.config?.reason) parts.push(tr('actDetail.detailReason', { reason: String(a.config.reason) }));
     if (a.config?.duration) parts.push(tr('actDetail.detailDuration', { duration: String(a.config.duration) }));
@@ -361,17 +373,38 @@ export default function AutomationPage() {
     fetchCredentials();
   }, []);
 
-  // 定时触发需选择目标群组：当已选机器人且触发器为 scheduled 时拉取群组列表
   useEffect(() => {
-    if (triggerType !== 'scheduled' || !scopeBot) {
-      setChats([]);
-      return;
-    }
-    api
-      .get(`/bots/${scopeBot}/chats`)
-      .then((res) => setChats(Array.isArray(res.data) ? res.data : []))
-      .catch(() => setChats([]));
-  }, [triggerType, scopeBot]);
+    setChats([]);
+    if (!scopeBot || !showModal) return;
+    let current = true;
+    api.get(`/bots/${scopeBot}/chats`)
+      .then(res => { if (current) setChats(Array.isArray(res.data) ? res.data : []); })
+      .catch(() => { if (current) setError(zh ? '无法加载群组' : 'Cannot load groups'); });
+    return () => { current = false; };
+  }, [showModal, scopeBot, zh]);
+
+  const [groupSkills, setGroupSkills] = useState<SkillInstance[]>([]);
+  useEffect(() => {
+    setGroupSkills([]);
+    if (!showModal || !scopeBot || !targetChat || !triggerType.startsWith('skill.')) return;
+    let current = true;
+    getSkillInstances(scopeBot, targetChat).then(rows => {
+      if (current && Array.isArray(rows)) setGroupSkills(rows.filter(s => s.enabled));
+    }).catch(() => { if (current) setError(zh ? '无法读取群技能' : 'Cannot load group skills'); });
+    return () => { current = false; };
+  }, [showModal, scopeBot, targetChat, triggerType, zh]);
+
+  const recommendations = TEMPLATES.filter(t => {
+    if (!triggerType.startsWith('skill.') || t.rule.trigger.type !== triggerType) return false;
+    const source = groupSkills.find(s => s.skill_id === triggerType.split('.')[1]);
+    if (!source || (source.skill_id === 'rules' && (!source.config?.force_accept || source.config?.show_on_join === false))) return false;
+    const command = t.rule.actions[0].config?.command;
+    const options = ACTIONS.find(a => a.value === 'call_skill')?.params?.[0]?.options;
+    const target = options?.find(o => o.value === command)?.skill_id;
+    return groupSkills.some(s => s.skill_id === target && (target !== 'rules' || s.config?.show_on_join === false))
+      && !actions.some(a => a.type === 'call_skill' && a.config?.command === command);
+  });
+  useEffect(() => { setDebugResult(null); }, [triggerType, scopeBot, targetChat, conditions, actions]);
 
   const fetchRules = async () => {
     setLoading(true);
@@ -401,16 +434,18 @@ export default function AutomationPage() {
     setConditions((prev) => [...prev, { field: 'text', operator: 'contains', value: '', negate: false }]);
   const removeCondition = (idx: number) => setConditions((prev) => prev.filter((_, i) => i !== idx));
 
-  const debugDefinition = () => ({
-    trigger: { type: triggerType, config: {} },
-    conditions,
-    actions: serializeActions(actions),
-  });
+  const changeTrigger = (type: string) => {
+    setTriggerType(type);
+    if (type.startsWith('skill.') && !editingId) {
+      if (conditions.length === 1 && conditions[0].field === 'text' && conditions[0].operator === 'contains' && !conditions[0].value) setConditions([]);
+      if (actions.length === 1 && actions[0].type === 'delete_message') setActions([]);
+    }
+  };
 
   const runAnalysis = async () => {
     setDebugging(true);
     try {
-      const res = await api.post('/automations/analyze', { definition: debugDefinition(), schema_version: 2 });
+      const res = await api.post('/automations/analyze', { definition: buildPayload(), schema_version: 2 });
       setDebugResult(res.data);
       setVisibleSteps(0);
     } finally {
@@ -421,7 +456,7 @@ export default function AutomationPage() {
   const runSimulation = async () => {
     setDebugging(true);
     try {
-      const res = await api.post('/automations/simulate', { definition: debugDefinition(), event: { text: 'preview', user_id: 1, chat_id: 1 } });
+      const res = await api.post('/automations/simulate', { definition: buildPayload(), event: { event_type: triggerType, text: 'preview', user_id: 1, chat_id: Number(targetChat) || undefined } });
       setDebugResult(res.data);
       setVisibleSteps((res.data.steps || []).length ? 1 : 0);
     } finally {
@@ -432,6 +467,7 @@ export default function AutomationPage() {
   // 动作的增删改 / 排序 / 凭据插入已下沉到 ActionListEditor（递归支持分支内动作）
 
   const resetForm = () => {
+    setFocusNodeId('');
     setName('');
     setDescription('');
     setScopeBot('');
@@ -454,16 +490,19 @@ export default function AutomationPage() {
     setShowModal(true);
   };
 
-  const openEdit = async (rule: Rule) => {
+  const openEdit = async (rule: Rule, focus = '') => {
+    setDraftVersion(null);
+    setFocusNodeId(focus);
+    if (focus) setVisualMode(true);
     setEditingId(rule.id);
     setName(rule.name);
     setDescription(rule.description || '');
     setScopeBot(rule.bot_id || '');
     setTriggerType(rule.trigger?.type || 'message');
     setConditions(
-      Array.isArray(rule.conditions) && rule.conditions.length
+      Array.isArray(rule.conditions)
         ? rule.conditions.map((c) => ({ ...c }))
-        : [{ field: 'text', operator: 'contains', value: '', negate: false }],
+        : [],
     );
     setActions(
       Array.isArray(rule.actions) && rule.actions.length
@@ -494,7 +533,7 @@ export default function AutomationPage() {
 
   const applyTemplate = (t: (typeof TEMPLATES)[number]) => {
     const r = t.rule;
-    setEditingId(null);
+    resetForm();
     setName(r.name);
     setDescription(r.description || '');
     setScopeBot('');
@@ -541,7 +580,7 @@ export default function AutomationPage() {
       priority: Number(priority) || 0,
     };
     if (scopeBot) payload.bot_id = scopeBot;
-    if (triggerType === 'scheduled' && targetChat.trim()) {
+    if (scopeBot && targetChat.trim()) {
       const id = Number(targetChat.trim());
       if (!Number.isNaN(id)) payload.chat_id = id;
     }
@@ -860,7 +899,8 @@ export default function AutomationPage() {
                 <label className="block text-sm font-medium mb-1.5">{tr('formScope')}</label>
                 <select
                   value={scopeBot}
-                  onChange={(e) => setScopeBot(e.target.value)}
+                  aria-label={tr('formScope')}
+                  onChange={(e) => { setScopeBot(e.target.value); setTargetChat(''); }}
                   className="w-full px-3 py-2.5 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
                 >
                   <option value="">{tr('formScopeAll')}</option>
@@ -879,7 +919,8 @@ export default function AutomationPage() {
                 <label className="block text-sm font-medium mb-1.5">{tr('formTriggerType')}</label>
                 <select
                   value={triggerType}
-                  onChange={(e) => setTriggerType(e.target.value)}
+                  aria-label={tr('formTriggerType')}
+                  onChange={(e) => changeTrigger(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
                 >
                   {TRIGGERS.map((t) => (
@@ -889,14 +930,19 @@ export default function AutomationPage() {
                   ))}
                 </select>
                 <p className="text-[11px] text-text-muted mt-1.5">{triggerDesc}</p>
+                {recommendations.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span>{zh ? '根据本群已启用的技能，建议添加：' : 'Suggested based on enabled group skills:'}</span>
+                  {recommendations.map(t => <button key={t.name} type="button" title={t.desc} className="rounded border border-border px-2 py-1 text-accent" onClick={() => setActions([...actions, ...t.rule.actions])}>+ {t.name}</button>)}
+                </div>}
 
-                {triggerType === 'scheduled' && (
+                {(scopeBot || triggerType === 'scheduled' || triggerType.startsWith('skill.')) && (
                   <div className="mt-3 space-y-3 border-t border-border pt-3">
                     <div>
                       <label className="block text-xs font-medium mb-1">{tr('formTargetChat')}</label>
                       {scopeBot ? (
                         <select
                           value={targetChat}
+                          aria-label={tr('formTargetChat')}
                           onChange={(e) => setTargetChat(e.target.value)}
                           className="w-full px-3 py-2.5 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
                         >
@@ -911,6 +957,10 @@ export default function AutomationPage() {
                         <p className="text-[11px] text-amber-600">{tr('formSelectBotFirst')}</p>
                       )}
                     </div>
+                  </div>
+                )}
+                {triggerType === 'scheduled' && (
+                  <div className="mt-3 space-y-3">
                     <div>
                       <label className="block text-xs font-medium mb-1">{tr('formFreq')}</label>
                       <select
@@ -967,7 +1017,7 @@ export default function AutomationPage() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 mb-3">
+              <div className="flex flex-wrap items-center gap-2 mb-3">
                 <span className="text-[11px] text-text-muted">{tr('vf.mode')}</span>
                 <div className="inline-flex rounded-lg border border-border overflow-hidden">
                   <button
@@ -981,23 +1031,33 @@ export default function AutomationPage() {
                     className={`px-3 py-1 text-[11px] font-medium ${visualMode ? 'bg-accent text-white' : 'bg-card text-text-secondary hover:bg-tertiary'}`}
                   >{tr('vf.canvas')}</button>
                 </div>
-                <button type="button" onClick={runAnalysis} disabled={debugging} className="ml-auto px-3 py-1 text-[11px] rounded-lg border border-border bg-card hover:bg-tertiary disabled:opacity-50">Static analysis</button>
-                <button type="button" onClick={runSimulation} disabled={debugging} className="px-3 py-1 text-[11px] rounded-lg bg-accent text-white disabled:opacity-50">Simulate</button>
+                <button type="button" onClick={runAnalysis} disabled={debugging} className="ml-auto px-3 py-1 text-[11px] rounded-lg border border-border bg-card hover:bg-tertiary disabled:opacity-50">{zh ? '静态分析' : 'Static analysis'}</button>
+                <button type="button" onClick={runSimulation} disabled={debugging} className="px-3 py-1 text-[11px] rounded-lg bg-accent text-white disabled:opacity-50">{zh ? '模拟运行' : 'Simulate'}</button>
               </div>
               {debugResult && (
                 <div className="mb-3 rounded-lg border border-border bg-tertiary/40 p-3 text-xs" aria-live="polite">
-                  <div className="flex items-center justify-between"><b>Debugger</b>{debugResult.steps && visibleSteps < debugResult.steps.length && <button type="button" onClick={() => setVisibleSteps(v => v + 1)} className="text-accent">Next step</button>}</div>
-                  {(debugResult.issues || []).length === 0 && !debugResult.steps && <div className="mt-2 text-success">No static issues found.</div>}
-                  {(debugResult.issues || []).map((issue, i) => <button type="button" key={i} onClick={() => { setFocusNodeId(String(issue.node_id || '')); setVisualMode(true); }} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>{String(issue.severity || 'issue')}</b> · {String(issue.code || '')} · {String(issue.node_id || 'workflow')}</button>)}
-                  {(debugResult.steps || []).slice(0, visibleSteps).map((step, i) => <button type="button" onClick={() => { setFocusNodeId(String(step.node_id || '')); setVisualMode(true); }} key={i} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>#{Number(step.position) + 1} {String(step.action_type)}</b><div>{String(step.status)} · {String(step.duration_ms)}ms</div><details><summary>Input / output</summary><pre className="mt-1 overflow-auto text-[10px]">{JSON.stringify({ input: step.input, output: step.output, error: step.error }, null, 2)}</pre></details></button>)}
+                  <div className="flex items-center justify-between"><b>{zh ? '调试结果' : 'Debugger'}</b>{debugResult.steps && visibleSteps < debugResult.steps.length && <button type="button" onClick={() => setVisibleSteps(v => v + 1)} className="text-accent">{zh ? '下一步' : 'Next step'}</button>}</div>
+                  {(debugResult.issues || []).length === 0 && !debugResult.steps && <div className="mt-2 text-success">{zh ? '未发现静态问题。' : 'No static issues found.'}</div>}
+                  {(debugResult.issues || []).map((issue, i) => <button type="button" key={i} onClick={() => { setFocusNodeId(String(issue.node_id || '')); setVisualMode(true); }} className="mt-2 block w-full rounded border border-border bg-card p-2 text-left"><b>{skillDiagnostic(issue.severity, zh)}</b> · {String(issue.node_id || 'workflow')} · {skillDiagnostic(issue.message || issue.code, zh)}</button>)}
+                  {(debugResult.steps || []).slice(0, visibleSteps).map((step, i) => (
+                    <div key={i} className="mt-2 rounded border border-border bg-card p-2">
+                      <button type="button" onClick={() => { setFocusNodeId(String(step.node_id || '')); setVisualMode(true); }} className="w-full text-left">
+                        <b>#{Number(step.position) + 1} {actionLabel(String(step.action_type))}</b> · {skillDiagnostic(step.status, zh)} {String((step.output as Record<string, unknown>)?.command || '')}
+                      </button>
+                      {!!step.error && <p className="text-danger">{skillDiagnostic(step.error, zh)}</p>}
+                      <details><summary>{zh ? '输入 / 输出' : 'Input / output'}</summary><pre className="mt-1 overflow-auto text-[10px]">{JSON.stringify({ input: step.input, output: step.output }, null, 2)}</pre></details>
+                    </div>
+                  ))}
                 </div>
               )}
-              <StudioLab definition={debugDefinition()} locale={locale} onResult={(value) => { setDebugResult(value as {issues?: Array<Record<string, unknown>>; steps?: Array<Record<string, unknown>>}); const steps = value.steps; setVisibleSteps(Array.isArray(steps) ? steps.length : 0); }} />
+              <StudioLab baseline={rules.find(r => r.id === editingId)} definition={buildPayload()} locale={locale} onResult={(value) => { setDebugResult(value as typeof debugResult); setVisibleSteps(Array.isArray(value.steps) ? value.steps.length : 0); }} />
+
               {visualMode ? (
                 <RuleFlowEditor
                   focusNodeId={focusNodeId}
                   triggerType={triggerType}
-                  onTriggerTypeChange={setTriggerType}
+                  triggers={TRIGGERS}
+                  onTriggerTypeChange={changeTrigger}
                   conditions={conditions}
                   actions={actions}
                   onActionsChange={setActions}
@@ -1119,7 +1179,7 @@ export default function AutomationPage() {
               <div className="flex gap-3 pt-1">
                 <button
                   onClick={handleSave}
-                  disabled={saving || !name.trim()}
+                  disabled={saving || !name.trim() || !actions.length}
                   className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:opacity-50"
                 >
                   {saving ? tr('saveLoading') : editingId ? tr('saveEdit') : tr('saveCreate')}
@@ -1237,6 +1297,7 @@ export default function AutomationPage() {
                 <div className="space-y-2">
                   {logs.map((raw, i) => {
                     const l = raw as Record<string, unknown>;
+                    const failedNode = /❌ call_skill\[(action-\d+)\]/.exec(String(l.action_taken) + ' ' + String(l.detail))?.[1];
                     return (
                       <div key={i} className="bg-tertiary rounded-lg p-3 text-xs">
                         <div className="flex items-center justify-between mb-1">
@@ -1254,6 +1315,9 @@ export default function AutomationPage() {
                         {l.detail ? (
                           <div className="text-text-muted mt-0.5 break-all">{String(l.detail)}</div>
                         ) : null}
+                        {failedNode && <button type="button" className="mt-2 text-accent" onClick={() => { setShowLogs(false); void openEdit(logRule, failedNode); }}>
+                          {zh ? '定位失败节点' : 'Locate failed node'} · {failedNode}
+                        </button>}
                       </div>
                     );
                   })}

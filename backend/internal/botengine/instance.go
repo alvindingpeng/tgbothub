@@ -303,7 +303,7 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 		i.safeHandle("message", si.SkillID, func() error { return skill.HandleMessage(ctx, msg) })
 	}
 	// 执行规则引擎评估
-	i.evaluateRules(msg)
+	i.evaluateRules(msg, ruleengine.TriggerMessage)
 	skills.LogMessage(i.ID, msg.Chat.ID, "passed", "system")
 
 	// R7 事件订阅：群消息推送（仅推送给显式订阅 message 事件的订阅方）
@@ -316,20 +316,22 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 	})
 }
 
-func (i *Instance) evaluateRules(msg *telebot.Message) {
+func (i *Instance) evaluateRules(msg *telebot.Message, trigger string) {
 	if msg.Chat == nil {
 		return
 	}
-
-	rules, err := ruleengine.LoadRules(context.Background(), database.Pool, i.ID, msg.Chat.ID)
+	ctx := context.Background()
+	rules, err := ruleengine.LoadRules(ctx, database.Pool, i.ID, msg.Chat.ID)
 	if err != nil {
 		log.Printf("⚠️ 加载规则失败: %v", err)
 		return
 	}
-
-	engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
+	engine := skills.NewRuleEngine(database.Pool, database.Redis, i.Bot)
 	for _, rule := range rules {
-		matched, err := engine.EvaluateMessage(context.Background(), rule, msg)
+		if rule.TenantID != i.TenantID {
+			continue
+		}
+		matched, err := engine.EvaluateEvent(rule, trigger, msg)
 		if err != nil {
 			log.Printf("⚠️ 规则 %s 评估失败: %v", rule.ID, err)
 			continue
@@ -337,38 +339,24 @@ func (i *Instance) evaluateRules(msg *telebot.Message) {
 		if !matched {
 			continue
 		}
-
-		results := engine.ExecuteActions(context.Background(), rule, msg)
-		actionTaken := "matched"
-		for _, r := range results {
-			actionTaken += "; " + r
-		}
-
-		// 记录规则执行日志
+		rule.BotID = &i.ID
+		results := engine.ExecuteActions(ctx, rule, msg)
+		actionTaken := "matched; " + strings.Join(results, "; ")
+		var userID int64
 		username := ""
-		userID := int64(0)
 		if msg.Sender != nil {
 			userID = msg.Sender.ID
+			username = msg.Sender.FirstName
 			if msg.Sender.Username != "" {
 				username = "@" + msg.Sender.Username
-			} else {
-				username = msg.Sender.FirstName
 			}
 		}
-		ruleengine.LogRuleExecution(context.Background(), database.Pool,
-			rule.ID, i.ID, msg.Chat.ID, userID, username,
-			ruleengine.TriggerMessage, true, actionTaken, msg.Text)
-
-		// R7 事件订阅：规则命中推送
-		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, map[string]interface{}{
-			"rule_id":      rule.ID,
-			"rule_name":    rule.Name,
-			"trigger_type": ruleengine.TriggerMessage,
-			"chat_id":      msg.Chat.ID,
-			"action_taken": actionTaken,
-			"user":         eventUser(msg.Sender),
-			"text":         msg.Text,
-		})
+		payload := map[string]any{"rule_id": rule.ID, "rule_name": rule.Name, "trigger_type": trigger, "chat_id": msg.Chat.ID, "action_taken": actionTaken, "user": eventUser(msg.Sender)}
+		if trigger == ruleengine.TriggerMessage {
+			payload["text"] = msg.Text
+		}
+		ruleengine.LogRuleExecution(ctx, database.Pool, rule.ID, i.ID, msg.Chat.ID, userID, username, trigger, true, actionTaken, "")
+		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, payload)
 	}
 }
 
@@ -424,68 +412,16 @@ func (i *Instance) processUserLeave(msg *telebot.Message) {
 	})
 }
 
-// evaluateMemberRules 执行「成员入群/退群」触发型自动化规则
 func (i *Instance) evaluateMemberRules(msg *telebot.Message, triggerType string) {
-	if msg.Chat == nil {
-		return
-	}
-	// 入群/退群事件里被操作的成员在 UserJoined/UserLeft，确保规则条件能读到其信息
-	if msg.Sender == nil {
-		if triggerType == ruleengine.TriggerMemberJoin && msg.UserJoined != nil {
-			msg.Sender = msg.UserJoined
-		} else if triggerType == ruleengine.TriggerMemberLeave && msg.UserLeft != nil {
-			msg.Sender = msg.UserLeft
-		}
-	}
-
-	rules, err := ruleengine.LoadRules(context.Background(), database.Pool, i.ID, msg.Chat.ID)
-	if err != nil {
-		log.Printf("⚠️ 加载规则失败: %v", err)
-		return
-	}
-
-	engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
-	for _, rule := range rules {
-		var matched bool
+	event := *msg
+	if event.Sender == nil {
 		if triggerType == ruleengine.TriggerMemberJoin {
-			matched, _ = engine.EvaluateMemberJoin(context.Background(), rule, msg)
+			event.Sender = msg.UserJoined
 		} else {
-			matched, _ = engine.EvaluateMemberLeave(context.Background(), rule, msg)
+			event.Sender = msg.UserLeft
 		}
-		if !matched {
-			continue
-		}
-
-		results := engine.ExecuteActions(context.Background(), rule, msg)
-		actionTaken := "matched"
-		for _, r := range results {
-			actionTaken += "; " + r
-		}
-
-		username := ""
-		userID := int64(0)
-		if msg.Sender != nil {
-			userID = msg.Sender.ID
-			if msg.Sender.Username != "" {
-				username = "@" + msg.Sender.Username
-			} else {
-				username = msg.Sender.FirstName
-			}
-		}
-		ruleengine.LogRuleExecution(context.Background(), database.Pool,
-			rule.ID, i.ID, msg.Chat.ID, userID, username,
-			triggerType, true, actionTaken, "")
-
-		// R7 事件订阅：规则命中推送
-		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, map[string]interface{}{
-			"rule_id":      rule.ID,
-			"rule_name":    rule.Name,
-			"trigger_type": triggerType,
-			"chat_id":      msg.Chat.ID,
-			"action_taken": actionTaken,
-			"user":         eventUser(msg.Sender),
-		})
 	}
+	i.evaluateRules(&event, triggerType)
 }
 
 // eventUser 组装事件推送里的用户信息（nil 安全）。
@@ -567,6 +503,11 @@ func (i *Instance) buildSkillContext(msg *telebot.Message, chatID int64) skills.
 		Redis:      database.Redis,
 		Bot:        i.Bot,
 		LiveConfig: i.ScheduledSkillConfig,
+		Emit: func(trigger string, actor *telebot.User) {
+			if msg.Chat != nil && msg.Chat.ID == chatID && ruleengine.SkillFor(trigger, ruleengine.SkillEvents) != "" {
+				i.evaluateRules(&telebot.Message{Chat: msg.Chat, Sender: actor}, trigger)
+			}
+		},
 		Logger: func(action, skillName, detail string) {
 			skills.LogMessage(i.ID, msg.Chat.ID, action, skillName)
 		},

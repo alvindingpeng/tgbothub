@@ -16,6 +16,7 @@ import (
 	"github.com/telegrambothub/backend/internal/models"
 	"github.com/telegrambothub/backend/internal/outbox"
 	"github.com/telegrambothub/backend/internal/planutil"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 	"github.com/telegrambothub/backend/internal/skills"
 )
 
@@ -320,14 +321,16 @@ func (h *SkillHandler) Impact(c *gin.Context) {
 		Error(c, 500, "读取关联任务失败")
 		return
 	}
-	rows, err := database.Pool.Query(c, `SELECT 'draft',config FROM interaction_configs WHERE bot_id=$1 AND chat_id=$2
-	UNION ALL SELECT 'published',config FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND status='published'`, bot, chat)
+	tenant := middleware.GetTenantID(c)
+	rows, err := database.Pool.Query(c, `SELECT 'draft',config FROM interaction_configs WHERE bot_id=$1 AND chat_id=$2 AND tenant_id=$3
+	UNION ALL SELECT 'published',config FROM interaction_versions WHERE bot_id=$1 AND chat_id=$2 AND tenant_id=$3 AND status='published'`, bot, chat, tenant)
 	if err != nil {
 		Error(c, 500, "读取菜单失败")
 		return
 	}
 	defer rows.Close()
 	result := gin.H{"commands": commands, "tasks": tasks}
+	studio := map[string]interactionConfig{}
 	for rows.Next() {
 		var source string
 		var cfg struct {
@@ -344,10 +347,13 @@ func (h *SkillHandler) Impact(c *gin.Context) {
 				}
 			}
 		}
-		if rows.Scan(&source, &cfg) != nil {
+		var raw []byte
+		var snapshot interactionConfig
+		if rows.Scan(&source, &raw) != nil || json.Unmarshal(raw, &cfg) != nil || json.Unmarshal(raw, &snapshot) != nil {
 			Error(c, 500, "菜单配置无效")
 			return
 		}
+		studio[source] = snapshot
 		buttons := []string{}
 		for _, m := range cfg.Menus {
 			for _, b := range m.Buttons {
@@ -362,6 +368,52 @@ func (h *SkillHandler) Impact(c *gin.Context) {
 		Error(c, 500, "读取菜单失败")
 		return
 	}
+	engine := ruleengine.NewEngine(database.Pool, nil, nil)
+	uses := func(rule ruleengine.Rule) bool {
+		refs, issues := engine.SkillRefs(c.Request.Context(), rule)
+		if len(issues) > 0 {
+			result["incomplete"] = true
+		}
+		for _, ref := range refs {
+			if ref.Skill == id {
+				return true
+			}
+		}
+		return false
+	}
+	for source, snapshot := range studio {
+		flows, _, err := studioFlows(snapshot)
+		if err != nil {
+			result["incomplete"] = true
+			continue
+		}
+		items := result[source].([]string)
+		for _, flow := range flows {
+			if uses(ruleengine.Rule{TenantID: tenant, Actions: flow.Actions}) {
+				items = append(items, flow.Label)
+			}
+		}
+		result[source] = items
+	}
+	rules, err := ruleengine.LoadRules(c.Request.Context(), database.Pool, bot, chat)
+	if err != nil {
+		Error(c, 500, "读取关联规则失败")
+		return
+	}
+	namesUsed := []string{}
+	for _, rule := range rules {
+		if uses(rule) {
+			namesUsed = append(namesUsed, rule.Name)
+		}
+	}
+	result["automations"] = namesUsed
+	var sent, failed int
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT count(*) FILTER (WHERE action='orchestration_sent'),count(*) FILTER(WHERE action='orchestration_failed') FROM message_logs
+	 WHERE bot_id=$1 AND chat_id=$2 AND skill=$3 AND created_at>=now()-interval '24 hours'`, bot, chat, id).Scan(&sent, &failed); err != nil {
+		Error(c, 500, "读取技能投递统计失败")
+		return
+	}
+	result["orchestration_24h"] = gin.H{"sent": sent, "failed": failed}
 	var initial map[string]any
 	if c.Request.Method == http.MethodPost {
 		if err := c.ShouldBindJSON(&initial); err != nil || initial == nil {

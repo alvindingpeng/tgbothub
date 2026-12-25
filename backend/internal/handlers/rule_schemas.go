@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 )
 
 // RuleSchemas returns the metadata used by both automation and Studio editors.
@@ -16,14 +17,20 @@ func RuleSchemas(c *gin.Context) {
 		return gin.H{"type": kind, "category": "general", "label_zh": zh, "label_en": en,
 			"desc_zh": zh, "desc_en": en, "requires_sender": false, "requires_chat": true, "params": params}
 	}
+	triggers := []gin.H{
+		{"type": "message", "order": 10, "label_zh": "收到消息", "label_en": "Message received", "desc_zh": "收到群消息时", "desc_en": "When a group message is received", "has_source_message": true, "requires_chat_binding": true},
+		{"type": "member_join", "order": 20, "label_zh": "成员加入", "label_en": "Member joined", "desc_zh": "新成员加入时", "desc_en": "When a member joins", "has_source_message": false, "requires_chat_binding": true},
+		{"type": "member_leave", "order": 30, "label_zh": "成员离开", "label_en": "Member left", "desc_zh": "成员离开时", "desc_en": "When a member leaves", "has_source_message": false, "requires_chat_binding": true},
+		{"type": "scheduled", "order": 40, "label_zh": "定时触发", "label_en": "Scheduled", "desc_zh": "按计划触发", "desc_en": "Triggered on schedule", "has_source_message": false, "requires_chat_binding": true},
+	}
+	for i, event := range ruleengine.SkillEvents {
+		triggers = append(triggers, gin.H{"type": event.Value, "order": 50 + i, "label_zh": "技能 · " + event.LabelZH, "label_en": "Skill · " + event.LabelEN, "desc_zh": "由当前群的 " + event.SkillID + " 技能触发，仅传递群组与成员身份。", "desc_en": "Triggered by " + event.SkillID + " with group and member identity only.", "requires_chat_binding": true, "has_source_message": false})
+	}
+	command := param("command", "select", "内置命令", "Built-in command", true)
+	command["options"] = ruleengine.SkillCommands
 	c.JSON(http.StatusOK, gin.H{
-		"version": 1,
-		"triggers": []gin.H{
-			{"type": "message", "order": 10, "label_zh": "收到消息", "label_en": "Message received", "desc_zh": "收到群消息时", "desc_en": "When a group message is received", "has_source_message": true, "requires_chat_binding": true},
-			{"type": "member_join", "order": 20, "label_zh": "成员加入", "label_en": "Member joined", "desc_zh": "新成员加入时", "desc_en": "When a member joins", "has_source_message": false, "requires_chat_binding": true},
-			{"type": "member_leave", "order": 30, "label_zh": "成员离开", "label_en": "Member left", "desc_zh": "成员离开时", "desc_en": "When a member leaves", "has_source_message": false, "requires_chat_binding": true},
-			{"type": "scheduled", "order": 40, "label_zh": "定时触发", "label_en": "Scheduled", "desc_zh": "按计划触发", "desc_en": "Triggered on schedule", "has_source_message": false, "requires_chat_binding": true},
-		},
+		"version":  2,
+		"triggers": triggers,
 		"fields": []gin.H{
 			{"value": "text", "label_zh": "消息文本", "label_en": "Message text"},
 			{"value": "caption", "label_zh": "媒体说明", "label_en": "Caption"},
@@ -43,6 +50,8 @@ func RuleSchemas(c *gin.Context) {
 			{"value": "is_not_empty", "label_zh": "不为空", "label_en": "Is not empty", "needs_value": false},
 		},
 		"actions": []gin.H{
+			action("call_skill", "调用技能", "Call skill", command),
+			{"type": "branch", "category": "general", "label_zh": "条件分支", "label_en": "Branch", "desc_zh": "根据条件选择动作路径", "desc_en": "Choose a path based on a condition", "is_branch": true},
 			action("delete_message", "删除消息", "Delete message"),
 			action("reply", "回复消息", "Reply", param("text", "textarea", "回复内容", "Reply text", true)),
 			action("mute", "禁言用户", "Mute user", param("duration", "text", "时长", "Duration", false)),

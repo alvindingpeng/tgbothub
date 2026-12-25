@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
-	telebot "gopkg.in/telebot.v3"
 )
 
 // LoadScheduledRules 加载本 bot（或全局）下所有启用的「定时触发」规则。
@@ -20,6 +18,7 @@ func LoadScheduledRules(ctx context.Context, db *pgxpool.Pool, botID string) ([]
 		        trigger, conditions, actions, priority, enabled, created_at, updated_at
 		 FROM rules
 		 WHERE enabled = true AND trigger->>'type' = 'scheduled'
+		   AND tenant_id = (SELECT tenant_id FROM bots WHERE id=$1)
 		   AND (bot_id IS NULL OR bot_id = $1)
 		 ORDER BY priority DESC`, botID)
 	if err != nil {
@@ -53,7 +52,8 @@ func LoadScheduledRules(ctx context.Context, db *pgxpool.Pool, botID string) ([]
 
 // TickScheduledRules 调度器每轮调用：找出到期的「定时触发」规则并执行。
 // logger 签名与 skills/scheduler.go 的 schedLogger 一致：func(action, skill, detail string)。
-func TickScheduledRules(ctx context.Context, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, botID string, logger func(string, string, string)) {
+func (engine *Engine) TickScheduledRules(ctx context.Context, botID string, logger func(string, string, string)) {
+	db, rdb, bot := engine.DB, engine.Redis, engine.Bot
 	if db == nil || bot == nil {
 		return
 	}
@@ -65,7 +65,6 @@ func TickScheduledRules(ctx context.Context, db *pgxpool.Pool, rdb *redis.Client
 	if len(rules) == 0 {
 		return
 	}
-	engine := NewEngine(db, rdb, bot)
 	now := time.Now()
 	for _, rule := range rules {
 		due, _ := scheduledDue(ctx, db, rule, now)
@@ -82,6 +81,7 @@ func TickScheduledRules(ctx context.Context, db *pgxpool.Pool, rdb *redis.Client
 			ReleaseLock(ctx, rdb, lockKey)
 			continue
 		}
+		rule.BotID = &botID
 		results := engine.ExecuteScheduled(ctx, rule)
 		detail := strings.Join(results, "; ")
 		LogRuleExecution(ctx, db, rule.ID, botID, derefChat(rule.ChatID), 0, "", TriggerScheduled, true, "scheduled", detail)

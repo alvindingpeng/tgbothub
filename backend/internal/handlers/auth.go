@@ -90,7 +90,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 	if _, err = tx.Exec(c.Request.Context(),
-		`INSERT INTO workspace_members (tenant_id, user_id, role) VALUES ($1, $1, 'owner')`,
+		`INSERT INTO workspace_members (tenant_id, user_id, role, can_edit, can_publish) VALUES ($1, $1, 'owner',true,true)`,
 		user.ID); err != nil {
 		Error(c, http.StatusInternalServerError, "创建个人工作区失败")
 		return

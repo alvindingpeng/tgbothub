@@ -41,6 +41,7 @@ interface FlowNodeData extends Record<string, unknown> {
 interface RuleFlowEditorProps {
   focusNodeId?: string;
   triggerType: string;
+  triggers: { value: string; label: string }[];
   onTriggerTypeChange: (t: string) => void;
   conditions: Condition[];
   actions: Action[];
@@ -95,16 +96,6 @@ function FlowNode({ data, selected }: NodeProps) {
 
 const nodeTypes: NodeTypes = { flow: FlowNode };
 
-const TRIGGER_KEYS = [
-  'message',
-  'member_join',
-  'member_leave',
-  'scheduled',
-  'callback_query',
-  'edited_message',
-  'poll',
-] as const;
-
 export default function RuleFlowEditor(props: RuleFlowEditorProps) {
   const {
     triggerType, onTriggerTypeChange, conditions, actions, onActionsChange, actionCtx,
@@ -116,26 +107,20 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
   const ACTIONS = actionCtx.ACTIONS;
   const [selectedNodeId, setSelectedNodeId] = useState<string>('trigger');
 	useEffect(() => { if (props.focusNodeId) setSelectedNodeId(props.focusNodeId); }, [props.focusNodeId]);
-	const [selectedActionIndexes,setSelectedActionIndexes]=useState<number[]>([]);
 	const undoRef=useRef<Action[][]>([]),redoRef=useRef<Action[][]>([]);
 	const applyActions=(next:Action[],remember=true)=>{if(remember){undoRef.current.push(structuredClone(actions));if(undoRef.current.length>50)undoRef.current.shift();redoRef.current=[]}onActionsChange(next)};
 	const undo=()=>{const prev=undoRef.current.pop();if(!prev)return;redoRef.current.push(structuredClone(actions));onActionsChange(prev)};
 	const redo=()=>{const next=redoRef.current.pop();if(!next)return;undoRef.current.push(structuredClone(actions));onActionsChange(next)};
 	const copySelected=()=>{const picked=selectedActionIndexes.sort((a,b)=>a-b).map(i=>structuredClone(actions[i])).filter(Boolean);if(picked.length)applyActions([...actions,...picked])};
 
-  const triggerLabel = (() => {
-    const m: Record<string, string> = {
-      message: tr('trig.message'), member_join: tr('trig.memberJoin'), member_leave: tr('trig.memberLeave'),
-      scheduled: tr('trig.scheduled'), callback_query: tr('trig.callbackQuery'), edited_message: tr('trig.editedMessage'), poll: tr('trig.poll'),
-    };
-    return m[triggerType] || triggerType;
-  })();
+  const triggerLabel = props.triggers.find(t => t.value === triggerType)?.label || triggerType;
 
   const actionSummary = (a: Action): string => {
     const meta = ACTIONS.find((x) => x.value === a.type);
     const label = meta?.label || a.type;
     const cfg = a.config || {};
     const extras: string[] = [];
+    if (a.type === 'call_skill' && cfg.command) extras.push('/' + cfg.command);
     if (a.type === 'branch' && a.branch) {
       const c = a.branch.if;
       const keyLabel = c.source === 'var' ? `$${c.key}` : FIELDS.find((f) => f.value === c.key)?.label || c.key;
@@ -239,6 +224,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
   const initial = buildGraph();
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
+  const selectedActionIndexes = nodes.filter(n => n.selected && /^action-\d+$/.test(n.id)).map(n => Number(n.id.slice(7)));
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
 
@@ -280,11 +266,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
               onChange={(e) => onTriggerTypeChange(e.target.value)}
               className="w-full px-2 py-1.5 rounded border border-border bg-card text-xs focus:outline-none focus:border-accent"
             >
-              {TRIGGER_KEYS.map((t) => (
-                <option key={t} value={t}>
-                  {t === 'message' ? tr('trig.message') : t === 'member_join' ? tr('trig.memberJoin') : t === 'member_leave' ? tr('trig.memberLeave') : t === 'scheduled' ? tr('trig.scheduled') : t === 'callback_query' ? tr('trig.callbackQuery') : t === 'edited_message' ? tr('trig.editedMessage') : tr('trig.poll')}
-                </option>
-              ))}
+              {props.triggers.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
             </select>
           </div>
           <p className="text-[11px] text-text-muted">{tr('vf.triggerHint')}</p>
@@ -384,12 +366,12 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between text-[11px] text-text-muted">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted">
+        <div className="flex flex-wrap items-center gap-2">
           <MousePointerClick className="w-3.5 h-3.5" />
           <span>{tr('vf.dragHint')}</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span>{tr('m4.totalLabel')}: {countActions(actions)}</span>
           <button
             type="button"
@@ -411,8 +393,8 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
 		  <button type="button" onClick={()=>{const g=buildGraph();setNodes(g.nodes);setEdges(g.edges)}} aria-label="自动布局" className="p-1"><LayoutGrid className="h-3.5 w-3.5"/></button>
         </div>
       </div>
-      <div className="flex gap-3" style={{ height: 520 }}>
-        <div className="flex-1 border border-border rounded-lg overflow-hidden bg-tertiary/30">
+      <div className="flex flex-col gap-3 lg:h-[520px] lg:flex-row">
+        <div className="h-72 min-w-0 border border-border rounded-lg overflow-hidden bg-tertiary/30 lg:h-full lg:flex-1">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -420,7 +402,6 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
             onEdgesChange={onEdgesChange}
             onNodeClick={(_, n) => setSelectedNodeId(((n.data as FlowNodeData)?.focus as string) || n.id)}
             onNodeDragStop={onNodeDragStop}
-			onSelectionChange={({nodes:selected})=>setSelectedActionIndexes(selected.map(n=>/^action-(\d+)$/.exec(n.id)).filter(Boolean).map(m=>Number(m![1])))}
 			selectionOnDrag
 			multiSelectionKeyCode={["Control","Meta","Shift"]}
             nodeTypes={nodeTypes}
@@ -431,7 +412,7 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
             <Controls />
           </ReactFlow>
         </div>
-        <div className="w-80 border border-border rounded-lg p-3 overflow-y-auto bg-card">
+        <div className="w-full min-w-0 border border-border rounded-lg p-3 overflow-y-auto bg-card lg:w-80">
           {renderInspector()}
         </div>
       </div>

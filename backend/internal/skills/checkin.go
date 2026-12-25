@@ -140,7 +140,9 @@ func (s *Checkin) handleCheckin(c telebot.Context) error {
 	if sctx.Logger != nil {
 		sctx.Logger("checkin", "checkin", fmt.Sprintf("user=%d points=%d streak=%d", userID, gained, streak))
 	}
-	return c.Reply(reply)
+	err = c.Reply(reply)
+	sctx.emit("skill.checkin.completed", msg.Sender)
+	return err
 }
 
 func (s *Checkin) handleMe(c telebot.Context) error {
@@ -191,6 +193,14 @@ func (s *Checkin) handleRank(c telebot.Context) error {
 	if sctx.DB == nil {
 		return c.Reply("⚠️ 服务不可用，请稍后重试")
 	}
+	text, err := rankText(sctx)
+	if err != nil {
+		return c.Reply("⚠️ 查询失败，请稍后重试")
+	}
+	return c.Reply(text)
+}
+
+func rankText(sctx SkillContext) (string, error) {
 	bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -200,7 +210,7 @@ func (s *Checkin) handleRank(c telebot.Context) error {
 		  WHERE bot_id=$1 AND chat_id=$2 ORDER BY points DESC, updated_at ASC LIMIT $3`,
 		sctx.BotID, sctx.ChatID, size)
 	if err != nil {
-		return c.Reply("⚠️ 查询失败，请稍后重试")
+		return "", err
 	}
 	defer rows.Close()
 
@@ -213,7 +223,7 @@ func (s *Checkin) handleRank(c telebot.Context) error {
 		var points int64
 		var streak int
 		if err := rows.Scan(&name, &points, &streak); err != nil {
-			continue
+			return "", err
 		}
 		i++
 		prefix := fmt.Sprintf("%2d.", i)
@@ -222,10 +232,13 @@ func (s *Checkin) handleRank(c telebot.Context) error {
 		}
 		sb.WriteString(fmt.Sprintf("%s %s — %d 分（连签 %d 天）\n", prefix, name, points, streak))
 	}
-	if i == 0 {
-		return c.Reply("🏆 本群还没有人签到，发送 /checkin 抢占第一名吧！")
+	if err := rows.Err(); err != nil {
+		return "", err
 	}
-	return c.Reply(sb.String())
+	if i == 0 {
+		return "🏆 本群还没有人签到，发送 /checkin 抢占第一名吧！", nil
+	}
+	return sb.String(), nil
 }
 
 func (s *Checkin) handleReset(c telebot.Context) error {

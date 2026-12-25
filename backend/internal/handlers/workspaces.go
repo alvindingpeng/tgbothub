@@ -54,7 +54,7 @@ func (h *WorkspaceHandler) Create(c *gin.Context) {
 		Error(c, 500, "create failed")
 		return
 	}
-	if _, err = tx.Exec(context.Background(), `INSERT INTO workspace_members(tenant_id,user_id,role) VALUES($1,$2,'owner')`, id, middleware.GetUserID(c)); err != nil {
+	if _, err = tx.Exec(context.Background(), `INSERT INTO workspace_members(tenant_id,user_id,role,can_edit,can_publish) VALUES($1,$2,'owner',true,true)`, id, middleware.GetUserID(c)); err != nil {
 		Error(c, 500, "create failed")
 		return
 	}

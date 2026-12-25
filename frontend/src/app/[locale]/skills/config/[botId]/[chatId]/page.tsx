@@ -533,8 +533,11 @@ export default function SkillConfigPage() {
                   <section className="mt-2 rounded-card border border-border bg-card p-4 text-sm space-y-2 break-words" aria-live="polite">
                     <h3 className="font-semibold">{L('变更影响', 'Impact')} · {L(def.name, def.name_en)}</h3>
                     <p>{L('技能命令', 'Skill commands')} · {impact.commands.join(' · ') || '—'}</p>
-                    <p>{L('草稿按钮', 'Draft buttons')} · {impact.draft?.join(' · ') || '—'}</p>
-                    <p>{L('已发布按钮', 'Published buttons')} · {impact.published?.join(' · ') || '—'}</p>
+                    <p>{L('Studio 草稿引用', 'Studio draft references')} · {impact.draft?.join(' · ') || '—'}</p>
+                    <p>{L('Studio 已发布引用', 'Published Studio references')} · {impact.published?.join(' · ') || '—'}</p>
+                    <p>{L('关联的启用规则', 'Active automations')} · {impact.automations?.join(' · ') || '—'}</p>
+                    {impact.incomplete && <p role="alert">{L('部分编排无法解析，请先检查自动化和 Studio。', 'Some references could not be resolved. Check automations and Studio.')}</p>}
+                    {impact.orchestration_24h && <p>{L('24 小时内编排投递', 'Orchestration · 24h')} · {L('成功', 'Sent')} {impact.orchestration_24h.sent} · {L('失败', 'Failed')} {impact.orchestration_24h.failed}</p>}
                     <p>{L('已开启的命令实例', 'Active command instances')} · {impact.tasks}</p>
                     {!!impact.preflight?.permissions?.length && <p>{L('所需 Telegram 权限', 'Telegram permissions')} · {impact.preflight.permissions.map(requirement).join(' · ')}</p>}
                     {!!impact.preflight?.missing.length && <p role="alert" className="font-semibold">{L('未满足的启用条件', 'Missing requirements')} · {impact.preflight.missing.map(requirement).join(' · ')}</p>}

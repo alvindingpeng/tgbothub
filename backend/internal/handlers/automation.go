@@ -133,6 +133,9 @@ func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 		Error(c, http.StatusUnprocessableEntity, "invalid stored TCA definition")
 		return
 	}
+	if !AuthorizeRuleScope(c, tenantID, d.BotID, d.ChatID) || !allowSkillBindings(c, d) {
+		return
+	}
 	publishVersion := version
 	if rollback {
 		_, err = tx.Exec(context.Background(), `SELECT pg_advisory_xact_lock(hashtext($1))`, ruleID)

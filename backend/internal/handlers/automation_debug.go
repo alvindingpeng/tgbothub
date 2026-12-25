@@ -20,10 +20,10 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 	issues := make([]gin.H, 0)
 	if d.Trigger.Type == "" {
 		issues = append(issues, gin.H{"severity": "error", "code": "missing_trigger", "node_id": "trigger"})
-	} else if d.Trigger.Type != ruleengine.TriggerMessage && d.Trigger.Type != ruleengine.TriggerMemberJoin && d.Trigger.Type != ruleengine.TriggerMemberLeave && d.Trigger.Type != ruleengine.TriggerScheduled {
+	} else if d.Trigger.Type != ruleengine.TriggerMessage && d.Trigger.Type != ruleengine.TriggerMemberJoin && d.Trigger.Type != ruleengine.TriggerMemberLeave && d.Trigger.Type != ruleengine.TriggerScheduled && ruleengine.SkillFor(d.Trigger.Type, ruleengine.SkillEvents) == "" {
 		issues = append(issues, gin.H{"severity": "error", "code": "unknown_trigger", "node_id": "trigger"})
 	}
-	if len(d.Actions) == 0 {
+	if len(d.Actions) == 0 && !strings.HasPrefix(d.Trigger.Type, "skill.") {
 		issues = append(issues, gin.H{"severity": "error", "code": "empty_actions"})
 	}
 	for i, cond := range d.Conditions {
@@ -69,6 +69,26 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 	return issues
 }
 
+func skillIssues(c *gin.Context, d automationDefinition) []gin.H {
+	engine := ruleengine.NewEngine(database.Pool, nil, nil)
+	issues := []gin.H{}
+	for _, issue := range engine.SkillIssues(c.Request.Context(), ruleengine.Rule{TenantID: middleware.GetTenantID(c), BotID: d.BotID, ChatID: d.ChatID, Trigger: d.Trigger, Actions: d.Actions}) {
+		issues = append(issues, gin.H{"severity": issue.Severity, "code": issue.Code, "node_id": issue.NodeID, "message": issue.Message})
+	}
+	return issues
+}
+
+func allowSkillBindings(c *gin.Context, d automationDefinition) bool {
+	issues := skillIssues(c, d)
+	for _, issue := range issues {
+		if issue["severity"] == "error" {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": issue["message"], "issues": issues})
+			return false
+		}
+	}
+	return true
+}
+
 func (h *AutomationHandler) Analyze(c *gin.Context) {
 	if !AuthorizeWorkspace(c, PermissionEdit) {
 		return
@@ -81,7 +101,7 @@ func (h *AutomationHandler) Analyze(c *gin.Context) {
 		Error(c, 400, "invalid definition")
 		return
 	}
-	issues := analyzeAutomation(req.Definition)
+	issues := append(analyzeAutomation(req.Definition), skillIssues(c, req.Definition)...)
 	missing := make(map[string]bool)
 	for _, x := range issues {
 		if x["code"] == "credential_required" {
@@ -120,7 +140,14 @@ func (h *AutomationHandler) Simulate(c *gin.Context) {
 			break
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"run_id": runID, "status": status, "matched": matched, "dry_run": true, "steps": steps, "issues": analyzeAutomation(req.Definition)})
+	issues := append(analyzeAutomation(req.Definition), skillIssues(c, req.Definition)...)
+	for _, issue := range issues {
+		if issue["severity"] == "error" {
+			status = "failed"
+			break
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"run_id": runID, "status": status, "matched": matched, "dry_run": true, "steps": steps, "issues": issues})
 }
 
 func (h *AutomationHandler) InstantiateTemplate(c *gin.Context) {

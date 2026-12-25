@@ -12,6 +12,10 @@
 
 import { Plus, Trash2, ArrowUp, ArrowDown, GitBranch, AlertTriangle } from 'lucide-react';
 import type { SchemaParamSpec } from '@/lib/types';
+import { useState } from 'react';
+import { useParams } from 'next/navigation';
+import api from '@/lib/api';
+import { skillDiagnostic } from '@/lib/skillDiagnostics';
 
 // ---------- 类型（与后端 ruleengine.Action / Branch 对齐） ----------
 export interface BranchCondition {
@@ -123,7 +127,8 @@ function ParamInput({
   const plh = ctx.pickLabel(spec.placeholder_i18n_key, spec.placeholder_zh, spec.placeholder_en);
   if (spec.type === 'select') {
     return (
-      <select value={String(value)} onChange={(e) => onChange(e.target.value)} className={cls}>
+      <select aria-label={ctx.pickLabel(spec.i18n_key, spec.label_zh, spec.label_en)} value={String(value)} onChange={(e) => onChange(e.target.value)} className={cls}>
+        <option value="" disabled>{ctx.locale === 'zh-CN' ? '请选择' : 'Select…'}</option>
         {(spec.options || []).map((o) => (
           <option key={o.value} value={o.value}>
             {ctx.locale === 'zh-CN' ? o.label_zh : o.label_en}
@@ -147,6 +152,34 @@ function ParamInput({
       placeholder={plh}
     />
   );
+}
+
+function SkillCheck({ action, zh }: { action: Action; zh: boolean }) {
+  const { botId, chatId } = useParams();
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  if (!botId || !chatId || !action.config?.command) return null;
+  const check = async () => {
+    setBusy(true);
+    setResult('');
+    try {
+      const { data } = await api.post('/automations/simulate', {
+        definition: { bot_id: botId, chat_id: Number(chatId), trigger: { type: 'message' }, actions: [action] },
+        event: { chat_id: Number(chatId) },
+      });
+      const step = data.steps?.[0];
+      setResult(step?.status === 'planned'
+        ? (zh ? '当前发布配置允许调用，未发送消息。' : 'Allowed by the published settings. No message sent.')
+        : skillDiagnostic(step?.error, zh) || (zh ? '不可用' : 'Unavailable'));
+    } catch { setResult(zh ? '检查失败，请重试。' : 'Check failed. Try again.'); }
+    finally { setBusy(false); }
+  };
+  return <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+    <button type="button" disabled={busy} className="rounded border border-border bg-card px-2 py-1 text-accent" onClick={check}>
+      {zh ? '检查技能可用性' : 'Check availability'}
+    </button>
+    <span role="status">{busy ? '…' : result}</span>
+  </div>;
 }
 
 // ---------- 分支条件编辑器 ----------
@@ -302,6 +335,7 @@ export default function ActionListEditor({
               {isBranch && <GitBranch className="w-3.5 h-3.5 text-accent shrink-0" />}
               <select
                 value={a.type}
+                aria-label={ctx.locale === 'zh-CN' ? '动作类型' : 'Action type'}
                 onChange={(e) => {
                   const t = e.target.value;
                   const fresh = newAction(ctx, t);
@@ -388,6 +422,8 @@ export default function ActionListEditor({
                 })}
               </div>
             )}
+
+            {a.type === 'call_skill' && <SkillCheck key={String(a.config?.command)} action={a} zh={ctx.locale === 'zh-CN'} />}
 
             {/* M3：失败处理策略（分支节点本身不执行，无需该设置） */}
             {!isBranch && (

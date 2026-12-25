@@ -82,6 +82,7 @@ func (s *CustomCommands) HandleMessage(ctx SkillContext, msg *telebot.Message) e
 		if ctx.Logger != nil {
 			ctx.Logger("triggered", "custom-commands", fmt.Sprintf("自定义命令 /%s 被触发", cmd.Name))
 		}
+		ctx.emit("skill.custom-commands.triggered", msg.Sender)
 	}
 	return nil
 }

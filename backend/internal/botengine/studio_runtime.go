@@ -141,7 +141,7 @@ func (i *Instance) executeStudioCommand(msg *telebot.Message) bool {
 		if cmd.MenuOnly {
 			return false
 		}
-		engine := ruleengine.NewEngine(database.Pool, database.Redis, i.Bot)
+		engine := skills.NewRuleEngine(database.Pool, database.Redis, i.Bot)
 		engine.ExecuteActions(context.Background(), i.studioRule("studio:"+name, msg.Chat.ID, cmd.Actions), msg)
 		return true
 	}
@@ -253,7 +253,7 @@ func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
 	}
 	if err == nil && len(menu.OnEnter) > 0 {
 
-		ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:menu:"+menu.ID, chatID, menu.OnEnter), msg)
+		skills.NewRuleEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:menu:"+menu.ID, chatID, menu.OnEnter), msg)
 	}
 	return err == nil
 }
@@ -316,7 +316,7 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 				}
 				if button.Behavior.Type == "run_actions" && button.Behavior.RunActions != nil {
 
-					ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, button.Behavior.RunActions.Actions), &msg)
+					skills.NewRuleEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, button.Behavior.RunActions.Actions), &msg)
 					return true
 				}
 			}

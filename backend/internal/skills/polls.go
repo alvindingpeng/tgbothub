@@ -276,10 +276,27 @@ func (s *Polls) handleList(c telebot.Context) error {
 		return c.Reply("⚠️ 系统未就绪，请稍后重试")
 	}
 
-	polls := s.loadPolls(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
+	text, err := s.listText(skillCtx)
+	if err != nil {
+		return c.Reply("⚠️ 查询失败，请稍后重试")
+	}
+	return c.Reply(text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+}
+
+func (s *Polls) listText(ctx SkillContext) (string, error) {
+	if ctx.Redis == nil {
+		return "", fmt.Errorf("poll store unavailable")
+	}
+	var polls []PollMeta
+	data, err := ctx.Redis.Get(context.Background(), s.redisKey(ctx.BotID, ctx.ChatID)).Bytes()
+	if err == nil {
+		err = json.Unmarshal(data, &polls)
+	}
+	if err != nil && err != redis.Nil {
+		return "", err
+	}
 	if len(polls) == 0 {
-		return c.Reply("📭 暂无投票\n使用 `/poll_create` 创建投票",
-			&telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+		return "📭 暂无投票\n使用 `/poll_create` 创建投票", nil
 	}
 
 	var sb strings.Builder
@@ -307,7 +324,7 @@ func (s *Polls) handleList(c telebot.Context) error {
 	sb.WriteString(fmt.Sprintf("\n活跃: %d | 已关闭: %d", activeCount, len(polls)-activeCount))
 	sb.WriteString("\n\n查看结果: `/poll_results <序号>`")
 
-	return c.Reply(sb.String(), &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
+	return sb.String(), nil
 }
 
 func (s *Polls) handleResults(c telebot.Context) error {
