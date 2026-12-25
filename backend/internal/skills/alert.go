@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -33,7 +32,7 @@ func (s *Alert) Manifest() SkillManifest {
 			{Key: "alert_cooldown", Label: "告警冷却(分)", Type: "number", Default: 30, Min: intPtr(5), Max: intPtr(360),
 				Hint: "两次告警之间的最小间隔"},
 			{Key: "notify_all_admins", Label: "通知所有管理员", Type: "toggle", Default: true,
-				Hint: "开启后将 @ 所有在线管理员"},
+				Hint: "开启后通知可接收私信的群管理员"},
 			{Key: "alert_message_template", Label: "告警消息模板", Type: "textarea", Default: "🚨 安全告警\n\n群组: {chat_title}\n事件: 短时间内拦截 {count} 条违规消息\n时间: {time}\n\n请管理员检查群内情况！",
 				Placeholder: "使用 {chat_title} {count} {time} 变量",
 				Hint:        "可用变量: {chat_title}, {count}, {time}"},
@@ -88,7 +87,7 @@ func (s *Alert) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 	err := ctx.DB.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM message_logs
 		 WHERE bot_id = $1 AND chat_id = $2
-		 AND action != 'passed' AND action != ''
+		 AND action IN ('deleted','muted','banned','kicked','punished','blocked')
 		 AND created_at > $3`,
 		ctx.BotID, ctx.ChatID, windowStart,
 	).Scan(&blockedCount)
@@ -103,19 +102,30 @@ func (s *Alert) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 		return nil
 	}
 
-	// 发送告警到群内
-	sent, err := ctx.Bot.Send(msg.Chat, alertMsg, &telebot.SendOptions{
+	ok, err := ctx.Redis.SetNX(context.Background(), cooldownKey, "1", time.Duration(cooldownMinutes)*time.Minute).Result()
+	if err != nil || !ok {
+		return err
+	}
+	_, err = ctx.Bot.Send(msg.Chat, alertMsg, &telebot.SendOptions{
+
 		ParseMode: telebot.ModeMarkdown,
 	})
 	if err != nil {
 		return fmt.Errorf("alert send: %w", err)
 	}
 
-	// 设置冷却
-	ctx.Redis.Set(context.Background(), cooldownKey, "1", time.Duration(cooldownMinutes)*time.Minute)
-
-	// 记录告警
-	LogMessage(ctx.BotID, ctx.ChatID, 0, "system", fmt.Sprintf("告警触发: %d 条拦截 (msg_id: %d)", blockedCount, sent.ID), "alert", "alert")
+	if getBoolConfig(ctx.Config, "notify_all_admins", true) {
+		admins, err := ctx.Bot.AdminsOf(msg.Chat)
+		if err != nil {
+			return err
+		}
+		for _, admin := range admins {
+			if admin.User != nil && !admin.User.IsBot {
+				_, _ = ctx.Bot.Send(admin.User, alertMsg)
+			}
+		}
+	}
+	LogMessage(ctx.BotID, ctx.ChatID, "alert", "alert")
 
 	return nil
 }
@@ -183,24 +193,7 @@ func (s *Alert) handleThreshold(c telebot.Context) error {
 		}
 	}
 
-	// 从 SkillContext 获取 bot_id 和 chat_id
-	botID := ""
-	chatID := msg.Chat.ID
-	if ctx := c.Get("skill_ctx"); ctx != nil {
-		if skillCtx, ok := ctx.(SkillContext); ok {
-			botID = skillCtx.BotID
-			chatID = skillCtx.ChatID
-		}
-	}
-
-	// 更新数据库中的配置
-	configJSON := fmt.Sprintf(`{"block_threshold": %d, "alert_window": %d}`, threshold, window)
-	_, err = database.Pool.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'alert', $3::jsonb, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = $3::jsonb, updated_at = NOW()`,
-		botID, chatID, configJSON)
+	err = saveCommandConfig(getSkillCtx(c), s, map[string]any{"block_threshold": threshold, "alert_window": window})
 
 	if err != nil {
 		return c.Reply("⚠️ 配置更新失败: " + err.Error())
@@ -298,7 +291,7 @@ func (s *Alert) handleReport(c telebot.Context) error {
 	}
 
 	// 记录举报
-	LogMessage("", msg.Chat.ID, msg.Sender.ID, GetUserDisplayName(msg.Sender), fmt.Sprintf("举报 %s: %s", GetUserDisplayName(reportedUser), reason), "report", "alert")
+	LogMessage(getSkillCtx(c).BotID, msg.Chat.ID, "report", "alert")
 
 	// 悄悄告诉举报者已收到
 	return c.Reply("✅ 举报已提交，管理员将尽快处理。")

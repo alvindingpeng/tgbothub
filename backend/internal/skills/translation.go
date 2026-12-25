@@ -9,20 +9,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
 // Translation 翻译技能
 type Translation struct{}
-
-var translationClient = &http.Client{Timeout: 10 * time.Second}
 
 func (s *Translation) Manifest() SkillManifest {
 	return SkillManifest{
@@ -144,7 +141,7 @@ func (s *Translation) handleSetLang(c telebot.Context) error {
 		return c.Reply("⚠️ 语言代码过长，请输入有效的语言代码（如 zh, en, ja）")
 	}
 
-	if err := s.updateConfig(c, "target_lang", lang); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"target_lang": lang}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
@@ -208,19 +205,9 @@ func (s *Translation) callGoogleTranslate(text, targetLang string) (string, erro
 		return "", fmt.Errorf("请求创建失败")
 	}
 
-	resp, err := translationClient.Do(req)
+	body, err := providerRequest("translation", req, 10*time.Second)
 	if err != nil {
-		return "", fmt.Errorf("请求失败")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("API返回错误: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("读取响应失败")
+		return "", err
 	}
 
 	// 解析 Google Translate JSON 响应
@@ -270,71 +257,4 @@ func isLangCode(s string) bool {
 		}
 	}
 	return true
-}
-
-// ============ 配置辅助 ============
-
-func (s *Translation) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'translation'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *Translation) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	config := map[string]interface{}{
-		"target_lang":  "zh",
-		"api_provider": "google",
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'translation'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *Translation) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

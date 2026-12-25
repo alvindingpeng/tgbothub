@@ -71,7 +71,10 @@ func (s Service) Products(ctx context.Context, botID string, chatID int64) ([]Pr
 	return items, rows.Err()
 }
 
-func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegramUserID int64, username, productID string) (Order, error) {
+func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegramUserID int64, username, productID, requestID string) (Order, error) {
+	if requestID == "" {
+		return Order{}, fmt.Errorf("缺少下单消息标识")
+	}
 	if err := s.ReleaseReservations(ctx, botID, chatID); err != nil {
 		return Order{}, err
 	}
@@ -89,6 +92,20 @@ func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegram
 		Scan(&tenantID, &storeID, &o.ProductName, &o.Amount, &o.Currency, &limit)
 	if err != nil {
 		return Order{}, fmt.Errorf("商品不存在或未上架")
+	}
+	// The product lock serializes concurrent retries before quota and inventory checks.
+	var prior Order
+	err = tx.QueryRow(ctx, `SELECT id,order_number,product_name,amount::float8,currency,status,delivery_status,COALESCE(checkout_url,''),created_at FROM commerce_orders
+        WHERE bot_id=$1 AND chat_id=$2 AND telegram_user_id=$3 AND telegram_request_id=$4 AND product_id=$5`, botID, chatID, telegramUserID, requestID, productID).
+		Scan(&prior.ID, &prior.Number, &prior.ProductName, &prior.Amount, &prior.Currency, &prior.Status, &prior.DeliveryStatus, &prior.CheckoutURL, &prior.CreatedAt)
+	if err == nil {
+		if prior.Status != "pending" {
+			return Order{}, fmt.Errorf("订单已处理，请查看 /orders")
+		}
+		return prior, nil
+	}
+	if err != pgx.ErrNoRows {
+		return Order{}, err
 	}
 	if limit > 0 {
 		var bought int
@@ -113,8 +130,8 @@ func (s Service) CreateOrder(ctx context.Context, botID string, chatID, telegram
 	o.Status = "pending"
 	o.DeliveryStatus = "reserved"
 	o.CreatedAt = time.Now()
-	_, err = tx.Exec(ctx, `INSERT INTO commerce_orders(id,order_number,tenant_id,store_id,product_id,bot_id,chat_id,telegram_user_id,telegram_username,product_name,amount,currency,delivery_status)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'reserved')`, o.ID, o.Number, tenantID, storeID, productID, botID, chatID, telegramUserID, username, o.ProductName, o.Amount, o.Currency)
+	_, err = tx.Exec(ctx, `INSERT INTO commerce_orders(id,order_number,tenant_id,store_id,product_id,bot_id,chat_id,telegram_user_id,telegram_username,product_name,amount,currency,delivery_status,telegram_request_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'reserved',$13)`, o.ID, o.Number, tenantID, storeID, productID, botID, chatID, telegramUserID, username, o.ProductName, o.Amount, o.Currency, requestID)
 	if err != nil {
 		return Order{}, err
 	}
@@ -137,6 +154,9 @@ func (s Service) SetCheckout(ctx context.Context, orderID, sessionID, url string
 }
 
 func (s Service) CreateStripeCheckout(ctx context.Context, order Order) (string, error) {
+	if order.CheckoutURL != "" {
+		return order.CheckoutURL, nil
+	}
 	var raw []byte
 	if err := s.DB.QueryRow(ctx, `SELECT config FROM payment_configs WHERE channel='stripe' AND enabled=TRUE`).Scan(&raw); err != nil {
 		return "", fmt.Errorf("Stripe 支付未启用")
@@ -171,6 +191,7 @@ func (s Service) CreateStripeCheckout(ctx context.Context, order Order) (string,
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Idempotency-Key", "commerce:"+order.ID)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/handlers"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/skillmetrics"
 	"github.com/telegrambothub/backend/internal/skills"
 	"github.com/telegrambothub/backend/internal/taskqueue"
 	"github.com/telegrambothub/backend/internal/twoway"
@@ -61,50 +62,18 @@ func main() {
 
 	// 4. 注册技能
 	registry := skills.NewRegistry()
-	skillsToRegister := []skills.Skill{
-		&skills.AntiSpam{},
-		&skills.AntiFlood{},
-		&skills.Captcha{},
-		&skills.Welcome{},
-		&skills.AutoReply{},
-		&skills.WarnSystem{},
-		&skills.Stats{},
-		&skills.Alert{},
-		&skills.AIAssistant{},
-		&skills.TypeLocks{},
-		&skills.ContentFilter{},
-		&skills.Rules{},
-		// 新增技能
-		&skills.ScheduledMessages{},
-		&skills.Reminder{},
-		&skills.Polls{},
-		&skills.CustomCommands{},
-		&skills.AFK{},
-		&skills.Tags{},
-		// 第二批技能
-		&skills.Translation{},
-		&skills.Quotes{},
-		&skills.Lottery{},
-		&skills.RSSFeed{},
-		&skills.Weather{},
-		&skills.Currency{},
-		&skills.AutoCleanup{},
-		&skills.VoiceTranscribe{},
-		&skills.MediaSaver{},
-		&skills.Checkin{},
-		&skills.Commerce{},
-		&skills.TwoWayInbox{},
-	}
-	for _, s := range skillsToRegister {
+	for _, s := range skills.Builtins() {
 		if err := registry.Register(s); err != nil {
-			log.Printf("⚠️ 注册技能 %s 失败: %v", s.Manifest().ID, err)
+			log.Fatalf("register skill %s: %v", s.Manifest().ID, err)
 		}
 	}
 	log.Printf("🧩 已注册 %d 个技能", len(registry.All()))
 
 	// 5. 创建 telebot 实例（LongPoller 模式）
 	tb, err := telebot.NewBot(telebot.Settings{
-		Token: token,
+		Token:       token,
+		Synchronous: true, // Snapshot per-member updates before telebot advances the batch.
+		Client:      &http.Client{Timeout: 30 * time.Second},
 		Poller: &telebot.LongPoller{
 			Timeout: 10 * time.Second,
 			AllowedUpdates: []string{
@@ -153,6 +122,7 @@ func main() {
 		close(stopScheduler)
 		close(stopQueue)
 		tb.Stop()
+		skillmetrics.Flush(database.Redis)
 		// 发送最终心跳
 		sendHeartbeat(supervisorURL, botID, os.Getpid(), ipcPort, "stopped")
 		time.Sleep(1 * time.Second)
@@ -238,7 +208,7 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 			case "telegram_update":
 				var update telebot.Update
 				if err = json.Unmarshal(task.Payload, &update); err == nil {
-					inst.Bot.ProcessUpdate(update)
+					err = inst.Dispatch(update)
 				}
 			case twoway.TaskKind:
 				var payload twoway.CopyTask
@@ -372,7 +342,10 @@ func startIPCServer(inst *botengine.Instance, botID string) int {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		inst.Bot.ProcessUpdate(update)
+		if err := inst.Dispatch(update); err != nil {
+			http.Error(w, "retry update", http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
@@ -387,6 +360,7 @@ func startHeartbeat(supervisorURL, botID string, pid, workerPort int) {
 	defer ticker.Stop()
 	for ; ; <-ticker.C {
 		sendHeartbeat(supervisorURL, botID, pid, workerPort, "running")
+		skillmetrics.Flush(database.Redis)
 	}
 }
 
@@ -398,7 +372,7 @@ func sendHeartbeat(supervisorURL, botID string, pid, workerPort int, status stri
 		WorkerPort: workerPort,
 	}
 	body, _ := json.Marshal(req)
-	resp, err := http.Post(supervisorURL+"/api/internal/heartbeat", "application/json", bytes.NewReader(body))
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Post(supervisorURL+"/api/internal/heartbeat", "application/json", bytes.NewReader(body))
 	if err != nil {
 		log.Printf("⚠️ 心跳发送失败: %v", err)
 		return

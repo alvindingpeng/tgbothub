@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -20,10 +21,11 @@ import (
 
 type SkillHandler struct {
 	registry *skills.SkillRegistry
+	rights   func(context.Context, string, int64) (telegramRights, bool)
 }
 
 func NewSkillHandler(registry *skills.SkillRegistry) *SkillHandler {
-	return &SkillHandler{registry: registry}
+	return &SkillHandler{registry: registry, rights: botRights}
 }
 
 // ListDefinitions 获取技能商店中所有可用技能定义
@@ -80,9 +82,12 @@ func (h *SkillHandler) GetInstances(c *gin.Context) {
 		if configJSON != nil {
 			_ = json.Unmarshal(configJSON, &si.Config)
 		}
-		if skills.HasAPIKey(si.SkillID) {
-			delete(si.Config, "api_key")
+		skill, ok := h.registry.Get(si.SkillID)
+		if !ok {
+			continue
 		}
+		skills.NormalizeConfig(si.SkillID, si.Config)
+		si.HasSecret = skill.Manifest().RedactSecrets(si.Config)
 		instances = append(instances, si)
 	}
 
@@ -113,10 +118,7 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		Error(c, http.StatusNotFound, "技能不存在")
 		return
 	}
-	if !database.GetBoolSetting(context.Background(), "skill_enabled."+skillID, true) {
-		Error(c, http.StatusForbidden, "该技能已被管理员停用")
-		return
-	}
+	manifest := skill.Manifest()
 
 	var req models.ToggleSkillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -124,7 +126,10 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		return
 	}
 	if req.Enabled {
-		manifest := skill.Manifest()
+		if !database.GetBoolSetting(c, "skill_enabled."+skillID, true) {
+			Error(c, 403, "该技能已被管理员停用")
+			return
+		}
 		minPlan := database.GetSetting(context.Background(), "skill_min_plan."+skillID, defaultSkillMinPlan(manifest.Tier))
 		userPlan := userPlanForBot(botID)
 		if !planAllows(userPlan, minPlan) {
@@ -133,9 +138,26 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		}
 	}
 
-	if skills.HasAPIKey(skillID) {
-		if err := skills.EncryptAPIKeyConfig(req.Config); err != nil {
-			Error(c, http.StatusBadRequest, "无法保存技能凭据")
+	if !req.Enabled || req.Config == nil {
+		req.Config = map[string]any{}
+	}
+	if err := skills.ValidateConfig(manifest, req.Config); err != nil {
+		Error(c, 400, err.Error())
+		return
+	}
+	if err := manifest.EncryptSecrets(req.Config); err != nil {
+		Error(c, 400, "无法保存技能凭据")
+		return
+	}
+	var checked map[string]any
+	if req.Enabled {
+		checked, _, err = effectiveSkillConfig(c.Request.Context(), botID, chatID, skillID, req.Config)
+		if err != nil {
+			Error(c, 500, "读取技能配置失败")
+			return
+		}
+		skills.NormalizeConfig(skillID, checked)
+		if !h.checkActivation(c, botID, chatID, manifest, checked) {
 			return
 		}
 	}
@@ -161,18 +183,27 @@ func (h *SkillHandler) ToggleSkill(c *gin.Context) {
 		return
 	}
 
+	if err = json.Unmarshal(configJSON, &si.Config); err != nil {
+		Error(c, 500, "读取技能配置失败")
+		return
+	}
+	skills.NormalizeConfig(skillID, si.Config)
+	if req.Enabled {
+		if !reflect.DeepEqual(checked, si.Config) {
+			Error(c, 409, "技能配置已变化，请重新预览")
+			return
+		}
+		if err := skills.ValidateConfig(manifest, si.Config); err != nil {
+			Error(c, 400, err.Error())
+			return
+		}
+	}
 	if err = commitMenuChange(c, tx, botID, chatID); err != nil {
 		Error(c, 500, "技能与菜单同步任务保存失败")
 		return
 	}
 	Audit(c, "skill.toggle", "skill_instance", si.ID, gin.H{"enabled": req.Enabled, "skill_id": skillID, "bot_id": botID, "chat_id": chatID})
-	if configJSON != nil {
-		_ = json.Unmarshal(configJSON, &si.Config)
-	}
-
-	if skills.HasAPIKey(si.SkillID) {
-		delete(si.Config, "api_key")
-	}
+	si.HasSecret = manifest.RedactSecrets(si.Config)
 	c.JSON(http.StatusOK, si)
 }
 
@@ -201,32 +232,61 @@ func (h *SkillHandler) UpdateConfig(c *gin.Context) {
 		Error(c, http.StatusBadRequest, "参数无效")
 		return
 	}
-	if skills.HasAPIKey(skillID) {
-		if err := skills.EncryptAPIKeyConfig(req); err != nil {
-			Error(c, http.StatusBadRequest, "无法保存技能凭据")
-			return
-		}
-	}
-	configJSON, _ := json.Marshal(req)
-
-	tag, err := database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = CASE
-		    WHEN $3 IN ('ai-assistant', 'voice-transcribe') AND config ? 'api_key' AND NOT ($4::jsonb ? 'api_key')
-		    THEN $4::jsonb || jsonb_build_object('api_key', config->'api_key')
-		    ELSE $4::jsonb END, updated_at = NOW()
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = $3`,
-		botID, chatID, skillID, configJSON)
-	if err != nil {
-		Error(c, http.StatusInternalServerError, "更新失败")
+	skill, ok := h.registry.Get(skillID)
+	if !ok {
+		Error(c, 404, "技能不存在")
 		return
 	}
-
-	if tag.RowsAffected() == 0 {
-		Error(c, http.StatusNotFound, "技能实例不存在")
+	manifest := skill.Manifest()
+	if err := skills.ValidateConfig(manifest, req); err != nil {
+		Error(c, 400, err.Error())
+		return
+	}
+	if err := manifest.EncryptSecrets(req); err != nil {
+		Error(c, 400, "无法保存技能凭据")
+		return
+	}
+	previous, enabled, err := effectiveSkillConfig(c.Request.Context(), botID, chatID, skillID, nil)
+	if err != nil {
+		Error(c, 500, "读取技能配置失败")
+		return
+	}
+	if !manifest.PreserveSecrets(req, previous) {
+		Error(c, 400, "更换服务地址需重新提供凭据")
+		return
+	}
+	if enabled && !h.checkActivation(c, botID, chatID, manifest, req) {
+		return
+	}
+	tx, err := database.Pool.Begin(c.Request.Context())
+	if err != nil {
+		Error(c, 500, "更新失败")
+		return
+	}
+	defer tx.Rollback(context.Background())
+	var old map[string]any
+	var live bool
+	err = tx.QueryRow(c.Request.Context(), `SELECT config,enabled FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 FOR UPDATE`, botID, chatID, skillID).Scan(&old, &live)
+	if err == pgx.ErrNoRows {
+		Error(c, 404, "技能实例不存在")
+		return
+	}
+	if err != nil {
+		Error(c, 500, "读取配置失败")
+		return
+	}
+	skills.NormalizeConfig(skillID, old)
+	if live != enabled || !reflect.DeepEqual(previous, old) {
+		Error(c, 409, "技能配置已变化，请刷新")
+		return
+	}
+	_, err = tx.Exec(c.Request.Context(), `UPDATE skill_instances SET config=$4,updated_at=NOW() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, botID, chatID, skillID, req)
+	if err != nil || tx.Commit(c.Request.Context()) != nil {
+		Error(c, 500, "更新失败")
 		return
 	}
 	Audit(c, "skill.config.update", "skill_instance", skillID, map[string]interface{}{"bot_id": botID, "chat_id": chatID})
-	OKMessage(c, "配置已更新")
+	c.JSON(200, gin.H{"message": "配置已更新", "has_secret": manifest.RedactSecrets(req)})
 }
 
 func commitMenuChange(c *gin.Context, tx pgx.Tx, botID string, chatID int64) error {
@@ -301,6 +361,25 @@ func (h *SkillHandler) Impact(c *gin.Context) {
 	if rows.Err() != nil {
 		Error(c, 500, "读取菜单失败")
 		return
+	}
+	var initial map[string]any
+	if c.Request.Method == http.MethodPost {
+		if err := c.ShouldBindJSON(&initial); err != nil || initial == nil {
+			Error(c, 400, "配置格式无效")
+			return
+		}
+		if err := skills.ValidateConfig(skill.Manifest(), initial); err != nil {
+			Error(c, 400, err.Error())
+			return
+		}
+	}
+	cfg, enabled, err := effectiveSkillConfig(c.Request.Context(), bot, chat, id, initial)
+	if err != nil {
+		Error(c, 500, "读取技能配置失败")
+		return
+	}
+	if !enabled {
+		result["preflight"] = h.preflight(c.Request.Context(), bot, chat, skill.Manifest(), cfg)
 	}
 	c.JSON(200, result)
 }

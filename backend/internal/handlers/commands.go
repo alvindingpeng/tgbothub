@@ -131,7 +131,7 @@ func commandCatalog(registry *skills.SkillRegistry, botID string, chatID int64) 
 			}
 			// DB 覆盖
 			if dbSetting, ok := settingsMap[cmd.Name]; ok {
-				item.AdminOnly = dbSetting.AdminOnly
+				item.AdminOnly = cmd.AdminOnly || dbSetting.AdminOnly
 				item.Visible = dbSetting.Visible
 				item.InMenu = dbSetting.InMenu
 			}
@@ -175,6 +175,12 @@ func (h *CommandHandler) UpdateCommands(c *gin.Context) {
 	}
 	defer tx.Rollback(context.Background())
 	for _, cmd := range req.Commands {
+		def, ok := h.registry.CommandRegistry().Get(cmd.CommandName)
+		if !ok || def.SkillID != cmd.SkillID {
+			Error(c, 400, "技能与命令不匹配")
+			return
+		}
+		cmd.AdminOnly = cmd.AdminOnly || def.AdminOnly
 		_, err := tx.Exec(c.Request.Context(),
 			`INSERT INTO command_settings (bot_id, chat_id, skill_id, command_name, admin_only, visible, in_menu)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7)

@@ -74,6 +74,24 @@ func main() {
 	if err := database.Migrate(cfg.DatabaseURL()); err != nil {
 		log.Fatalf(" ? 迁移失败: %v", err)
 	}
+	// 初始化技能注册中 ?
+	registry := skills.NewRegistry()
+	for _, s := range skills.Builtins() {
+		if err := registry.Register(s); err != nil {
+			log.Fatalf("register skill %s: %v", s.Manifest().ID, err)
+		}
+	}
+	log.Printf("🧩 已注 ? %d 个技 ?", len(registry.All()))
+
+	if os.Getenv("TBH_SKIP_WORKERS") != "1" {
+		count, err := registry.BackfillSecrets(context.Background(), database.Pool)
+		if err != nil {
+			log.Fatal("skill credential migration failed")
+		}
+		if count > 0 {
+			log.Printf("encrypted %d legacy skill credentials; rotate at provider", count)
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--migrate-only" {
 		log.Println("migrations applied")
 		return
@@ -85,49 +103,6 @@ func main() {
 		stopAlerts := opsalerts.Start(database.Pool)
 		defer stopAlerts()
 	}
-
-	// 初始化技能注册中 ?
-	registry := skills.NewRegistry()
-	skillsToRegister := []skills.Skill{
-		&skills.AntiSpam{},
-		&skills.AntiFlood{},
-		&skills.Captcha{},
-		&skills.Welcome{},
-		&skills.AutoReply{},
-		&skills.WarnSystem{},
-		&skills.Stats{},
-		&skills.Alert{},
-		&skills.AIAssistant{},
-		&skills.TypeLocks{},
-		&skills.ContentFilter{},
-		&skills.Rules{},
-		// 新增技 ?
-		&skills.ScheduledMessages{},
-		&skills.Reminder{},
-		&skills.Polls{},
-		&skills.CustomCommands{},
-		&skills.AFK{},
-		&skills.Tags{},
-		// 第二批技 ?
-		&skills.Translation{},
-		&skills.Quotes{},
-		&skills.Lottery{},
-		&skills.RSSFeed{},
-		&skills.Weather{},
-		&skills.Currency{},
-		&skills.AutoCleanup{},
-		&skills.VoiceTranscribe{},
-		&skills.MediaSaver{},
-		&skills.Checkin{},
-		&skills.Commerce{},
-		&skills.TwoWayInbox{},
-	}
-	for _, s := range skillsToRegister {
-		if err := registry.Register(s); err != nil {
-			log.Printf("⚠️ 注册技 ? %s 失败: %v", s.Manifest().ID, err)
-		}
-	}
-	log.Printf("🧩 已注 ? %d 个技 ?", len(registry.All()))
 
 	// 初始 ? Bot 引擎（Supervisor 模式 ?
 	workerBin := os.Getenv("TBH_WORKER_BIN")
@@ -194,7 +169,7 @@ func main() {
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "telegrambothub-supervisor", "version": version})
 	})
-	r.GET("/metrics", middleware.MetricsHandler(database.Pool))
+	r.GET("/metrics", middleware.MetricsHandler(database.Pool, database.Redis))
 
 	// API 路由
 	api := r.Group("/api")
@@ -280,8 +255,14 @@ func main() {
 			authed.GET("/skills", skillHandler.ListDefinitions)
 			authed.GET("/bots/:id/chats/:chatId/skills", skillHandler.GetInstances)
 			authed.GET("/bots/:id/chats/:chatId/skills/:skillId/impact", skillHandler.Impact)
+			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/impact", skillHandler.Impact)
 			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/toggle", skillHandler.ToggleSkill)
 			authed.PUT("/bots/:id/chats/:chatId/skills/:skillId/config", skillHandler.UpdateConfig)
+			authed.GET("/bots/:id/chats/:chatId/skills/:skillId/versions", skillHandler.Versions)
+			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/templates", skillHandler.Versions)
+			authed.DELETE("/bots/:id/chats/:chatId/skills/:skillId/templates/:template", skillHandler.Versions)
+			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/batch", skillHandler.Batch)
+			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/simulate", skillHandler.Simulate)
 
 			// Commands (命令管理 + 按钮面板)
 			cmdHandler := handlers.NewCommandHandler(registry, engine)

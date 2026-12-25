@@ -7,13 +7,19 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/events"
 	"github.com/telegrambothub/backend/internal/planutil"
 	"github.com/telegrambothub/backend/internal/ruleengine"
+	"github.com/telegrambothub/backend/internal/skillmetrics"
 	"github.com/telegrambothub/backend/internal/skills"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 	"github.com/telegrambothub/backend/internal/twoway"
 	telebot "gopkg.in/telebot.v3"
 )
@@ -23,6 +29,23 @@ type Instance struct {
 	TenantID string
 	Bot      *telebot.Bot
 	Registry *skills.SkillRegistry
+
+	eventOnce  sync.Once
+	eventSlots chan struct{}
+}
+
+func (i *Instance) startEvent(fn func()) bool {
+	i.admit()
+	go func() {
+		defer func() { <-i.eventSlots }()
+		fn()
+	}()
+	return true
+}
+
+func (i *Instance) admit() {
+	i.eventOnce.Do(func() { i.eventSlots = make(chan struct{}, 32) })
+	i.eventSlots <- struct{}{}
 }
 
 func (i *Instance) studioRule(id string, chatID int64, actions []ruleengine.Action) ruleengine.Rule {
@@ -35,64 +58,121 @@ func (i *Instance) studioRule(id string, chatID int64, actions []ruleengine.Acti
 
 func (i *Instance) Stop() { i.Bot.Stop() }
 
-func (i *Instance) RegisterHandlers() {
-	// 文本消息
-	i.Bot.Handle(telebot.OnText, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	// 媒体消息
-	i.Bot.Handle(telebot.OnPhoto, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	i.Bot.Handle(telebot.OnVideo, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	i.Bot.Handle(telebot.OnDocument, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	i.Bot.Handle(telebot.OnSticker, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	i.Bot.Handle(telebot.OnAnimation, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	i.Bot.Handle(telebot.OnVoice, func(c telebot.Context) error {
-		go i.processMessage(c.Message())
-		return nil
-	})
-	for _, endpoint := range []string{telebot.OnAudio, telebot.OnVideoNote, telebot.OnContact, telebot.OnLocation} {
-		i.Bot.Handle(endpoint, func(c telebot.Context) error {
-			go i.processMessage(c.Message())
-			return nil
-		})
+// A nil release means another dispatch already owns this update.
+func claimUpdate(ctx context.Context, db *redis.Client, bot string, u telebot.Update) (func(), error) {
+	var key string
+	if cb := u.Callback; cb != nil && cb.ID != "" {
+		key = "telegram:callback:" + bot + ":" + cb.ID
+	} else if m := u.Message; m != nil && m.Chat != nil && m.ID != 0 {
+		var joined int64
+		if m.UserJoined != nil {
+			joined = m.UserJoined.ID
+		}
+		key = fmt.Sprintf("telegram:message:%s:%d:%d:%d", bot, m.Chat.ID, m.ID, joined)
+	} else {
+		return func() {}, nil
 	}
-	// 入群
-	i.Bot.Handle(telebot.OnUserJoined, func(c telebot.Context) error {
-		go i.processUserJoin(c.Message())
+	if db == nil {
+		return nil, fmt.Errorf("dedup store unavailable")
+	}
+	owner := uuid.NewString()
+	if ok, err := db.SetNX(ctx, key, owner, 24*time.Hour).Result(); err != nil || !ok {
+		return nil, err
+	}
+	return func() {
+		if err := db.Eval(ctx, "if redis.call('GET', KEYS[1]) == ARGV[1] then redis.call('DEL', KEYS[1]) end return 0", []string{key}, owner).Err(); err != nil {
+			log.Printf("cannot release failed update bot=%s update=%d", bot, u.ID)
+		}
+	}, nil
+}
+
+// Dispatch waits for synchronous telebot handlers before IPC or task acknowledgement.
+func (i *Instance) Dispatch(update telebot.Update) error {
+	i.admit()
+	defer func() { <-i.eventSlots }()
+	return i.dispatch(update)
+}
+
+func (i *Instance) dispatch(update telebot.Update) (err error) {
+	var release func()
+	defer func() {
+		if recover() != nil {
+			err = fmt.Errorf("worker event panic")
+		}
+		if err != nil && release != nil {
+			release()
+		}
+	}()
+	pending, err := skills.PendingCaptcha(database.Redis, i.ID, update)
+	if err != nil {
+		return err
+	}
+	release, err = claimUpdate(context.Background(), database.Redis, i.ID, update)
+	if err != nil || release == nil {
+		return err
+	}
+	if pending {
+		msg := update.Message
+		if update.Callback != nil {
+			msg = update.Callback.Message
+		}
+		if cfg, enabled := i.ScheduledSkillConfig("captcha", msg.Chat.ID); enabled {
+			if cb := update.Callback; cb != nil {
+				return i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "请先完成入群验证"})
+			}
+			ctx := i.buildSkillContext(msg, msg.Chat.ID)
+			ctx.Config = cfg
+			return i.safeHandle("message", "captcha", func() error { return (&skills.Captcha{}).HandleMessage(ctx, msg) })
+		}
+	}
+	// telebot v3 routes poll updates but skips incoming messages containing a poll.
+	if update.Message != nil && update.Message.Poll != nil {
+		i.processMessage(update.Message)
+		return nil
+	}
+	i.Bot.ProcessUpdate(update)
+	return nil
+}
+
+func joinSnapshot(msg *telebot.Message) *telebot.Message {
+	m := *msg
+	if m.UserJoined != nil {
+		m.UsersJoined = []telebot.User{*m.UserJoined}
+		m.UserJoined = &m.UsersJoined[0]
+	}
+	return &m
+}
+
+func (i *Instance) RegisterHandlers() {
+	// Long polling has no upstream retry after reception. Persist failed admissions.
+	i.Bot.Poller = telebot.NewMiddlewarePoller(i.Bot.Poller, func(u *telebot.Update) bool {
+		update := *u
+		i.startEvent(func() {
+			if err := i.dispatch(update); err != nil {
+				body, e := json.Marshal(update)
+				if e == nil {
+					e = taskqueue.Enqueue(context.Background(), database.Pool, i.ID, "telegram_update", body)
+				}
+				if e != nil {
+					log.Printf("cannot queue update bot=%s update=%d", i.ID, update.ID)
+				}
+			}
+		})
+		return false
+	})
+	for _, endpoint := range []string{telebot.OnText, telebot.OnPhoto, telebot.OnVideo, telebot.OnDocument, telebot.OnSticker, telebot.OnAnimation, telebot.OnVoice, telebot.OnAudio, telebot.OnVideoNote, telebot.OnContact, telebot.OnLocation, telebot.OnVenue, telebot.OnGame} {
+		i.Bot.Handle(endpoint, func(c telebot.Context) error { i.processMessage(c.Message()); return nil })
+	}
+	i.Bot.Handle(telebot.OnUserJoined, func(c telebot.Context) error { i.processUserJoin(joinSnapshot(c.Message())); return nil })
+	i.Bot.Handle(telebot.OnUserLeft, func(c telebot.Context) error { i.processUserLeave(c.Message()); return nil })
+	i.Bot.Handle(telebot.OnCallback, func(c telebot.Context) error { i.processCallback(c.Callback()); return nil })
+	i.Bot.Handle(telebot.OnMigration, func(c telebot.Context) error {
+		i.migrateChatID(c.Message().MigrateFrom, c.Message().MigrateTo)
 		return nil
 	})
-	// 退群
-	i.Bot.Handle(telebot.OnUserLeft, func(c telebot.Context) error {
-		go i.processUserLeave(c.Message())
-		return nil
-	})
-	// 回调
-	i.Bot.Handle(telebot.OnCallback, func(c telebot.Context) error {
-		go i.processCallback(c.Callback())
-		return c.Respond()
-	})
-	// Bot 自身群组成员状态变化（被加入/移出群组）
-	i.Bot.Handle(telebot.OnMyChatMember, func(c telebot.Context) error {
-		go i.processMyChatMember(c)
-		return nil
-	})
-	// 注册技能命令
+	i.Bot.Handle(telebot.OnMyChatMember, func(c telebot.Context) error { i.processMyChatMember(c); return nil })
+	// telebot resolves registered commands before OnText. Apply the same checks here.
+	i.Bot.Use(i.moderateCommand)
 	i.registerSkillCommands()
 	// 系统命令
 	i.Bot.Handle("/start", func(c telebot.Context) error {
@@ -113,7 +193,7 @@ func (i *Instance) RegisterHandlers() {
 			return nil
 		}
 		log.Printf("🔧 命令 /menu chat_id=%d", msg.Chat.ID)
-		if i.showStudioMenu(msg.Chat.ID) {
+		if i.showStudioMenu(msg) {
 			return nil
 		}
 		return i.showButtonPanel(msg.Chat.ID)
@@ -128,7 +208,7 @@ func (i *Instance) registerSkillCommands() {
 				return nil
 			}
 			if i.executeStudioCommand(msg) {
-				i.logMessage(msg, "executed", msg.Text, "studio")
+				skills.LogMessage(i.ID, msg.Chat.ID, "executed", "studio")
 				return nil
 			}
 			return i.executeNativeCommand(c, cmd)
@@ -145,10 +225,11 @@ func (i *Instance) executeNativeCommand(c telebot.Context, cmd skills.CommandDef
 	if !i.PlatformAllowsSkill(cmd.SkillID) {
 		return c.Reply("⚠️ 该技能当前不可用。")
 	}
+	var revision string
 	var cfg map[string]interface{}
 	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`,
-		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfg)
+		`SELECT config,xmin::text FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`,
+		i.ID, msg.Chat.ID, cmd.SkillID).Scan(&cfg, &revision)
 	if err != nil {
 		buyer := msg.Chat.Type == telebot.ChatPrivate && cmd.SkillID == "commerce" && (cmd.Name == "orders" || cmd.Name == "redeem")
 		if err != pgx.ErrNoRows || !buyer {
@@ -165,24 +246,15 @@ func (i *Instance) executeNativeCommand(c telebot.Context, cmd skills.CommandDef
 	if !visible {
 		return c.Reply("⚠️ 命令已停用。")
 	}
-	if adminOnly && !skills.IsAdmin(i.Bot, msg.Chat, msg.Sender) {
+	if (cmd.AdminOnly || adminOnly) && !skills.IsAdmin(i.Bot, msg.Chat, msg.Sender) {
 		return c.Reply("⚠️ 只有管理员可以执行此操作。")
 	}
 	sctx := i.buildSkillContext(msg, msg.Chat.ID)
+	skills.NormalizeConfig(cmd.SkillID, cfg)
 	sctx.Config = cfg
+	sctx.ConfigRevision = revision
 	c.Set("skill_ctx", sctx)
-	return i.safeCall(cmd.Name, func() error { return cmd.Handler(c) })
-}
-
-// safeCall 安全调用命令 handler，防止 panic 传播到 telebot polling 循环
-func (i *Instance) safeCall(cmdName string, fn func() error) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("💥 命令 /%s panic: %v", cmdName, r)
-			err = fmt.Errorf("命令执行异常")
-		}
-	}()
-	return fn()
+	return i.safeHandle("command", cmd.SkillID, func() error { return cmd.Handler(c) })
 }
 
 // ============ 消息处理管线 ============
@@ -193,7 +265,14 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 	}
 	log.Printf("📨 收到消息 chat_id=%d type=%s", msg.Chat.ID, msg.Chat.Type)
 	if msg.Chat.Type == telebot.ChatPrivate && i.PlatformAllowsSkill("two-way-inbox") {
-		handled, err := twoway.ProcessPrivateMessage(context.Background(), database.Pool, i.ID, i.Bot, msg)
+		var handled bool
+		err := i.safeHandle("private", "two-way-inbox", func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var err error
+			handled, err = twoway.ProcessPrivateMessage(ctx, database.Pool, i.ID, i.Bot, msg)
+			return err
+		})
 		if err != nil {
 			log.Printf("⚠️ 双向私聊消息入队失败 bot_id=%s chat_id=%d: %v", i.ID, msg.Chat.ID, err)
 		}
@@ -205,34 +284,27 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 	if msg.Chat.Type != "group" && msg.Chat.Type != "supergroup" {
 		return
 	}
-	// 处理群组升级迁移：group → supergroup 时 chat_id 会变化
-	if msg.MigrateTo != 0 {
-		log.Printf("📋 群组迁移: %d → %d", msg.Chat.ID, msg.MigrateTo)
-		i.migrateChatID(msg.Chat.ID, msg.MigrateTo)
-		return
-	}
 	i.ensureChatRegistered(msg)
-	if i.executeStudioCommand(msg) {
-		i.logMessage(msg, "executed", msg.Text, "studio")
-		return
-	}
 	skData := i.sortedEnabledSkills(msg.Chat.ID)
 	ctx := i.buildSkillContext(msg, msg.Chat.ID)
-	log.Printf("📨 chat_id=%d 启用技能数=%d", msg.Chat.ID, len(skData))
+	if i.blocked(msg, ctx, skData) {
+		return
+	}
+	if i.executeStudioCommand(msg) {
+		skills.LogMessage(i.ID, msg.Chat.ID, "executed", "studio")
+		return
+	}
 	for _, si := range skData {
-		skill, ok := i.Registry.Get(si.SkillID)
-		if !ok {
+		if si.SkillID == "captcha" || moderationSkill(si.SkillID) {
 			continue
 		}
+		skill, _ := i.Registry.Get(si.SkillID)
 		ctx.Config = si.Config
-		i.safeHandle("消息", si.SkillID, func() error {
-			return skill.HandleMessage(ctx, msg)
-		})
+		i.safeHandle("message", si.SkillID, func() error { return skill.HandleMessage(ctx, msg) })
 	}
-
 	// 执行规则引擎评估
 	i.evaluateRules(msg)
-	i.logMessage(msg, "passed", msg.Text, "system")
+	skills.LogMessage(i.ID, msg.Chat.ID, "passed", "system")
 
 	// R7 事件订阅：群消息推送（仅推送给显式订阅 message 事件的订阅方）
 	events.Dispatch(database.Pool, i.ID, events.EventMessage, map[string]interface{}{
@@ -313,7 +385,7 @@ func (i *Instance) processUserJoin(msg *telebot.Message) {
 			continue
 		}
 		ctx.Config = si.Config
-		i.safeHandle("入群", si.SkillID, func() error {
+		i.safeHandle("join", si.SkillID, func() error {
 			return skill.HandleMemberJoin(ctx, msg)
 		})
 	}
@@ -334,6 +406,13 @@ func (i *Instance) processUserLeave(msg *telebot.Message) {
 		return
 	}
 	i.ensureChatRegistered(msg)
+	ctx := i.buildSkillContext(msg, msg.Chat.ID)
+	for _, si := range i.sortedEnabledSkills(msg.Chat.ID) {
+		if skill, ok := i.Registry.Get(si.SkillID); ok {
+			ctx.Config = si.Config
+			i.safeHandle("leave", si.SkillID, func() error { return skill.HandleMemberLeave(ctx, msg) })
+		}
+	}
 	// 执行规则引擎「成员退群」触发型规则
 	i.evaluateMemberRules(msg, ruleengine.TriggerMemberLeave)
 
@@ -423,11 +502,11 @@ func eventUser(u *telebot.User) map[string]interface{} {
 }
 
 func (i *Instance) processCallback(cb *telebot.Callback) {
-	if cb.Message == nil || cb.Message.Chat == nil {
+	if cb == nil || cb.Message == nil || cb.Message.Chat == nil || cb.Sender == nil {
 		return
 	}
+
 	if i.handleStudioCallback(cb) {
-		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{})
 		return
 	}
 
@@ -439,19 +518,30 @@ func (i *Instance) processCallback(cb *telebot.Callback) {
 		return
 	}
 
-	chatID := cb.Message.Chat.ID
-	skData := i.sortedEnabledSkills(chatID)
-	ctx := i.buildSkillContext(cb.Message, chatID)
-	for _, si := range skData {
-		skill, ok := i.Registry.Get(si.SkillID)
-		if !ok {
-			continue
-		}
-		ctx.Config = si.Config
-		i.safeHandle("���调", si.SkillID, func() error {
-			return skill.HandleCallback(ctx, cb)
-		})
+	owner := ""
+	switch {
+	case skills.IsCaptchaCallback(cb.Data):
+		owner = "captcha"
+	case cb.Data == "lottery_join":
+		owner = "lottery"
+	case strings.HasPrefix(cb.Data, "rules_accept:"):
+		owner = "rules"
 	}
+	skill, ok := i.Registry.Get(owner)
+	if !ok {
+		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "按钮已失效"})
+		return
+	}
+	ctx := i.buildSkillContext(cb.Message, cb.Message.Chat.ID)
+	ctx.Config, ok = i.ScheduledSkillConfig(owner, ctx.ChatID)
+	if !ok {
+		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能已暂停"})
+		return
+	}
+	if owner == "rules" {
+		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{})
+	}
+	i.safeHandle("callback", owner, func() error { return skill.HandleCallback(ctx, cb) })
 }
 
 // ============ 辅助方法 ============
@@ -471,26 +561,66 @@ func (i *Instance) sortedEnabledSkills(chatID int64) []SkillInstanceData {
 
 func (i *Instance) buildSkillContext(msg *telebot.Message, chatID int64) skills.SkillContext {
 	return skills.SkillContext{
-		BotID:  i.ID,
-		ChatID: chatID,
-		DB:     database.Pool,
-		Redis:  database.Redis,
-		Bot:    i.Bot,
+		BotID:      i.ID,
+		ChatID:     chatID,
+		DB:         database.Pool,
+		Redis:      database.Redis,
+		Bot:        i.Bot,
+		LiveConfig: i.ScheduledSkillConfig,
 		Logger: func(action, skillName, detail string) {
-			i.logMessage(msg, action, detail, skillName)
+			skills.LogMessage(i.ID, msg.Chat.ID, action, skillName)
 		},
 	}
 }
 
-func (i *Instance) safeHandle(eventType, skillID string, fn func() error) {
+func moderationSkill(id string) bool {
+	return id == "type-locks" || id == "anti-flood" || id == "anti-spam" || id == "content-filter"
+}
+
+func (i *Instance) moderateCommand(next telebot.HandlerFunc) telebot.HandlerFunc {
+	return func(c telebot.Context) error {
+		msg := c.Message()
+		if msg != nil && msg.Chat != nil && (msg.Chat.Type == telebot.ChatGroup || msg.Chat.Type == telebot.ChatSuperGroup) {
+			if i.blocked(msg, i.buildSkillContext(msg, msg.Chat.ID), i.sortedEnabledSkills(msg.Chat.ID)) {
+				return nil
+			}
+		}
+		return next(c)
+	}
+}
+
+func (i *Instance) blocked(msg *telebot.Message, ctx skills.SkillContext, enabled []SkillInstanceData) bool {
+	handle := func(si SkillInstanceData) error {
+		skill, _ := i.Registry.Get(si.SkillID)
+		ctx.Config = si.Config
+		return i.safeHandle("message", si.SkillID, func() error { return skill.HandleMessage(ctx, msg) })
+	}
+	for _, si := range enabled {
+		if moderationSkill(si.SkillID) && handle(si) != nil {
+			for _, alert := range enabled {
+				if alert.SkillID == "alert" {
+					handle(alert)
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (i *Instance) safeHandle(eventType, skillID string, fn func() error) (err error) {
+	start := time.Now()
 	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("⚠️ 技能 %s 处理%s panic: %v", skillID, eventType, r)
+		if recover() != nil {
+			err = fmt.Errorf("skill panic")
+		}
+		failed := err != nil && err != skills.ErrBlocked
+		skillmetrics.Observe(skillID, eventType, time.Since(start), failed)
+		if failed {
+			log.Printf("skill=%s event=%s failed type=%T", skillID, eventType, err)
 		}
 	}()
-	if err := fn(); err != nil {
-		log.Printf("⚠️ 技能 %s 处理%s失败: %v", skillID, eventType, err)
-	}
+	return fn()
 }
 
 func (i *Instance) ensureChatRegistered(msg *telebot.Message) {
@@ -571,9 +701,12 @@ type SkillInstanceData struct {
 }
 
 func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
-	rows, err := database.Pool.Query(context.Background(),
-		`SELECT id, skill_id, config, enabled FROM skill_instances
-		 WHERE bot_id=$1 AND chat_id=$2 AND enabled=true`, i.ID, chatID)
+	ctx := context.Background()
+	plan := planutil.EffectivePlanByBot(ctx, database.Pool, i.ID)
+	rows, err := database.Pool.Query(ctx, `SELECT s.id,s.skill_id,s.config,s.enabled,coalesce(e.value,'true'),coalesce(p.value,'') FROM skill_instances s
+        LEFT JOIN system_settings e ON e.key='skill_enabled.'||s.skill_id
+        LEFT JOIN system_settings p ON p.key='skill_min_plan.'||s.skill_id
+        WHERE s.bot_id=$1 AND s.chat_id=$2 AND s.enabled`, i.ID, chatID)
 	if err != nil {
 		return nil
 	}
@@ -582,13 +715,22 @@ func (i *Instance) loadEnabledSkills(chatID int64) []SkillInstanceData {
 	for rows.Next() {
 		var si SkillInstanceData
 		var cfg []byte
-		if err := rows.Scan(&si.ID, &si.SkillID, &cfg, &si.Enabled); err != nil {
+		var active, minPlan string
+		if err := rows.Scan(&si.ID, &si.SkillID, &cfg, &si.Enabled, &active, &minPlan); err != nil {
 			continue
 		}
 		if cfg != nil {
 			_ = json.Unmarshal(cfg, &si.Config)
 		}
-		if !i.PlatformAllowsSkill(si.SkillID) {
+		skills.NormalizeConfig(si.SkillID, si.Config)
+		skill, ok := i.Registry.Get(si.SkillID)
+		if !ok {
+			continue
+		}
+		if minPlan == "" {
+			minPlan = skill.Manifest().Tier
+		}
+		if !database.ParseBoolSetting(active, true) || !planutil.Allows(plan, minPlan) {
 			continue
 		}
 		result = append(result, si)
@@ -615,28 +757,8 @@ func (i *Instance) ScheduledSkillConfig(skillID string, chatID int64) (map[strin
 	err := database.Pool.QueryRow(context.Background(),
 		`SELECT config FROM skill_instances WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3 AND enabled`,
 		i.ID, chatID, skillID).Scan(&config)
+	skills.NormalizeConfig(skillID, config)
 	return config, err == nil
-}
-
-func (i *Instance) logMessage(msg *telebot.Message, action, text, skillID string) {
-	username := ""
-	userID := int64(0)
-	if msg.Sender != nil {
-		userID = msg.Sender.ID
-		if msg.Sender.Username != "" {
-			username = "@" + msg.Sender.Username
-		} else {
-			username = msg.Sender.FirstName
-		}
-	}
-	msgText := msg.Text
-	if len(msgText) > 500 {
-		msgText = msgText[:500] + "..."
-	}
-	database.Pool.Exec(context.Background(),
-		`INSERT INTO message_logs (bot_id, chat_id, user_id, username, text, action, skill)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		i.ID, msg.Chat.ID, userID, username, msgText, action, skillID)
 }
 
 // ============ 按钮面板 ============
@@ -732,5 +854,7 @@ func (i *Instance) runButtonCommand(cb *telebot.Callback, name, args string, stu
 	if !ok {
 		return false
 	}
-	return i.executeNativeCommand(i.Bot.NewContext(telebot.Update{Message: &msg}), *cmd) == nil
+	c := i.Bot.NewContext(telebot.Update{Message: &msg})
+	c.Set("telegram_callback_id", cb.ID)
+	return i.executeNativeCommand(c, *cmd) == nil
 }

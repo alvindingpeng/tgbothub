@@ -83,10 +83,10 @@ func GetSetting(ctx context.Context, key, fallback string) string {
 }
 
 func GetBoolSetting(ctx context.Context, key string, fallback bool) bool {
-	raw := GetSetting(ctx, key, "")
-	if raw == "" {
-		return fallback
-	}
+	return ParseBoolSetting(GetSetting(ctx, key, ""), fallback)
+}
+
+func ParseBoolSetting(raw string, fallback bool) bool {
 	parsed, err := strconv.ParseBool(raw)
 	if err != nil {
 		return fallback

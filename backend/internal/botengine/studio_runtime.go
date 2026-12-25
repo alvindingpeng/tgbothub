@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +31,11 @@ type studioCommand struct {
 }
 
 type studioCommandScope struct {
-	Visibility     string  `json:"visibility"`
-	WhitelistUsers []int64 `json:"whitelist_user_ids"`
-	Visible        bool    `json:"visible"`
+	Visibility     string   `json:"visibility"`
+	WhitelistUsers []int64  `json:"whitelist_user_ids"`
+	Visible        *bool    `json:"visible"`
+	ChatTypes      []string `json:"chat_types"`
+	DeniedText     string   `json:"denied_text"`
 }
 
 type studioPublishedConfig struct {
@@ -56,6 +59,7 @@ func InvalidateStudioConfig(botID string, chatID int64) {
 }
 
 type studioMenu struct {
+	Access   studioCommandScope  `json:"access"`
 	ID       string              `json:"id"`
 	ParentID *string             `json:"parent_id"`
 	Title    string              `json:"title"`
@@ -163,20 +167,31 @@ func (i *Instance) loadStudioConfig(chatID int64) (studioPublishedConfig, bool) 
 	return cfg, true
 }
 
-func (i *Instance) showStudioMenu(chatID int64) bool {
+func (i *Instance) showStudioMenu(msg *telebot.Message) bool {
+	chatID := msg.Chat.ID
 	cfg, ok := i.loadStudioConfig(chatID)
 	if !ok {
 		return false
 	}
 	for _, menu := range cfg.Menus {
 		if menu.Enabled && menu.ParentID == nil {
-			return i.sendStudioMenu(chatID, menu)
+			if !studioCommandAllowed(i.Bot, msg, menu.Access) {
+				text := menu.Access.DeniedText
+				if text == "" {
+					text = "⚠️ 你没有权限访问此菜单"
+				}
+				_, _ = i.Bot.Reply(msg, text)
+				return true
+			}
+			i.sendStudioMenu(msg, menu)
+			return true
 		}
 	}
 	return false
 }
 
-func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
+func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
+	chatID := msg.Chat.ID
 	cfg, _ := i.loadStudioConfig(chatID)
 	commands := make(map[string]studioCommand)
 	for _, cmd := range cfg.Commands {
@@ -192,7 +207,7 @@ func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
 		if button.Behavior.Type == "command" && button.Behavior.Command != nil {
 			name := strings.TrimPrefix(button.Behavior.Command.CommandName, "/")
 			entry, found := commands[name]
-			if found && !entry.Enabled {
+			if found && (!entry.Enabled || entry.Scope.Visible != nil && !*entry.Scope.Visible) {
 				continue
 			}
 			if !found || entry.MenuOnly {
@@ -237,7 +252,7 @@ func (i *Instance) sendStudioMenu(chatID int64, menu studioMenu) bool {
 		_, err = i.Bot.Send(&telebot.Chat{ID: chatID}, text, options)
 	}
 	if err == nil && len(menu.OnEnter) > 0 {
-		msg := &telebot.Message{Chat: &telebot.Chat{ID: chatID}}
+
 		ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:menu:"+menu.ID, chatID, menu.OnEnter), msg)
 	}
 	return err == nil
@@ -264,8 +279,16 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "菜单已更新，请重新打开", ShowAlert: true})
 		return true
 	}
+	response := &telebot.CallbackResponse{}
+	defer i.Bot.Respond(cb, response)
+	msg := *cb.Message
+	msg.Sender = cb.Sender
 	for _, menu := range cfg.Menus {
 		if menu.Enabled && menu.ID == parts[1] {
+			if !studioCommandAllowed(i.Bot, &msg, menu.Access) {
+				response.Text = "没有菜单访问权限"
+				return true
+			}
 			for _, button := range menu.Buttons {
 				if button.ID != parts[2] || !button.Enabled {
 					continue
@@ -273,8 +296,13 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 				if button.Behavior.Type == "navigate" && button.Behavior.Navigate != nil {
 					for _, target := range cfg.Menus {
 						if target.ID == button.Behavior.Navigate.TargetMenuID && target.Enabled {
-							_ = i.Bot.Delete(cb.Message)
-							i.sendStudioMenu(cb.Message.Chat.ID, target)
+							if !studioCommandAllowed(i.Bot, &msg, target.Access) {
+								response.Text = "没有目标菜单访问权限"
+								return true
+							}
+							if i.sendStudioMenu(&msg, target) {
+								_ = i.Bot.Delete(cb.Message)
+							}
 							return true
 						}
 					}
@@ -287,20 +315,23 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 					return true
 				}
 				if button.Behavior.Type == "run_actions" && button.Behavior.RunActions != nil {
-					msg := *cb.Message
-					msg.Sender = cb.Sender
+
 					ruleengine.NewEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, button.Behavior.RunActions.Actions), &msg)
 					return true
 				}
 			}
 		}
 	}
-	return false
+	response.Text = "菜单已更新，请重新打开"
+	return true
 }
 
 func studioRateLimitAllowed(botID string, msg *telebot.Message, cmd studioCommand) bool {
-	if !cmd.RateLimit.Enabled || database.Redis == nil || msg.Chat == nil {
+	if !cmd.RateLimit.Enabled {
 		return true
+	}
+	if database.Redis == nil || msg.Chat == nil {
+		return false
 	}
 	ctx := context.Background()
 	name := strings.ToLower(strings.TrimPrefix(cmd.Name, "/"))
@@ -319,7 +350,7 @@ func studioRateLimitAllowed(botID string, msg *telebot.Message, cmd studioComman
 	for _, check := range checks {
 		if check.seconds > 0 {
 			ok, err := database.Redis.SetNX(ctx, check.key, "1", time.Duration(check.seconds)*time.Second).Result()
-			if err == nil && !ok {
+			if err != nil || !ok {
 				return false
 			}
 		}
@@ -328,23 +359,26 @@ func studioRateLimitAllowed(botID string, msg *telebot.Message, cmd studioComman
 }
 
 func studioCommandAllowed(bot *telebot.Bot, msg *telebot.Message, scope studioCommandScope) bool {
-	if scope.Visible == false && scope.Visibility == "" {
-		return true // backwards-compatible default for early Studio drafts
+	if msg == nil || msg.Chat == nil || msg.Sender == nil || scope.Visible != nil && !*scope.Visible {
+		return false
+	}
+	if len(scope.ChatTypes) > 0 && !slices.Contains(scope.ChatTypes, string(msg.Chat.Type)) {
+		return false
 	}
 	switch scope.Visibility {
+	case "", "all":
+		return true
 	case "admin":
-		return msg.Sender != nil && skills.IsAdmin(bot, msg.Chat, msg.Sender)
-	case "whitelist":
-		if msg.Sender == nil {
+		return bot != nil && skills.IsAdmin(bot, msg.Chat, msg.Sender)
+	case "member":
+		if bot == nil {
 			return false
 		}
-		for _, id := range scope.WhitelistUsers {
-			if id == msg.Sender.ID {
-				return true
-			}
-		}
-		return false
+		member, err := bot.ChatMemberOf(msg.Chat, msg.Sender)
+		return err == nil && member != nil && (member.Role == telebot.Member || member.Role == telebot.Administrator || member.Role == telebot.Creator || member.Role == telebot.Restricted && member.Member)
+	case "whitelist":
+		return slices.Contains(scope.WhitelistUsers, msg.Sender.ID)
 	default:
-		return true
+		return false
 	}
 }

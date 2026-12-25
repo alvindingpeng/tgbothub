@@ -180,13 +180,44 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 		skillHandler := NewSkillHandler(registry)
 		scope := "/api/bots/:id/chats/:chatId/skills/:skillId"
 		router.GET(scope+"/impact", middleware.AuthMiddleware(), skillHandler.Impact)
+		router.POST(scope+"/impact", middleware.AuthMiddleware(), skillHandler.Impact)
 		router.POST(scope+"/toggle", middleware.AuthMiddleware(), skillHandler.ToggleSkill)
+		router.PUT(scope+"/config", middleware.AuthMiddleware(), skillHandler.UpdateConfig)
+		router.GET(scope+"/versions", middleware.AuthMiddleware(), skillHandler.Versions)
+		router.POST(scope+"/templates", middleware.AuthMiddleware(), skillHandler.Versions)
+		router.DELETE(scope+"/templates/:template", middleware.AuthMiddleware(), skillHandler.Versions)
+		router.POST(scope+"/batch", middleware.AuthMiddleware(), skillHandler.Batch)
+		router.POST(scope+"/simulate", middleware.AuthMiddleware(), skillHandler.Simulate)
 		prefix := "/api/bots/" + bot + "/chats/-123/skills/checkin"
 		exec(`INSERT INTO interaction_versions(tenant_id,bot_id,chat_id,config,checksum,version,status)
 			VALUES($1,$2,-123,'{"commands":[{"name":"checkin","enabled":true,"menu_only":true,"scope":{"visible":true,"in_menu":true}},{"name":"checkin_reset","enabled":true,"menu_only":true,"scope":{"visible":true,"in_menu":true}}],"menus":[{"title":"Main","buttons":[{"text":"Sign","behavior":{"type":"command","command":{"command_name":"checkin"}}}]}]}','test',3,'published')`, user, bot)
 		if !strings.Contains(string(request("GET", prefix+"/impact", "", 200)), "Main / Sign") {
 			t.Fatal("missing impact")
 		}
+		request("POST", prefix+"/toggle", `{"enabled":true,"config":{"unexpected":1}}`, 400)
+		check(registry.Register(&skills.Rules{}))
+		rules := strings.TrimSuffix(prefix, "checkin") + "rules"
+		skillHandler.rights = func(context.Context, string, int64) (telegramRights, bool) {
+			return telegramRights{Status: "member"}, true
+		}
+		preview := string(request("POST", rules+"/impact", `{"force_accept":true,"link_warn_system":true}`, 200))
+		if !strings.Contains(preview, "skill:warn-system") || !strings.Contains(preview, "can_restrict_members") {
+			t.Fatal(preview)
+		}
+		request("POST", rules+"/toggle", `{"enabled":true,"config":{"force_accept":true}}`, 422)
+		var exists bool
+		check(db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM skill_instances WHERE bot_id=$1 AND skill_id='rules')", bot).Scan(&exists))
+		if exists {
+			t.Fatal("failed preflight mutated skills")
+		}
+		skillHandler.rights = func(context.Context, string, int64) (telegramRights, bool) {
+			return telegramRights{Status: "administrator", Restrict: true}, true
+		}
+		request("POST", rules+"/toggle", `{"enabled":true,"config":{"force_accept":true}}`, 200)
+		skillHandler.rights = func(context.Context, string, int64) (telegramRights, bool) { return telegramRights{}, false }
+		request("PUT", rules+"/config", `{"force_accept":true}`, 422)
+		request("POST", rules+"/toggle", `{"enabled":false}`, 200)
+		request("POST", rules+"/toggle", `{"enabled":true,"config":{"force_accept":false}}`, 422)
 		recorder := &menuRecorder{}
 		ih := InteractionHandler{engine: recorder, registry: registry}
 		commands := CommandHandler{engine: recorder, registry: registry}
@@ -194,7 +225,7 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 		syncToggle := func(t *testing.T, chat string, enabled bool, index int) botengine.IPCSyncCommandsRequest {
 			t.Helper()
 			path := "/api/bots/" + bot + "/chats/" + chat
-			request("POST", path+"/skills/checkin/toggle", fmt.Sprintf(`{"enabled":%t,"config":{"marker":%d}}`, enabled, index), 200)
+			request("POST", path+"/skills/checkin/toggle", fmt.Sprintf(`{"enabled":%t,"config":{"streak_bonus":%d}}`, enabled, index), 200)
 			var event outbox.Event
 			check(db.QueryRow(ctx, `SELECT kind,payload FROM outbox_events WHERE kind='skill.commands.sync' AND payload->>'chat_id'=$1 ORDER BY created_at DESC LIMIT 1`, chat).Scan(&event.Kind, &event.Payload))
 			recorder.last = botengine.IPCSyncCommandsRequest{}
@@ -232,11 +263,134 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 				t.Fatalf("wrong scopes: %+v", got)
 			}
 		}
+		request("PUT", prefix+"/config", `{"rank_size":-1}`, 400)
 		var marker string
-		check(db.QueryRow(ctx, `SELECT config->>'marker' FROM skill_instances WHERE skill_id='checkin' AND chat_id=-123`).Scan(&marker))
+		check(db.QueryRow(ctx, `SELECT config->>'streak_bonus' FROM skill_instances WHERE skill_id='checkin' AND chat_id=-123`).Scan(&marker))
 		if marker != "0" {
 			t.Fatal("skill config was reset")
 		}
+	})
+	t.Run("skill version lifecycle and atomic batch", func(t *testing.T) {
+		prefix := "/api/bots/" + bot + "/chats/-123/skills/checkin"
+		for _, p := range []string{"down/045_skill_config_versions.down.sql", "045_skill_config_versions.sql"} {
+			data, e := os.ReadFile("../../migrations/" + p)
+			check(e)
+			exec(string(data))
+		}
+		other, foreignTemplate := uuid.NewString(), uuid.NewString()
+		exec("INSERT INTO tenants(id,name,plan) VALUES($1,'other','free')", other)
+		exec("INSERT INTO skill_templates(id,tenant_id,skill_id,name,config) VALUES($1,$2,'checkin','other-template','{}')", foreignTemplate, other)
+		if strings.Contains(string(request("GET", prefix+"/versions", "", 200)), "other-template") {
+			t.Fatal("cross-tenant template exposed")
+		}
+		request("DELETE", prefix+"/templates/"+foreignTemplate, "", 404)
+		payload := map[string]any{"chat_ids": []int64{-123, -124}, "config": map[string]int{"rank_size": 8}}
+		batch := func(want int) []byte {
+			body, _ := json.Marshal(payload)
+			return request("POST", prefix+"/batch", string(body), want)
+		}
+		var preview struct{ Revisions map[string]string }
+		check(json.Unmarshal(batch(200), &preview))
+		if len(preview.Revisions) != 2 {
+			t.Fatal("missing dry run targets")
+		}
+		var count int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM skill_instances WHERE config ? 'rank_size'").Scan(&count))
+		if count != 0 {
+			t.Fatal("dry run wrote configuration")
+		}
+		payload["revisions"] = preview.Revisions
+		batch(200)
+		batch(409)
+		check(db.QueryRow(ctx, "SELECT count(*) FROM skill_instances WHERE skill_id='checkin' AND config->>'rank_size'='8'").Scan(&count))
+		if count != 2 {
+			t.Fatal("incomplete batch")
+		}
+		payload["chat_ids"] = []int64{-123, -98765}
+		batch(404)
+		var versions []struct{ Config map[string]any }
+		check(json.Unmarshal(request("GET", prefix+"/versions", "", 200), &versions))
+		if len(versions) != 2 {
+			t.Fatal("missing version")
+		}
+		old, _ := json.Marshal(versions[1].Config)
+		request("PUT", prefix+"/config", string(old), 200)
+		check(db.QueryRow(ctx, "SELECT count(*) FROM skill_instances WHERE skill_id='checkin' AND chat_id=-123 AND config->>'streak_bonus'='0' AND enabled").Scan(&count))
+		if count != 1 {
+			t.Fatal("rollback failed")
+		}
+	})
+	t.Run("command writes use the original chat and reject a stale snapshot", func(t *testing.T) {
+		exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,config,enabled) VALUES($1,-123,'rules','{}',true),($1,-124,'rules','{}',true) ON CONFLICT (bot_id,chat_id,skill_id) DO UPDATE SET config='{}',enabled=true`, bot)
+		sc := skills.SkillContext{BotID: bot, ChatID: -123, DB: db, Bot: tb}
+		check(db.QueryRow(ctx, "SELECT config,xmin::text FROM skill_instances WHERE bot_id=$1 AND chat_id=-123 AND skill_id='rules'", bot).Scan(&sc.Config, &sc.ConfigRevision))
+		for _, cmd := range (&skills.Rules{}).Commands() {
+			if cmd.Name != "rules_timeout" {
+				continue
+			}
+			for _, value := range []string{"9", "15"} {
+				c := tb.NewContext(telebot.Update{Message: &telebot.Message{Chat: &telebot.Chat{ID: -123}, Text: "/rules_timeout " + value}})
+				c.Set("skill_ctx", sc)
+				check(cmd.Handler(c))
+			}
+		}
+		var matches int
+		check(db.QueryRow(ctx, `SELECT count(*) FROM skill_instances WHERE bot_id=$1 AND skill_id='rules' AND ((chat_id=-123 AND config->>'accept_timeout'='9') OR (chat_id=-124 AND config='{}'))`, bot).Scan(&matches))
+		if matches != 2 {
+			t.Fatal("command overwrote a new revision or another group")
+		}
+	})
+	t.Run("credential migration and rotation", func(t *testing.T) {
+		middleware.InitEncryption(strings.Repeat("x", 32))
+		check(registry.Register(&skills.AIAssistant{}))
+		exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,config,enabled) VALUES($1,-124,'ai-assistant','{"api_key":"legacy-fixture","model":"gpt-4o-mini"}',false)`, bot)
+		for _, expected := range []int{1, 0} {
+			n, err := registry.BackfillSecrets(ctx, db)
+			check(err)
+			if n != expected {
+				t.Fatalf("migrated %d", n)
+			}
+		}
+		prefix := "/api/bots/" + bot + "/chats/-124/skills"
+		router.GET("/api/bots/:id/chats/:chatId/skills", middleware.AuthMiddleware(), NewSkillHandler(registry).GetInstances)
+		read := func(want string) {
+			var key string
+			check(db.QueryRow(ctx, `SELECT config->>'api_key' FROM skill_instances WHERE skill_id='ai-assistant' AND bot_id=$1`, bot).Scan(&key))
+			plain, e := middleware.DecryptToken(strings.TrimPrefix(key, "tbh:enc:v1:"))
+			check(e)
+			list := string(request("GET", prefix, "", 200))
+			if plain != want || strings.Contains(list, key) || strings.Contains(list, want) || !strings.Contains(list, `"has_secret":{"api_key":true}`) {
+				t.Fatal("credential storage or redaction failed")
+			}
+		}
+		read("legacy-fixture")
+		trial := prefix + "/ai-assistant/simulate"
+		request("POST", trial, `{"text":"/ai hi","config":{"unexpected":true}}`, 400)
+		result := string(request("POST", trial, `{"text":"/ai hi","config":{"api_key":"trial-fixture"}}`, 200))
+		if !strings.Contains(result, `"outputs":["hi"]`) || strings.Contains(result, "fixture") {
+			t.Fatal("invalid trial result or exposed secret")
+		}
+		read("legacy-fixture")
+		path := prefix + "/ai-assistant/config"
+		request("PUT", path, `{"api_key":"","model":"gpt-4o-mini"}`, 200)
+		read("legacy-fixture")
+		request("PUT", path, `{"api_base":"https://other.invalid"}`, 400)
+		request("PUT", path, `{"api_key":"replacement-fixture"}`, 200)
+		read("replacement-fixture")
+		base := prefix + "/ai-assistant"
+		var saved struct{ ID string }
+		check(json.Unmarshal(request("POST", base+"/templates", `{"name":"fixture","config":{"api_key":"must-not-store"}}`, 201), &saved))
+		versions := string(request("GET", base+"/versions", "", 200))
+		if strings.Contains(versions, "api_key") || strings.Contains(versions, "must-not-store") {
+			t.Fatal("credential in history")
+		}
+		var leaks int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM skill_config_versions WHERE config ? 'api_key'").Scan(&leaks))
+		if leaks != 0 {
+			t.Fatal("credential stored in history")
+		}
+		request("DELETE", base+"/templates/"+saved.ID, "", 204)
+		request("DELETE", base+"/templates/"+saved.ID, "", 404)
 	})
 	t.Run("health detects drift and fences manual repair", func(t *testing.T) {
 		router.GET("/api/ops/health", middleware.AuthMiddleware(), FleetHealth)
@@ -339,6 +493,60 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 			t.Fatal("sent resolved alert")
 		}
 		request("GET", "/api/ops/tasks", "", 200)
+	})
+	t.Run("worker dispatch moderates before replies and acknowledges each callback once", func(t *testing.T) {
+		var replies, deletes, answers atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/botfixture/getChatMemberCount":
+				fmt.Fprint(w, `{"ok":true,"result":2}`)
+				return
+			case "/botfixture/deleteMessage":
+				deletes.Add(1)
+			case "/botfixture/answerCallbackQuery":
+				answers.Add(1)
+			case "/botfixture/sendMessage":
+				replies.Add(1)
+				fmt.Fprint(w, `{"ok":true,"result":{"message_id":11}}`)
+				return
+			default:
+				t.Errorf("unexpected command %s", r.URL.Path)
+			}
+			fmt.Fprint(w, `{"ok":true,"result":true}`)
+		}))
+		defer srv.Close()
+		workerBot, e := telebot.NewBot(telebot.Settings{Synchronous: true, Offline: true, URL: srv.URL, Token: "fixture"})
+		check(e)
+		workerBot.Me = &telebot.User{ID: 1000, Username: "fixture"}
+		reg := skills.NewRegistry()
+		for _, s := range []skills.Skill{&skills.TypeLocks{}, &skills.AutoReply{}, &skills.Lottery{}} {
+			check(reg.Register(s))
+		}
+		worker := &botengine.Instance{ID: bot, TenantID: user, Registry: reg, Bot: workerBot}
+		worker.RegisterHandlers()
+		exec(`INSERT INTO chats(bot_id,id) VALUES($1,-555)`, bot)
+		exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,enabled,config) VALUES
+            ($1,-555,'type-locks',true,'{"lock_text":true,"admin_exempt":false,"delete_delay":0}'),
+            ($1,-555,'auto-reply',true,'{"rules":[{"keyword":"hello","replies":["ignored"]}]}')`, bot)
+		msg := &telebot.Message{ID: 801, Chat: &telebot.Chat{ID: -555, Type: telebot.ChatSuperGroup}, Sender: &telebot.User{ID: 99}, Text: "hello"}
+		cb := &telebot.Callback{ID: "callback1", Data: "lottery_join", Message: msg, Sender: msg.Sender}
+		for range 2 {
+			check(worker.Dispatch(telebot.Update{Message: msg}))
+			check(worker.Dispatch(telebot.Update{Callback: cb}))
+		}
+		var blocked, other int
+		check(db.QueryRow(ctx, `SELECT count(*) filter(where action='deleted'),count(*) filter(where action!='deleted') FROM message_logs WHERE bot_id=$1 AND chat_id=-555`, bot).Scan(&blocked, &other))
+		if deletes.Load() != 1 || replies.Load() != 1 || answers.Load() != 1 || blocked != 1 || other != 0 {
+			t.Fatalf("delete=%d send=%d answer=%d blocked=%d other=%d", deletes.Load(), replies.Load(), answers.Load(), blocked, other)
+		}
+		for _, command := range []string{"/ping", "/typelocks_unlockall"} {
+			msg.ID++
+			msg.Text = command
+			check(worker.Dispatch(telebot.Update{Message: msg}))
+		}
+		if deletes.Load() != 3 || replies.Load() != 3 {
+			t.Fatalf("registered commands bypassed moderation: deletes=%d replies=%d", deletes.Load(), replies.Load())
+		}
 	})
 	t.Run("scheduler reserves capacity and fails back on timeout", func(t *testing.T) {
 		exec(`INSERT INTO nodes(id,name,status,capacity,lease_expires_at,region,labels) VALUES('remote','remote','online',1,now()+interval '1 minute','hk','{"tier":"pro"}')`)

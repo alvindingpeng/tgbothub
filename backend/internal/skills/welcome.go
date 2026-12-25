@@ -1,14 +1,11 @@
 package skills
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -25,11 +22,13 @@ func (s *Welcome) Manifest() SkillManifest {
 		Tier:        "free",
 		Version:     "1.0.0",
 		ConfigSchema: []ConfigField{
+			{Key: "welcome_clean", Label: "删除入群系统消息", Type: "toggle", Default: false},
+			{Key: "welcome_buttons", Label: "欢迎按钮", Type: "array", Default: []any{}, Items: []ConfigField{{Key: "text", Label: "文字", Type: "text", Required: true}, {Key: "url", Label: "链接", Type: "text", Required: true}}},
 			{Key: "welcome_text", Label: "欢迎文案", Type: "richtext", Default: "<div style=\"font-family:'PingFang SC','Microsoft YaHei',sans-serif;padding:4px\"><div style=\"font-size:22px;font-weight:bold;color:#229ed9;margin-bottom:10px\">🎉 欢迎加入 {chat_title}！</div><p>你好 {name}，请先阅读群规，友善交流。</p></div>",
 				Placeholder: "支持 {name} {first_name} {last_name} {username} {chat_title} {user_id} 等变量",
 				Hint:        "支持富文本（字体/字号/配图），保存为 HTML 后以图片形式发送；纯文本则按原样发送"},
 			{Key: "auto_delete", Label: "自动删除欢迎消息", Type: "toggle", Default: false, Hint: "发送后自动删除欢迎消息（需要删除消息权限）"},
-			{Key: "auto_delete_delay", Label: "自动删除延迟(秒)", Type: "number", Default: 60, Min: intPtr(10), Max: intPtr(600), Hint: "欢迎消息发送后多少秒自动删除"},
+			{Key: "auto_delete_delay", Label: "自动删除延迟(秒)", Type: "number", Default: 60, Min: intPtr(1), Max: intPtr(600), Hint: "欢迎消息发送后多少秒自动删除"},
 			{Key: "send_as_reply", Label: "以回复形式发送", Type: "toggle", Default: false, Hint: "欢迎消息回复到新成员的入群消息"},
 		},
 	}
@@ -118,12 +117,6 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 	// 注册群组
 	EnsureChatRegistered(ctx.BotID, msg.Chat, ctx.Bot)
 
-	// 获取欢迎语模板
-	template := "欢迎 {name} 加入 {chat_title}！"
-	if t, ok := ctx.Config["welcome_text"].(string); ok && t != "" {
-		template = t
-	}
-
 	// 构建欢迎按钮
 	var markup *telebot.ReplyMarkup
 	buttons := s.getWelcomeButtons(ctx.Config)
@@ -135,19 +128,17 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 		}
 		markup.InlineKeyboard = rows
 	}
+	opts := &telebot.SendOptions{ReplyMarkup: markup}
+	if !cleanEnabled && getBoolConfig(ctx.Config, "send_as_reply", false) {
+		opts.ReplyTo, opts.AllowWithoutReply = msg, true
+	}
 
 	for _, member := range msg.UsersJoined {
-		text := template
-		text = strings.ReplaceAll(text, "{name}", GetUserDisplayName(&member))
-		text = strings.ReplaceAll(text, "{first_name}", member.FirstName)
-		text = strings.ReplaceAll(text, "{last_name}", member.LastName)
-		text = strings.ReplaceAll(text, "{username}", member.Username)
-		text = strings.ReplaceAll(text, "{chat_title}", msg.Chat.Title)
-		text = strings.ReplaceAll(text, "{user_id}", strconv.FormatInt(member.ID, 10))
+		text := welcomeText(ctx.Config, msg.Chat.Title, member)
 
 		var sentMsg *telebot.Message
 		var err error
-		sentMsg, err = SendRichContent(ctx, msg.Chat, text, markup)
+		sentMsg, err = SendRichContent(ctx, msg.Chat, text, opts)
 		if err != nil {
 			ctx.Logger("error", "welcome", fmt.Sprintf("发送欢迎消息失败: %v", err))
 			continue
@@ -156,18 +147,9 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 		ctx.Logger("replied", "welcome", fmt.Sprintf("已发送欢迎消息给 %s", GetUserDisplayName(&member)))
 
 		// 自动删除欢迎消息
-		delay := 0
-		if v, ok := ctx.Config["welcome_delay"].(float64); ok {
-			delay = int(v)
-		} else if v, ok := ctx.Config["welcome_delay"].(int); ok {
-			delay = v
-		}
-		if delay > 0 && sentMsg != nil {
-			go func() {
-				time.AfterFunc(time.Duration(delay)*time.Second, func() {
-					_ = ctx.Bot.Delete(sentMsg)
-				})
-			}()
+		delay := getIntConfig(ctx.Config, "auto_delete_delay", 60)
+		if getBoolConfig(ctx.Config, "auto_delete", false) && delay > 0 && sentMsg != nil {
+			time.AfterFunc(time.Duration(delay)*time.Second, func() { _ = ctx.Bot.Delete(sentMsg) })
 		}
 	}
 
@@ -221,7 +203,7 @@ func (s *Welcome) handleWelcomeText(c telebot.Context) error {
 	}
 
 	text := strings.Join(args[1:], " ")
-	if err := s.updateConfig(c, "welcome_text", text); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_text": text}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -229,30 +211,23 @@ func (s *Welcome) handleWelcomeText(c telebot.Context) error {
 }
 
 func (s *Welcome) handleWelcomeReset(c telebot.Context) error {
-	if err := s.updateConfig(c, "welcome_text", nil); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_text": nil}); err != nil {
 		return c.Reply("重置失败，请稍后重试。")
 	}
 
 	return c.Reply("✅ 欢迎语已恢复为默认")
 }
 
+func welcomeText(cfg map[string]any, title string, member telebot.User) string {
+	return strings.NewReplacer("{name}", GetUserDisplayName(&member), "{first_name}", member.FirstName, "{last_name}", member.LastName, "{username}", member.Username, "{chat_title}", title, "{user_id}", strconv.FormatInt(member.ID, 10)).Replace(getStringConfig(cfg, "welcome_text", "欢迎 {name} 加入 {chat_title}！"))
+}
+
+func demoWelcome(cfg map[string]any, title string) string {
+	return welcomeText(cfg, title, telebot.User{FirstName: "张三", Username: "zhangsan", ID: 123456789})
+}
+
 func (s *Welcome) handleWelcomeTest(c telebot.Context) error {
-	config := s.loadConfigFromDB(c)
-
-	template := "欢迎 {name} 加入 {chat_title}！"
-	if t, ok := config["welcome_text"].(string); ok && t != "" {
-		template = t
-	}
-
-	// 构造模拟用户
-	demoText := template
-	demoText = strings.ReplaceAll(demoText, "{name}", "张三")
-	demoText = strings.ReplaceAll(demoText, "{first_name}", "三")
-	demoText = strings.ReplaceAll(demoText, "{last_name}", "张")
-	demoText = strings.ReplaceAll(demoText, "{username}", "zhangsan")
-	demoText = strings.ReplaceAll(demoText, "{chat_title}", c.Chat().Title)
-	demoText = strings.ReplaceAll(demoText, "{user_id}", "123456789")
-
+	demoText := demoWelcome(getSkillCtx(c).Config, c.Chat().Title)
 	return c.Reply("📋 当前欢迎语预览:\n\n" + demoText)
 }
 
@@ -270,7 +245,7 @@ func (s *Welcome) handleWelcomeButton(c telebot.Context) error {
 	btnText := strings.TrimSpace(parts[0])
 	btnURL := strings.TrimSpace(parts[1])
 
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 	buttons := make([]welcomeButton, 0)
 
 	// 加载现有按钮
@@ -290,22 +265,7 @@ func (s *Welcome) handleWelcomeButton(c telebot.Context) error {
 	}
 
 	buttons = append(buttons, welcomeButton{Text: btnText, URL: btnURL})
-	config["welcome_buttons"] = buttons
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return c.Reply("序列化配置失败")
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return c.Reply("无法获取机器人信息")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'welcome'`,
-		configJSON, botID, chatID)
+	err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_buttons": buttons})
 	if err != nil {
 		return c.Reply("保存失败，请稍后重试。")
 	}
@@ -320,7 +280,7 @@ func (s *Welcome) handleWelcomeClean(c telebot.Context) error {
 	}
 
 	value := args[1] == "on"
-	if err := s.updateConfig(c, "welcome_clean", value); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_clean": value}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -338,11 +298,11 @@ func (s *Welcome) handleWelcomeDelay(c telebot.Context) error {
 	}
 
 	n, err := strconv.Atoi(args[1])
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || n > 600 {
 		return c.Reply("请输入有效的非负整数。")
 	}
 
-	if err := s.updateConfig(c, "welcome_delay", n); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_delay": n}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -350,74 +310,4 @@ func (s *Welcome) handleWelcomeDelay(c telebot.Context) error {
 		return c.Reply("✅ 欢迎消息将不会自动删除")
 	}
 	return c.Reply(fmt.Sprintf("✅ 欢迎消息将在 %d 秒后自动删除", n))
-}
-
-// ============ 配置辅助 ============
-
-func (s *Welcome) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-
-	if value == nil {
-		delete(config, key)
-	} else {
-		config[key] = value
-	}
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'welcome'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *Welcome) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := map[string]interface{}{}
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'welcome'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *Welcome) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

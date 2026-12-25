@@ -79,7 +79,13 @@ func (s *Commerce) buy(c telebot.Context) error {
 	if len(parts) != 2 {
 		return c.Reply("用法：/buy <商品ID>")
 	}
-	o, err := svc.CreateOrder(context.Background(), ctx.BotID, ctx.ChatID, c.Message().Sender.ID, c.Message().Sender.Username, parts[1])
+	key, _ := c.Get("telegram_callback_id").(string)
+	if key != "" {
+		key = "callback:" + key
+	} else if c.Message().ID > 0 {
+		key = fmt.Sprintf("message:%d", c.Message().ID)
+	}
+	o, err := svc.CreateOrder(context.Background(), ctx.BotID, ctx.ChatID, c.Message().Sender.ID, c.Message().Sender.Username, parts[1], key)
 	if err != nil {
 		return c.Reply("⚠️ " + err.Error())
 	}

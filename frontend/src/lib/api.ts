@@ -91,9 +91,14 @@ export const toggleBotStatus = (id: string) =>
 export const listSkillDefinitions = () => api.get('/skills').then((r) => r.data);
 export const getSkillInstances = (botId: string, chatId: string) =>
   api.get(`/bots/${botId}/chats/${chatId}/skills`).then((r) => r.data);
-export type SkillImpact = { commands: string[]; tasks: number; draft?: string[]; published?: string[] };
-export const getSkillImpact = (botId: string, chatId: string, skillId: string) =>
-  api.get<SkillImpact>(`/bots/${botId}/chats/${chatId}/skills/${skillId}/impact`).then(r => r.data);
+export type SkillImpact = {
+  commands: string[]; tasks: number; draft?: string[]; published?: string[];
+  preflight?: { permissions: string[] | null; missing: string[] };
+};
+export const getSkillImpact = (botId: string, chatId: string, skillId: string, config?: Record<string, unknown>) => {
+  const path = `/bots/${botId}/chats/${chatId}/skills/${skillId}/impact`;
+  return (config ? api.post<SkillImpact>(path, config) : api.get<SkillImpact>(path)).then(r => r.data);
+};
 export const toggleSkill = (botId: string, chatId: string, skillId: string, enabled: boolean, config?: Record<string, unknown>) =>
   api.post(`/bots/${botId}/chats/${chatId}/skills/${skillId}/toggle`, { enabled, config: config || {} }).then((r) => r.data);
 export const updateSkillConfig = (

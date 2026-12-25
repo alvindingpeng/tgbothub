@@ -62,12 +62,14 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 		CREATE TABLE chats(bot_id uuid,id bigint,PRIMARY KEY(bot_id,id))`); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../migrations/034_commerce_skill.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(ctx, string(migration)); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{"034_commerce_skill.sql", "046_commerce_order_requests.sql", "down/046_commerce_order_requests.down.sql", "046_commerce_order_requests.sql"} {
+		migration, err := os.ReadFile("../../migrations/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	middleware.InitEncryption(strings.Repeat("commerce-test-key-", 2))
 
@@ -101,15 +103,19 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	}
 
 	svc := Service{DB: db}
-	order, err := svc.CreateOrder(ctx, botID, -1001, 5001, "first", productID)
+	order, err := svc.CreateOrder(ctx, botID, -1001, 5001, "first", productID, "message:1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	retried, err := svc.CreateOrder(ctx, botID, -1001, 5001, "first", productID, "message:1")
+	if err != nil || retried.ID != order.ID {
+		t.Fatalf("retry did not reuse order: %v", err)
 	}
 	var status, orderID string
 	if err := db.QueryRow(ctx, `SELECT status,order_id FROM commerce_inventory_items WHERE order_id=$1`, order.ID).Scan(&status, &orderID); err != nil || status != "reserved" || orderID != order.ID {
 		t.Fatalf("inventory was not reserved for order: status=%s order=%s err=%v", status, orderID, err)
 	}
-	if _, err := svc.CreateOrder(ctx, botID, -1001, 5001, "first", productID); err == nil || !strings.Contains(err.Error(), "限购") {
+	if _, err := svc.CreateOrder(ctx, botID, -1001, 5001, "first", productID, "message:2"); err == nil || !strings.Contains(err.Error(), "限购") {
 		t.Fatalf("second pending order should be blocked by per-user limit, got %v", err)
 	}
 	if _, err := db.Exec(ctx, `UPDATE commerce_orders SET expires_at=NOW()-INTERVAL '1 minute' WHERE id=$1`, order.ID); err != nil {
@@ -118,7 +124,7 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	if products, err := svc.Products(ctx, botID, -1001); err != nil || len(products) != 1 || products[0].Stock != 2 {
 		t.Fatalf("expired stock not restored: %v %v", products, err)
 	}
-	replacement, err := svc.CreateOrder(ctx, botID, -1001, 5002, "second", productID)
+	replacement, err := svc.CreateOrder(ctx, botID, -1001, 5002, "second", productID, "message:3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,20 +158,20 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	if err := svc.Redeem(ctx, botID, 5002, pickupCode, func(string) error { t.Fatal("duplicate pickup"); return nil }); err == nil {
 		t.Fatal("duplicate pickup succeeded")
 	}
-	if _, err := svc.CreateOrder(ctx, botID, -1001, 5003, "third", productID); err == nil || !strings.Contains(err.Error(), "库存不足") {
+	if _, err := svc.CreateOrder(ctx, botID, -1001, 5003, "third", productID, "message:4"); err == nil || !strings.Contains(err.Error(), "库存不足") {
 		t.Fatalf("oversold: %v", err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO commerce_inventory_items(tenant_id,product_id,secret_ciphertext) VALUES($1,$2,'fixture')`, tenantID, productID); err != nil {
 		t.Fatal(err)
 	}
-	third, err := svc.CreateOrder(ctx, botID, -1001, 5003, "third", productID)
+	third, err := svc.CreateOrder(ctx, botID, -1001, 5003, "third", productID, "message:5")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `UPDATE commerce_orders SET expires_at=NOW()-INTERVAL '1 minute' WHERE id=$1`, third.ID); err != nil {
 		t.Fatal(err)
 	}
-	fourth, err := svc.CreateOrder(ctx, botID, -1001, 5004, "fourth", productID)
+	fourth, err := svc.CreateOrder(ctx, botID, -1001, 5004, "fourth", productID, "message:6")
 	if err != nil {
 		t.Fatal(err)
 	}

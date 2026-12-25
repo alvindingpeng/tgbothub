@@ -110,7 +110,7 @@ func (s *ContentFilter) HandleMessage(ctx SkillContext, msg *telebot.Message) er
 	}
 
 	// 管理员豁免
-	adminExempt, _ := ctx.Config["admin_exempt"].(bool)
+	adminExempt := getBoolConfig(ctx.Config, "admin_exempt", true)
 	if adminExempt && ctx.Bot != nil && IsAdmin(ctx.Bot, msg.Chat, msg.Sender) {
 		return nil
 	}
@@ -234,47 +234,31 @@ func (s *ContentFilter) executeAction(ctx SkillContext, msg *telebot.Message, ru
 		action = defaultAction
 	}
 
-	switch action {
-	case "delete":
-		_ = ctx.Bot.Delete(msg)
-		ctx.Logger("deleted", "content-filter", fmt.Sprintf("命中关键词: %s", rule.Keyword))
-		return nil
-
-	case "warn":
-		_ = ctx.Bot.Delete(msg)
-		warningText := "⚠️ 您的消息包含违规内容，已被删除。"
-		if wt, ok := ctx.Config["warning_text"].(string); ok && wt != "" {
-			warningText = wt
-		}
-		warnMsg, _ := ctx.Bot.Send(msg.Chat, warningText)
-		if warnMsg != nil {
-			go func() {
-				time.Sleep(5 * time.Second)
-				_ = ctx.Bot.Delete(warnMsg)
-			}()
-		}
-		ctx.Logger("warned", "content-filter", fmt.Sprintf("命中关键词: %s", rule.Keyword))
-		return nil
-
-	case "kick":
-		_ = ctx.Bot.Delete(msg)
-		// 踢出用户（Telegram Bot API 需要 ban + unban 来实现 kick）
-		chatMember := &telebot.ChatMember{User: msg.Sender, RestrictedUntil: 0}
-		_ = ctx.Bot.Ban(msg.Chat, chatMember, false)
-		time.Sleep(1 * time.Second)
-		_ = ctx.Bot.Unban(msg.Chat, msg.Sender, false)
-		ctx.Logger("kicked", "content-filter", fmt.Sprintf("命中关键词: %s", rule.Keyword))
-		return nil
-
-	case "ban":
-		_ = ctx.Bot.Delete(msg)
-		chatMember := &telebot.ChatMember{User: msg.Sender, RestrictedUntil: 0}
-		_ = ctx.Bot.Ban(msg.Chat, chatMember, false)
-		ctx.Logger("banned", "content-filter", fmt.Sprintf("命中关键词: %s", rule.Keyword))
-		return nil
+	if err := ctx.Bot.Delete(msg); err != nil {
+		return err
 	}
-
-	return nil
+	result := "deleted"
+	switch action {
+	case "warn":
+		text := getStringConfig(ctx.Config, "warning_text", "⚠️ 您的消息包含违规内容，已被删除。")
+		warnMsg, err := ctx.Bot.Send(msg.Chat, text)
+		if err != nil {
+			return err
+		}
+		time.AfterFunc(5*time.Second, func() { _ = ctx.Bot.Delete(warnMsg) })
+	case "kick":
+		if err := ctx.Bot.Unban(msg.Chat, msg.Sender); err != nil {
+			return err
+		}
+		result = "kicked"
+	case "ban":
+		if err := ctx.Bot.Ban(msg.Chat, &telebot.ChatMember{User: msg.Sender}, false); err != nil {
+			return err
+		}
+		result = "banned"
+	}
+	ctx.Logger(result, "content-filter", "命中关键词")
+	return ErrBlocked
 }
 
 // ============ Redis 规则存储 ============
@@ -339,7 +323,8 @@ func (s *ContentFilter) handleAdd(c telebot.Context) error {
 		}
 	}
 
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	rules := s.loadRules(botID, chatID)
 
 	// 检查重复
@@ -373,7 +358,8 @@ func (s *ContentFilter) handleRemove(c telebot.Context) error {
 	}
 
 	keyword := args[1]
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	rules := s.loadRules(botID, chatID)
 
 	found := false
@@ -398,7 +384,8 @@ func (s *ContentFilter) handleRemove(c telebot.Context) error {
 }
 
 func (s *ContentFilter) handleList(c telebot.Context) error {
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	rules := s.loadRules(botID, chatID)
 
 	if len(rules) == 0 {
@@ -441,7 +428,8 @@ func (s *ContentFilter) handleWhitelist(c telebot.Context) error {
 	}
 
 	keyword := args[1]
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	rules := s.loadRules(botID, chatID)
 
 	// 检查重复
@@ -467,14 +455,16 @@ func (s *ContentFilter) handleWhitelist(c telebot.Context) error {
 }
 
 func (s *ContentFilter) handleClear(c telebot.Context) error {
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	key := s.rulesKey(botID, chatID)
 	database.Redis.Del(context.Background(), key)
 	return c.Reply("✅ 已清除所有过滤规则")
 }
 
 func (s *ContentFilter) handleStatus(c telebot.Context) error {
-	botID, chatID := s.getBotAndChatID(c)
+	ctx := getSkillCtx(c)
+	botID, chatID := ctx.BotID, ctx.ChatID
 	rules := s.loadRules(botID, chatID)
 
 	// 加载配置
@@ -525,24 +515,3 @@ func (s *ContentFilter) handleStatus(c telebot.Context) error {
 }
 
 // ============ 配置辅助 ============
-
-func (s *ContentFilter) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
-}

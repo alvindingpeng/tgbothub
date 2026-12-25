@@ -9,20 +9,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
 // Weather 天气查询技能
 type Weather struct{}
-
-var weatherClient = &http.Client{Timeout: 10 * time.Second}
 
 // ============ API 响应结构 ============
 
@@ -237,7 +234,7 @@ func (s *Weather) handleSetCity(c telebot.Context) error {
 
 	city := strings.Join(args[1:], " ")
 
-	if err := s.updateConfig(c, "default_city", city); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"default_city": city}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
@@ -258,19 +255,9 @@ func (s *Weather) geocode(city string) (*geoResult, error) {
 		return nil, fmt.Errorf("请求创建失败")
 	}
 
-	resp, err := weatherClient.Do(req)
+	body, err := providerRequest("weather", req, 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API返回错误: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败")
+		return nil, err
 	}
 
 	var result geocodingResponse
@@ -307,19 +294,9 @@ func (s *Weather) getWeather(lat, lon float64, units string) (*weatherResponse, 
 		return nil, fmt.Errorf("请求创建失败")
 	}
 
-	resp, err := weatherClient.Do(req)
+	body, err := providerRequest("weather", req, 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API返回错误: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败")
+		return nil, err
 	}
 
 	var result weatherResponse
@@ -328,73 +305,6 @@ func (s *Weather) getWeather(lat, lon float64, units string) (*weatherResponse, 
 	}
 
 	return &result, nil
-}
-
-// ============ 配置辅助 ============
-
-func (s *Weather) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'weather'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *Weather) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	config := map[string]interface{}{
-		"default_city": "Beijing",
-		"units":        "metric",
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'weather'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *Weather) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }
 
 // ============ 辅助函数 ============

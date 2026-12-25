@@ -3,7 +3,9 @@ package skills
 import (
 	"context"
 	"errors"
+	"github.com/telegrambothub/backend/internal/skillmetrics"
 	"net"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -36,7 +38,10 @@ func deliver(ctx SkillContext, skill, source string, due int64, send func() erro
 		return false
 	}
 	state := "sent"
-	if sendErr := send(); sendErr != nil {
+	start := time.Now()
+	sendErr := send()
+	skillmetrics.Observe(skill, "delivery", time.Since(start), sendErr != nil)
+	if sendErr != nil {
 		if errors.Is(sendErr, errDailyQuota) {
 			_, _ = ctx.DB.Exec(bg, `UPDATE skill_deliveries SET state='retry',attempts=attempts-1,
 				next_attempt=date_trunc('day',now())+interval '1 day',updated_at=now()

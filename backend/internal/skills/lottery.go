@@ -7,14 +7,18 @@ package skills
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"math/rand"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/telegrambothub/backend/internal/skillmetrics"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -86,64 +90,24 @@ func (s *Lottery) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 		return nil
 	}
 
-	if ctx.Redis == nil || ctx.Bot == nil {
-		_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "⚠️ 服务不可用"})
+	if ctx.Bot == nil || ctx.Redis == nil || cb.Sender == nil || cb.Message == nil {
 		return nil
 	}
-
-	// 加载当前抽奖
-	lot, err := s.loadLottery(ctx.Redis, ctx.BotID, ctx.ChatID)
-	if err != nil || lot == nil {
-		_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "⚠️ 当前没有进行中的抽奖"})
-		return nil
+	count, err := s.join(ctx, cb.Message.ID, cb.Sender)
+	text := fmt.Sprintf("✅ 参与成功！当前共 %d 人", count)
+	if err != nil {
+		text = "⚠️ 参与失败，请稍后重试"
 	}
-
-	// 检查是否已过期
-	if lot.DrawAt > 0 && time.Now().Unix() > lot.DrawAt {
-		_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "⚠️ 抽奖已结束"})
-		return nil
+	if errors.Is(err, redis.Nil) {
+		text = "⚠️ 抽奖已结束"
 	}
-
-	user := cb.Sender
-	if user == nil {
-		return nil
+	if errors.Is(err, errAlreadyJoined) {
+		text = "您已参与此抽奖"
 	}
-
-	// 检查是否已参与
-	for _, p := range lot.Participants {
-		if p.ID == user.ID {
-			_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "您已参与此抽奖"})
-			return nil
-		}
+	if errors.Is(err, errFull) {
+		text = "⚠️ 已达到参与人数上限"
 	}
-
-	// 检查人数上限
-	maxParticipants := getIntConfig(ctx.Config, "max_participants", 100)
-	if len(lot.Participants) >= maxParticipants {
-		_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: fmt.Sprintf("⚠️ 已达到参与人数上限 (%d)", maxParticipants)})
-		return nil
-	}
-
-	// 添加参与者
-	lot.Participants = append(lot.Participants, lotteryParticipant{
-		ID:        user.ID,
-		Username:  user.Username,
-		FirstName: user.FirstName,
-	})
-
-	if err := s.saveLottery(ctx.Redis, ctx.BotID, ctx.ChatID, lot); err != nil {
-		_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "⚠️ 参与失败，请稍后重试"})
-		return nil
-	}
-
-	_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: fmt.Sprintf("✅ 参与成功！当前共 %d 人", len(lot.Participants))})
-
-	// 更新抽奖消息
-	if lot.MessageID != 0 {
-		s.updateLotteryMessage(ctx.Bot, cb.Message, lot)
-	}
-
-	return nil
+	return ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: text})
 }
 
 func (s *Lottery) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
@@ -223,13 +187,12 @@ func (s *Lottery) handleCreate(c telebot.Context) error {
 		ParseMode: telebot.ModeMarkdown,
 	})
 	if err != nil {
-		return c.Reply("⚠️ 发送抽奖消息失败: " + err.Error())
+		return c.Reply("⚠️ 发送抽奖消息失败")
 	}
-
 	lot.MessageID = sentMsg.ID
-
-	if err := s.saveLottery(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID, lot); err != nil {
-		return c.Reply("⚠️ 保存抽奖失败: " + err.Error())
+	if err := s.create(skillCtx, lot); err != nil {
+		_ = c.Bot().Delete(sentMsg)
+		return c.Reply("⚠️ 抽奖未创建，请检查当前抽奖状态")
 	}
 
 	if skillCtx.Logger != nil {
@@ -253,12 +216,14 @@ func (s *Lottery) handleDraw(c telebot.Context) error {
 		return c.Reply("⚠️ 服务不可用，请稍后重试")
 	}
 
-	lot, err := s.loadLottery(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
-	if err != nil || lot == nil {
+	result, err := s.finish(skillCtx, false, false)
+	if errors.Is(err, redis.Nil) {
 		return c.Reply("⚠️ 当前没有进行中的抽奖")
 	}
-
-	return s.drawLottery(c, skillCtx, lot)
+	if err != nil {
+		return c.Reply("⚠️ 开奖失败，请稍后重试")
+	}
+	return publishDraw(skillCtx, result)
 }
 
 func (s *Lottery) handleStatus(c telebot.Context) error {
@@ -274,10 +239,16 @@ func (s *Lottery) handleStatus(c telebot.Context) error {
 
 	lot, err := s.loadLottery(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
 	if err != nil || lot == nil {
+		if errors.Is(err, redis.Nil) {
+			last, err := skillCtx.Redis.Get(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID)+":last").Result()
+			if err == nil {
+				return c.Reply(last)
+			}
+		}
 		return c.Reply("📭 当前没有进行中的抽奖")
 	}
 
-	text := s.formatLotteryMessage(lot)
+	text := s.formatLotteryMessage(lot) + fmt.Sprintf("\n👥 当前参与人数: %d", len(lot.Participants))
 	return c.Reply(text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 }
 
@@ -295,12 +266,10 @@ func (s *Lottery) handleCancel(c telebot.Context) error {
 		return c.Reply("⚠️ 服务不可用，请稍后重试")
 	}
 
-	lot, err := s.loadLottery(skillCtx.Redis, skillCtx.BotID, skillCtx.ChatID)
-	if err != nil || lot == nil {
-		return c.Reply("⚠️ 当前没有进行中的抽奖")
+	lot, err := s.finish(skillCtx, false, true)
+	if err != nil {
+		return c.Reply("⚠️ 无法取消，请检查抽奖状态")
 	}
-
-	skillCtx.Redis.Del(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID))
 
 	// 尝试删除抽奖消息
 	if skillCtx.Bot != nil && lot.MessageID != 0 {
@@ -308,7 +277,7 @@ func (s *Lottery) handleCancel(c telebot.Context) error {
 	}
 
 	if skillCtx.Logger != nil {
-		skillCtx.Logger("cancelled", "lottery", fmt.Sprintf("取消抽奖: %s", lot.Prize))
+		skillCtx.Logger("cancelled", "lottery", "抽奖已取消")
 	}
 
 	return c.Reply("✅ 抽奖已取消")
@@ -316,76 +285,16 @@ func (s *Lottery) handleCancel(c telebot.Context) error {
 
 // ============ 核心逻辑 ============
 
-// drawLottery 执行开奖
-func (s *Lottery) drawLottery(c telebot.Context, skillCtx SkillContext, lot *lotteryData) error {
-	if len(lot.Participants) == 0 {
-		// 删除抽奖
-		skillCtx.Redis.Del(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID))
-		return c.Reply("⚠️ 没有参与者，抽奖已取消")
+func publishDraw(ctx SkillContext, result drawResult) error {
+	chat := &telebot.Chat{ID: ctx.ChatID}
+	_, err := ctx.Bot.Edit(&telebot.Message{Chat: chat, ID: result.MessageID}, result.Text, &telebot.SendOptions{ReplyMarkup: &telebot.ReplyMarkup{}})
+	if err != nil {
+		return err
 	}
-
-	// 随机选择获胜者
-	winnerIdx := rand.Intn(len(lot.Participants))
-	winner := lot.Participants[winnerIdx]
-
-	winnerName := winner.FirstName
-	if winner.Username != "" {
-		winnerName = "@" + winner.Username
+	if ctx.Logger != nil {
+		ctx.Logger("drawn", "lottery", "开奖完成")
 	}
-
-	result := fmt.Sprintf(
-		"🎉 *抽奖结果*\n\n"+
-			"🏆 奖品: %s\n"+
-			"👥 参与人数: %d\n"+
-			"👑 中奖者: %s\n\n"+
-			"恭喜中奖者！请联系管理员领取奖品。",
-		escapeMarkdown(lot.Prize),
-		len(lot.Participants),
-		escapeMarkdown(winnerName),
-	)
-
-	// 发送结果
-	if _, err := c.Bot().Send(msg_Chat(c), result, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown}); err != nil {
-		// fallback: reply
-		_ = c.Reply(result, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
-	}
-
-	// 更新原抽奖消息
-	if skillCtx.Bot != nil && lot.MessageID != 0 {
-		chat := msg_Chat(c)
-		editText := fmt.Sprintf("🎉 *抽奖已结束*\n\n🏆 奖品: %s\n👥 参与人数: %d\n👑 中奖者: %s",
-			escapeMarkdown(lot.Prize),
-			len(lot.Participants),
-			escapeMarkdown(winnerName))
-		_, _ = skillCtx.Bot.Edit(&telebot.Message{ID: lot.MessageID, Chat: chat}, editText, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
-	}
-
-	// 删除抽奖数据
-	skillCtx.Redis.Del(context.Background(), s.redisKey(skillCtx.BotID, skillCtx.ChatID))
-
-	if skillCtx.Logger != nil {
-		skillCtx.Logger("drawn", "lottery", fmt.Sprintf("抽奖开奖: %s, 中奖者: %s", lot.Prize, winnerName))
-	}
-
 	return nil
-}
-
-// updateLotteryMessage 更新抽奖消息（显示最新参与人数）
-func (s *Lottery) updateLotteryMessage(bot *telebot.Bot, cbMsg *telebot.Message, lot *lotteryData) {
-	if bot == nil || cbMsg == nil {
-		return
-	}
-	text := s.formatLotteryMessage(lot)
-	inlineBtn := telebot.InlineButton{
-		Text: "🎁 参与",
-		Data: "lottery_join",
-	}
-	_, _ = bot.Edit(cbMsg, text, &telebot.SendOptions{
-		ReplyMarkup: &telebot.ReplyMarkup{
-			InlineKeyboard: [][]telebot.InlineButton{{inlineBtn}},
-		},
-		ParseMode: telebot.ModeMarkdown,
-	})
 }
 
 // formatLotteryMessage 格式化抽奖消息
@@ -393,7 +302,7 @@ func (s *Lottery) formatLotteryMessage(lot *lotteryData) string {
 	var sb strings.Builder
 	sb.WriteString("🎉 *群抽奖*\n\n")
 	sb.WriteString(fmt.Sprintf("🏆 奖品: %s\n", escapeMarkdown(lot.Prize)))
-	sb.WriteString(fmt.Sprintf("👥 参与人数: %d\n", len(lot.Participants)))
+	sb.WriteString("👥 实时人数请使用 /lottery_status 查看\n")
 
 	if lot.DrawAt > 0 {
 		remaining := lot.DrawAt - time.Now().Unix()
@@ -416,15 +325,6 @@ func (s *Lottery) formatLotteryMessage(lot *lotteryData) string {
 	return sb.String()
 }
 
-// msg_Chat 从 context 获取 chat
-func msg_Chat(c telebot.Context) *telebot.Chat {
-	msg := c.Message()
-	if msg == nil {
-		return nil
-	}
-	return msg.Chat
-}
-
 // ============ Redis 辅助 ============
 
 func (s *Lottery) redisKey(botID string, chatID int64) string {
@@ -444,11 +344,155 @@ func (s *Lottery) loadLottery(rdb *redis.Client, botID string, chatID int64) (*l
 	return &lot, nil
 }
 
-func (s *Lottery) saveLottery(rdb *redis.Client, botID string, chatID int64, lot *lotteryData) error {
-	key := s.redisKey(botID, chatID)
-	jsonData, err := json.Marshal(lot)
+var errAlreadyJoined = errors.New("already joined")
+var errFull = errors.New("lottery full")
+
+type drawResult struct {
+	MessageID int
+	Text      string
+}
+
+func (s *Lottery) create(ctx SkillContext, lot *lotteryData) error {
+	data, err := json.Marshal(lot)
 	if err != nil {
 		return err
 	}
-	return rdb.Set(context.Background(), key, jsonData, 0).Err()
+	ok, err := ctx.Redis.SetNX(context.Background(), s.redisKey(ctx.BotID, ctx.ChatID), data, 30*24*time.Hour).Result()
+	if err == nil && !ok {
+		return redis.TxFailedErr
+	}
+	return err
+}
+
+// CAS the exact snapshot so a stale callback cannot reopen a finished round.
+var changeLottery = redis.NewScript(`if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end
+if ARGV[2]~='' then redis.call('SET',KEYS[1],ARGV[2],'EX',2592000)
+else
+ redis.call('DEL',KEYS[1])
+ if ARGV[3]~='' then redis.call('SET',KEYS[1]..':last',ARGV[3],'EX',604800)
+ else redis.call('DEL',KEYS[1]..':last') end
+end
+return 1`)
+
+func (s *Lottery) change(ctx SkillContext, update func(*lotteryData) (bool, string, error)) error {
+	key := s.redisKey(ctx.BotID, ctx.ChatID)
+	bg, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var round string
+	for {
+		old, err := ctx.Redis.Get(bg, key).Result()
+		if err != nil {
+			return err
+		}
+		var lot lotteryData
+		if err = json.Unmarshal([]byte(old), &lot); err != nil {
+			return err
+		}
+		if round != "" && round != lot.ID {
+			return redis.Nil
+		}
+		round = lot.ID
+		finish, result, err := update(&lot)
+		if err != nil {
+			return err
+		}
+		var next []byte
+		if !finish {
+			next, err = json.Marshal(lot)
+			if err != nil {
+				return err
+			}
+		}
+		n, err := changeLottery.Run(bg, ctx.Redis, []string{key}, old, string(next), result).Int()
+		if err != nil || n == 1 {
+			return err
+		}
+	}
+}
+
+func (s *Lottery) join(ctx SkillContext, messageID int, user *telebot.User) (int, error) {
+	count := 0
+	err := s.change(ctx, func(lot *lotteryData) (bool, string, error) {
+		if lot.MessageID != messageID || lot.DrawAt > 0 && time.Now().Unix() >= lot.DrawAt {
+			return false, "", redis.Nil
+		}
+		for _, p := range lot.Participants {
+			if p.ID == user.ID {
+				return false, "", errAlreadyJoined
+			}
+		}
+		if len(lot.Participants) >= getIntConfig(ctx.Config, "max_participants", 100) {
+			return false, "", errFull
+		}
+		lot.Participants = append(lot.Participants, lotteryParticipant{ID: user.ID, Username: user.Username, FirstName: user.FirstName})
+		count = len(lot.Participants)
+		return false, "", nil
+	})
+	return count, err
+}
+
+func (s *Lottery) finish(ctx SkillContext, dueOnly, cancel bool) (drawResult, error) {
+	var result drawResult
+	err := s.change(ctx, func(lot *lotteryData) (bool, string, error) {
+		if dueOnly && (lot.DrawAt == 0 || lot.DrawAt > time.Now().Unix()) {
+			return false, "", redis.Nil
+		}
+		result.MessageID = lot.MessageID
+		if cancel {
+			return true, "", nil
+		}
+		n := len(lot.Participants)
+		result.Text = "没有参与者，抽奖已取消"
+		if n > 0 {
+			idx, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+			if err != nil {
+				return false, "", err
+			}
+			winner := lot.Participants[idx.Int64()]
+			name := winner.FirstName
+			if winner.Username != "" {
+				name = "@" + winner.Username
+			}
+			result.Text = fmt.Sprintf("🎉 抽奖结果\n🏆 奖品: %s\n👥 参与人数: %d\n👑 中奖者: %s (%d)", lot.Prize, n, name, winner.ID)
+		}
+		return true, result.Text, nil
+	})
+	return result, err
+}
+
+func (s *Lottery) tick(botID string, db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot, config scheduledSkillConfig) {
+	if rdb == nil {
+		return
+	}
+	rows, err := db.Query(context.Background(), "SELECT chat_id FROM skill_instances WHERE bot_id=$1 AND skill_id='lottery' AND enabled", botID)
+	if err != nil {
+		return
+	}
+	var chats []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			chats = append(chats, id)
+		}
+	}
+	rows.Close()
+	for _, id := range chats {
+		lot, err := s.loadLottery(rdb, botID, id)
+		if err != nil || lot.DrawAt == 0 || lot.DrawAt > time.Now().Unix() {
+			continue
+		}
+		if _, allowed := config("lottery", id); !allowed {
+			continue
+		}
+		ctx := SkillContext{BotID: botID, ChatID: id, Bot: bot, Redis: rdb}
+		start := time.Now()
+		result, err := s.finish(ctx, true, false)
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err == nil {
+			err = publishDraw(ctx, result)
+		}
+		skillmetrics.Observe("lottery", "delivery", time.Since(start), err != nil)
+	}
 }

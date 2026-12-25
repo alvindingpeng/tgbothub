@@ -7,7 +7,6 @@ package skills
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -27,13 +25,14 @@ type VoiceTranscribe struct{}
 
 func (s *VoiceTranscribe) Manifest() SkillManifest {
 	return SkillManifest{
-		ID:          "voice-transcribe",
-		Name:        "语音转文字",
-		Description: "自动将语音消息转录为文字 · 支持 Whisper API",
-		Category:    "advanced",
-		Icon:        "mic",
-		Tier:        "free",
-		Version:     "1.0.0",
+		ID:           "voice-transcribe",
+		Name:         "语音转文字",
+		Description:  "自动将语音消息转录为文字 · 支持 Whisper API",
+		Category:     "advanced",
+		Icon:         "mic",
+		Tier:         "free",
+		Version:      "1.0.0",
+		SecretFields: []string{"api_key"},
 		ConfigSchema: []ConfigField{
 			{Key: "api_url", Label: "API 地址", Type: "text",
 				Default: "https://api.openai.com/v1/audio/transcriptions",
@@ -111,8 +110,8 @@ func (s *VoiceTranscribe) HandleMessage(ctx SkillContext, msg *telebot.Message) 
 	// 调用转录 API
 	text, err := s.transcribe(ctx.Config, tmpPath)
 	if err != nil {
-		ctx.Bot.Send(msg.Chat, "⚠️ 语音转录失败: "+err.Error())
-		return nil
+		ctx.Bot.Send(msg.Chat, "⚠️ 语音转录失败，请检查凭据及服务状态")
+		return err
 	}
 
 	if text == "" {
@@ -205,21 +204,9 @@ func (s *VoiceTranscribe) transcribe(config map[string]interface{}, filePath str
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	respBody, err := providerRequest("voice-transcribe", req, 60*time.Second)
 	if err != nil {
-		return "", fmt.Errorf("请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != http.StatusOK {
-		var errResp whisperResponse
-		if err := json.Unmarshal(respBody, &errResp); err == nil && errResp.Error.Message != "" {
-			return "", fmt.Errorf("API 错误: %s", errResp.Error.Message)
-		}
-		return "", fmt.Errorf("API 返回状态码 %d", resp.StatusCode)
+		return "", err
 	}
 
 	var result whisperResponse
@@ -279,7 +266,11 @@ func (s *VoiceTranscribe) handleToggle(c telebot.Context) error {
 	}
 
 	value := args[1] == "on"
-	if err := s.updateConfig(c, "auto_transcribe", value); err != nil {
+	ctx := getSkillCtx(c)
+	if ctx.DB == nil {
+		return c.Reply("⚠️ 服务暂不可用")
+	}
+	if err := saveCommandConfig(ctx, s, map[string]any{"auto_transcribe": value}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
@@ -296,75 +287,4 @@ func (s *VoiceTranscribe) handleSetKey(c telebot.Context) error {
 	}
 
 	return c.Reply("请在控制台的技能配置中设置 API Key，不要将密钥发送到 Telegram。")
-}
-
-// ============ 配置辅助 ============
-
-func (s *VoiceTranscribe) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'voice-transcribe'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *VoiceTranscribe) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := map[string]interface{}{
-		"api_url":         "https://api.openai.com/v1/audio/transcriptions",
-		"api_key":         "",
-		"model":           "whisper-1",
-		"language":        "zh",
-		"auto_transcribe": true,
-	}
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'voice-transcribe'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *VoiceTranscribe) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

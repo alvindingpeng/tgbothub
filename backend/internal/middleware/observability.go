@@ -14,6 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+	"github.com/telegrambothub/backend/internal/skillmetrics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -87,7 +89,7 @@ func Observability() gin.HandlerFunc {
 	}
 }
 
-func MetricsHandler(pool *pgxpool.Pool) gin.HandlerFunc {
+func MetricsHandler(pool *pgxpool.Pool, rdb *redis.Client) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if token := strings.TrimSpace(c.GetHeader("Authorization")); MetricsToken != "" && token != "Bearer "+MetricsToken {
 			c.Status(http.StatusUnauthorized)
@@ -145,6 +147,7 @@ func MetricsHandler(pool *pgxpool.Pool) gin.HandlerFunc {
 			}
 			fmt.Fprintf(&b, "tbh_worker_restarts_total %d\n", restarts)
 		}
+		skillmetrics.Write(c.Request.Context(), &b, rdb)
 		c.String(200, b.String())
 	}
 }

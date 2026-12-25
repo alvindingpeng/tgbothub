@@ -1,12 +1,10 @@
 package skills
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -120,7 +118,7 @@ func (s *TypeLocks) HandleMessage(ctx SkillContext, msg *telebot.Message) error 
 	}
 
 	// 管理员豁免
-	adminExempt, _ := ctx.Config["admin_exempt"].(bool)
+	adminExempt := getBoolConfig(ctx.Config, "admin_exempt", true)
 	if adminExempt && ctx.Bot != nil && IsAdmin(ctx.Bot, msg.Chat, msg.Sender) {
 		return nil
 	}
@@ -133,21 +131,26 @@ func (s *TypeLocks) HandleMessage(ctx SkillContext, msg *telebot.Message) error 
 
 	// 删除消息并发送警告
 	if ctx.Bot != nil {
-		_ = ctx.Bot.Delete(msg)
+		if err := ctx.Bot.Delete(msg); err != nil {
+			return err
+		}
 
 		warningText := "⚠️ 该消息类型已被锁定，请勿发送。"
 		if wt, ok := ctx.Config["warning_text"].(string); ok && wt != "" {
 			warningText = wt
 		}
 
-		_, err := ctx.Bot.Send(msg.Chat, fmt.Sprintf("%s\n（类型: %s）", warningText, lockedType))
+		warning, err := ctx.Bot.Send(msg.Chat, fmt.Sprintf("%s\n（类型: %s）", warningText, lockedType))
 		if err != nil {
-			return nil
+			return err
+		}
+		if delay := getIntConfig(ctx.Config, "delete_delay", 5); delay > 0 && warning != nil {
+			time.AfterFunc(time.Duration(delay)*time.Second, func() { _ = ctx.Bot.Delete(warning) })
 		}
 	}
 
 	ctx.Logger("deleted", "type-locks", fmt.Sprintf("%s 类型消息已删除", lockedType))
-	return nil
+	return ErrBlocked
 }
 
 func (s *TypeLocks) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
@@ -170,6 +173,7 @@ func (s *TypeLocks) detectLockedType(config map[string]interface{}, msg *telebot
 		name   string
 		locked func() bool
 	}{
+		{"lock_text", "纯文本", func() bool { return msg.Text != "" }},
 		{"lock_sticker", "贴纸", func() bool { return msg.Sticker != nil }},
 		{"lock_photo", "图片", func() bool { return msg.Photo != nil }},
 		{"lock_video", "视频", func() bool { return msg.Video != nil }},
@@ -203,7 +207,7 @@ func (s *TypeLocks) handleStatus(c telebot.Context) error {
 		return c.Reply("❌ 无法获取群组信息")
 	}
 
-	config := s.loadConfig(c)
+	config := getSkillCtx(c).Config
 
 	var locked []string
 	var unlocked []string
@@ -252,7 +256,7 @@ func (s *TypeLocks) handleLock(c telebot.Context) error {
 		return c.Reply("❌ 无效的消息类型: " + typeName + "\n可用类型: sticker, photo, gif, video, voice, video_note, document, forward, emoji, contact, location, poll, game, audio, text")
 	}
 
-	if err := s.updateConfig(c, key, true); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{key: true}); err != nil {
 		return c.Reply("❌ 更新失败，请稍后重试。")
 	}
 
@@ -268,7 +272,7 @@ func (s *TypeLocks) handleUnlock(c telebot.Context) error {
 	typeName := strings.ToLower(args[1])
 	key := "lock_" + typeName
 
-	if err := s.updateConfig(c, key, false); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{key: false}); err != nil {
 		return c.Reply("❌ 更新失败，请稍后重试。")
 	}
 
@@ -276,21 +280,11 @@ func (s *TypeLocks) handleUnlock(c telebot.Context) error {
 }
 
 func (s *TypeLocks) handleLockAll(c telebot.Context) error {
-	config := s.loadConfig(c)
+	config := map[string]any{}
 	for _, lt := range lockableTypes {
 		config[lt.Key] = true
 	}
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return c.Reply("❌ 更新失败")
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'type-locks'`,
-		configJSON, botID, chatID)
+	err := saveCommandConfig(getSkillCtx(c), s, config)
 	if err != nil {
 		return c.Reply("❌ 更新失败，请稍后重试。")
 	}
@@ -299,101 +293,14 @@ func (s *TypeLocks) handleLockAll(c telebot.Context) error {
 }
 
 func (s *TypeLocks) handleUnlockAll(c telebot.Context) error {
-	config := s.loadConfig(c)
+	config := map[string]any{}
 	for _, lt := range lockableTypes {
 		config[lt.Key] = false
 	}
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return c.Reply("❌ 更新失败")
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'type-locks'`,
-		configJSON, botID, chatID)
+	err := saveCommandConfig(getSkillCtx(c), s, config)
 	if err != nil {
 		return c.Reply("❌ 更新失败，请稍后重试。")
 	}
 
 	return c.Reply("✅ 已解锁所有消息类型")
-}
-
-// ============ 配置辅助 ============
-
-func (s *TypeLocks) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfig(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'type-locks'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *TypeLocks) loadConfig(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := s.defaultConfig()
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'type-locks'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *TypeLocks) defaultConfig() map[string]interface{} {
-	config := map[string]interface{}{
-		"admin_exempt": true,
-		"warning_text": "⚠️ 该消息类型已被锁定，请勿发送。",
-		"delete_delay": 5,
-	}
-	for _, lt := range lockableTypes {
-		config[lt.Key] = false
-	}
-	return config
-}
-
-func (s *TypeLocks) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

@@ -9,19 +9,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
 // Currency 汇率查询技能
 type Currency struct{}
-
-var currencyClient = &http.Client{Timeout: 10 * time.Second}
 
 // ============ API 响应结构 ============
 
@@ -175,10 +172,7 @@ func (s *Currency) handleSetPair(c telebot.Context) error {
 	base := strings.ToUpper(args[1])
 	target := strings.ToUpper(args[2])
 
-	if err := s.updateConfig(c, "default_base", base); err != nil {
-		return c.Reply("⚠️ 更新失败，请稍后重试")
-	}
-	if err := s.updateConfig(c, "default_target", target); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"default_base": base, "default_target": target}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
@@ -209,19 +203,9 @@ func (s *Currency) handleCrypto(c telebot.Context) error {
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := currencyClient.Do(req)
+	body, err := providerRequest("currency", req, 10*time.Second)
 	if err != nil {
-		return c.Reply("⚠️ 请求失败: " + err.Error())
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return c.Reply(fmt.Sprintf("⚠️ API返回错误: %d", resp.StatusCode))
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return c.Reply("⚠️ 读取响应失败")
+		return c.Reply("⚠️ 汇率服务暂不可用")
 	}
 
 	var result cryptoPriceResponse
@@ -257,19 +241,9 @@ func (s *Currency) getExchangeRates(base string) (map[string]float64, error) {
 		return nil, fmt.Errorf("请求创建失败")
 	}
 
-	resp, err := currencyClient.Do(req)
+	body, err := providerRequest("currency", req, 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API返回错误: %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败")
+		return nil, err
 	}
 
 	var result exchangeRateResponse
@@ -316,71 +290,4 @@ func parseFloat(s string) (float64, error) {
 	var f float64
 	_, err := fmt.Sscanf(s, "%f", &f)
 	return f, err
-}
-
-// ============ 配置辅助 ============
-
-func (s *Currency) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'currency'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *Currency) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	config := map[string]interface{}{
-		"default_base":   "USD",
-		"default_target": "CNY",
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'currency'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *Currency) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

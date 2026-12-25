@@ -208,19 +208,22 @@ func trimWhitePadding(src []byte) []byte {
 // SendRichContent 发送富文本内容：
 //   - 若内容为富文本 HTML，则渲染成图片作为照片发送；
 //   - 否则按原文本（可带 markup）发送，保持向后兼容。
-func SendRichContent(ctx SkillContext, chat *telebot.Chat, html string, markup *telebot.ReplyMarkup) (*telebot.Message, error) {
+func SendRichContent(ctx SkillContext, chat *telebot.Chat, html string, opts *telebot.SendOptions) (*telebot.Message, error) {
 	if ctx.Bot == nil {
 		return nil, fmt.Errorf("bot 未初始化")
+	}
+	if opts == nil {
+		opts = &telebot.SendOptions{}
 	}
 	if IsRichHTML(html) {
 		png, err := RenderHTMLToPNG(html)
 		if err == nil && len(png) > 0 {
-			return ctx.Bot.Send(chat, &telebot.Photo{File: telebot.FromReader(bytes.NewReader(png))})
+			return ctx.Bot.Send(chat, &telebot.Photo{File: telebot.FromReader(bytes.NewReader(png))}, opts)
 		}
 		// 渲染失败回退为去标签文本
-		return ctx.Bot.Send(chat, StripHTML(html), markup)
+		return ctx.Bot.Send(chat, StripHTML(html), opts)
 	}
-	return ctx.Bot.Send(chat, html, markup)
+	return ctx.Bot.Send(chat, html, opts)
 }
 
 // RichMediaItem 富文本编辑器产出的单条媒体（图片/视频/附件链接）

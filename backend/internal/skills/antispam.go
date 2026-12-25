@@ -2,7 +2,7 @@ package skills
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -93,10 +92,17 @@ func (s *AntiSpam) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 	// 检测重复消息
 	if blockRepeats && ctx.Redis != nil {
 		threshold := getRepeatThreshold(ctx.Config)
-		if s.checkRepeat(ctx.Redis, ctx.BotID, msg, threshold) {
-			deleteAndWarn(ctx, msg)
+		if s.checkRepeat(ctx.Redis, ctx.BotID, msg, threshold, getIntConfig(ctx.Config, "repeat_window", 60)) {
+			if err := ctx.Bot.Delete(msg); err != nil {
+				return err
+			}
 			ctx.Logger("deleted", "anti-spam", "重复消息已删除")
-			return nil
+			warning, err := ctx.Bot.Send(msg.Chat, getWarningText(ctx.Config))
+			if err != nil {
+				return err
+			}
+			time.AfterFunc(5*time.Second, func() { _ = ctx.Bot.Delete(warning) })
+			return ErrBlocked
 		}
 	}
 
@@ -117,60 +123,18 @@ func (s *AntiSpam) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) err
 
 // ============ 消息处理 ============
 
-// deleteAndWarn 删除消息并发送警告（5秒后自动删除警告）
-func deleteAndWarn(ctx SkillContext, msg *telebot.Message) {
-	if ctx.Bot == nil {
-		return
-	}
-
-	_ = ctx.Bot.Delete(msg)
-
-	warning := getWarningText(ctx.Config)
-	warnMsg, err := ctx.Bot.Send(msg.Chat, warning)
-	if err != nil {
-		return
-	}
-
-	go func() {
-		time.Sleep(5 * time.Second)
-		_ = ctx.Bot.Delete(warnMsg)
-	}()
-}
-
 // ============ 重复消息检测 ============
 
-// checkRepeat 使用 Redis Sorted Set 检测重复消息
-// key 格式: antispam:{botID}:{chatID}:{userID}, score = unix timestamp, member = 消息内容
-func (s *AntiSpam) checkRepeat(rdb *redis.Client, botID string, msg *telebot.Message, threshold int) bool {
-	key := fmt.Sprintf("antispam:%s:%d:%d", botID, msg.Chat.ID, msg.Sender.ID)
-	now := float64(time.Now().Unix())
-	cctx := context.Background()
+// Keep one entry per message, without retaining message text in Redis.
+var countRepeat = redis.NewScript(`redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]-ARGV[2])
+if redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[3]) == 0 then return 0 end
+redis.call('EXPIRE', KEYS[1], ARGV[2])
+return redis.call('ZCARD', KEYS[1])`)
 
-	// 添加当前消息
-	rdb.ZAdd(cctx, key, redis.Z{Score: now, Member: msg.Text})
-
-	// 查询最近 60 秒内相同内容的数量
-	opt := &redis.ZRangeBy{
-		Min: fmt.Sprintf("%d", int(now)-60),
-		Max: fmt.Sprintf("%d", int(now)),
-	}
-	results, err := rdb.ZRangeByScoreWithScores(cctx, key, opt).Result()
-	if err != nil {
-		return false
-	}
-
-	// 设置 key 过期时间
-	rdb.Expire(cctx, key, 60*time.Second)
-
-	// 统计相同内容出现次数
-	contentCount := 0
-	for _, z := range results {
-		if fmt.Sprintf("%v", z.Member) == msg.Text {
-			contentCount++
-		}
-	}
-
-	return contentCount >= threshold
+func (s *AntiSpam) checkRepeat(rdb *redis.Client, botID string, msg *telebot.Message, threshold, window int) bool {
+	key := fmt.Sprintf("antispam:%s:%d:%d:%x", botID, msg.Chat.ID, msg.Sender.ID, sha256.Sum256([]byte(msg.Text)))
+	count, err := countRepeat.Run(context.Background(), rdb, []string{key}, time.Now().Unix(), window, msg.ID).Int()
+	return err == nil && count >= threshold
 }
 
 // ============ 命令处理器 ============
@@ -186,11 +150,11 @@ func (s *AntiSpam) handleRepeatThreshold(c telebot.Context) error {
 	}
 
 	n, err := strconv.Atoi(args[1])
-	if err != nil || n < 1 || n > 20 {
-		return c.Reply("阈值范围为 1-20，请输入有效数字。")
+	if err != nil || n < 2 || n > 10 {
+		return c.Reply("阈值范围为 2-10，请输入有效数字。")
 	}
 
-	if err := s.updateConfig(c, "repeat_threshold", n); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"repeat_threshold": n}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -204,7 +168,7 @@ func (s *AntiSpam) handleWarning(c telebot.Context) error {
 	}
 
 	text := strings.Join(args[1:], " ")
-	if err := s.updateConfig(c, "warning_text", text); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"warning_text": text}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -212,7 +176,7 @@ func (s *AntiSpam) handleWarning(c telebot.Context) error {
 }
 
 func (s *AntiSpam) handleStatus(c telebot.Context) error {
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 
 	blockRepeats, _ := config["block_repeats"].(bool)
 	threshold := getRepeatThreshold(config)
@@ -241,90 +205,14 @@ func (s *AntiSpam) toggleConfig(c telebot.Context, key string, label string) err
 	}
 
 	value := args[1] == "on"
-	if err := s.updateConfig(c, key, value); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{key: value}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
 	return c.Reply(fmt.Sprintf("✅ %s已%s", label, boolToOnOff(value)))
 }
 
-// updateConfig 更新 skill_instances 的 config 字段
-func (s *AntiSpam) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'anti-spam'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-// loadConfigFromDB 从数据库加载配置
-func (s *AntiSpam) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := defaultAntiSpamConfig()
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'anti-spam'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-// getBotAndChatID 从 telebot.Context 获取数据库中的 botID 和 chatID
-func (s *AntiSpam) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	// 通过 bot username 查找数据库 botID
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
-}
-
 // ============ 通用辅助 ============
-
-// defaultAntiSpamConfig 返回默认配置
-func defaultAntiSpamConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"block_repeats":    false,
-		"repeat_threshold": 3,
-		"warning_text":     "⚠️ 请勿发送违规链接/内容！",
-	}
-}
 
 // getWarningText 从配置中获取警告文本
 func getWarningText(config map[string]interface{}) string {

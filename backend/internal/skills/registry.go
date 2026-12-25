@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 // ConfigField 定义配置项的元信息
 type ConfigField struct {
+	Items       []ConfigField  `json:"items,omitempty"`
 	Key         string         `json:"key"`
 	Label       string         `json:"label"`
 	Type        string         `json:"type"` // toggle, text, textarea, number, select, array
@@ -49,6 +51,7 @@ type SkillManifest struct {
 	Enabled        bool          `json:"enabled,omitempty"`
 	MinPlan        string        `json:"min_plan,omitempty"`
 	Version        string        `json:"version"`
+	SecretFields   []string      `json:"secret_fields,omitempty"`
 	ConfigSchema   []ConfigField `json:"config_schema"`
 	Commands       []CommandMeta `json:"commands_meta"`
 }
@@ -78,14 +81,18 @@ type SkillCommand struct {
 	Handler       func(telebot.Context) error
 }
 
+var ErrBlocked = errors.New("message blocked by moderation")
+
 type SkillContext struct {
-	BotID  string
-	ChatID int64
-	Config map[string]interface{}
-	Bot    *telebot.Bot
-	DB     *pgxpool.Pool
-	Redis  *redis.Client
-	Logger func(action, skill, detail string)
+	BotID          string
+	ConfigRevision string
+	ChatID         int64
+	Config         map[string]interface{}
+	Bot            *telebot.Bot
+	DB             *pgxpool.Pool
+	Redis          *redis.Client
+	Logger         func(action, skill, detail string)
+	LiveConfig     func(string, int64) (map[string]any, bool)
 }
 
 // ============ Skill 接口（增强版） ============
@@ -198,6 +205,17 @@ type SkillRegistry struct {
 	skills      map[string]Skill
 	cmdRegistry *CommandRegistry
 	mu          sync.RWMutex
+}
+
+func Builtins() []Skill {
+	return []Skill{
+		&AntiSpam{}, &AntiFlood{}, &Captcha{}, &Welcome{}, &AutoReply{},
+		&WarnSystem{}, &Stats{}, &Alert{}, &AIAssistant{}, &TypeLocks{},
+		&ContentFilter{}, &Rules{}, &ScheduledMessages{}, &Reminder{}, &Polls{},
+		&CustomCommands{}, &AFK{}, &Tags{}, &Translation{}, &Quotes{},
+		&Lottery{}, &RSSFeed{}, &Weather{}, &Currency{}, &AutoCleanup{},
+		&VoiceTranscribe{}, &MediaSaver{}, &Checkin{}, &Commerce{}, &TwoWayInbox{},
+	}
 }
 
 func NewRegistry() *SkillRegistry {

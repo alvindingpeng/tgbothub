@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -83,6 +84,30 @@ func checkinDisplayName(u *telebot.User) string {
 	return name
 }
 
+// A failed balance update must also roll back the attendance record.
+func awardCheckin(ctx context.Context, sctx SkillContext, userID int64, name string, day time.Time) (gained, streak int, total int64, err error) {
+	reward := getIntConfig(sctx.Config, "reward_points", 10)
+	bonus := getIntConfig(sctx.Config, "streak_bonus", 5)
+	capBonus := getIntConfig(sctx.Config, "max_streak_bonus", 50)
+	err = sctx.DB.QueryRow(ctx, `WITH next AS (
+ SELECT COALESCE((SELECT current_streak+1 FROM user_points
+ WHERE bot_id=$1 AND chat_id=$2 AND user_id=$3 AND last_checkin=$5::date-1),1) AS streak
+ ), checked AS (
+ INSERT INTO checkin_records(bot_id,chat_id,user_id,user_name,checkin_date,points,streak)
+ SELECT $1,$2,$3,$4,$5,$6::int+LEAST((streak-1)*$7::int,$8::int),streak FROM next
+ ON CONFLICT (bot_id,chat_id,user_id,checkin_date) DO NOTHING RETURNING *
+ ), credited AS (
+ INSERT INTO user_points(bot_id,chat_id,user_id,user_name,points,total_checkins,current_streak,best_streak,last_checkin)
+ SELECT bot_id,chat_id,user_id,user_name,points,1,streak,streak,checkin_date FROM checked
+ ON CONFLICT (bot_id,chat_id,user_id) DO UPDATE SET
+ user_name=excluded.user_name, points=user_points.points+excluded.points,total_checkins=user_points.total_checkins+1,
+ current_streak=excluded.current_streak,best_streak=GREATEST(user_points.best_streak,excluded.best_streak),
+ last_checkin=excluded.last_checkin,updated_at=NOW() RETURNING points
+ ) SELECT checked.points,checked.streak,credited.points FROM checked,credited`,
+		sctx.BotID, sctx.ChatID, userID, name, day.Format("2006-01-02"), reward, bonus, capBonus).Scan(&gained, &streak, &total)
+	return
+}
+
 func (s *Checkin) handleCheckin(c telebot.Context) error {
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil || msg.Sender == nil {
@@ -95,90 +120,15 @@ func (s *Checkin) handleCheckin(c telebot.Context) error {
 
 	userID := msg.Sender.ID
 	name := checkinDisplayName(msg.Sender)
-	now := time.Now()
-	today := now.Format("2006-01-02")
-
-	// 快速路径：Redis 去重（非权威，DB 唯一约束兜底）
 	bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if sctx.Redis != nil {
-		key := fmt.Sprintf("checkin:%s:%d:%d:%s", sctx.BotID, sctx.ChatID, userID, today)
-		ok, err := sctx.Redis.SetNX(bg, key, "1", 26*time.Hour).Result()
-		if err == nil && !ok {
-			return c.Reply("📅 您今天已经签到过了，明天再来吧～")
-		}
-	}
-
-	// 读取当前累计状态
-	var curPoints int64
-	var curStreak, bestStreak, totalCheckins int
-	var lastCheckin *time.Time
-	err := sctx.DB.QueryRow(bg,
-		`SELECT points, current_streak, best_streak, total_checkins, last_checkin
-		   FROM user_points WHERE bot_id=$1 AND chat_id=$2 AND user_id=$3`,
-		sctx.BotID, sctx.ChatID, userID).Scan(&curPoints, &curStreak, &bestStreak, &totalCheckins, &lastCheckin)
-	if err != nil {
-		// 无记录视为新用户
-		curPoints, curStreak, bestStreak, totalCheckins, lastCheckin = 0, 0, 0, 0, nil
-	}
-
-	// DB 层今日已签兜底
-	if lastCheckin != nil && lastCheckin.Format("2006-01-02") == today {
+	gained, streak, total, err := awardCheckin(bg, sctx, userID, name, time.Now())
+	if err == pgx.ErrNoRows {
 		return c.Reply("📅 您今天已经签到过了，明天再来吧～")
 	}
-
-	// 计算连签
-	streak := 1
-	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
-	if lastCheckin != nil && lastCheckin.Format("2006-01-02") == yesterday {
-		streak = curStreak + 1
-	}
-
-	// 计算奖励（基础 + 连签加成，加成有上限）
-	reward := getIntConfig(sctx.Config, "reward_points", 10)
-	bonusPer := getIntConfig(sctx.Config, "streak_bonus", 5)
-	bonusCap := getIntConfig(sctx.Config, "max_streak_bonus", 50)
-	bonus := (streak - 1) * bonusPer
-	if bonus > bonusCap {
-		bonus = bonusCap
-	}
-	gained := reward + bonus
-
-	// 写入签到流水（唯一约束兜底并发/重复）
-	tag, err := sctx.DB.Exec(bg,
-		`INSERT INTO checkin_records (bot_id, chat_id, user_id, user_name, checkin_date, points, streak)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7)
-		 ON CONFLICT (bot_id, chat_id, user_id, checkin_date) DO NOTHING`,
-		sctx.BotID, sctx.ChatID, userID, name, today, gained, streak)
 	if err != nil {
 		return c.Reply("⚠️ 签到失败，请稍后重试")
 	}
-	if tag.RowsAffected() == 0 {
-		return c.Reply("📅 您今天已经签到过了，明天再来吧～")
-	}
-
-	// 更新累计积分
-	newBest := bestStreak
-	if streak > newBest {
-		newBest = streak
-	}
-	_, err = sctx.DB.Exec(bg,
-		`INSERT INTO user_points (bot_id, chat_id, user_id, user_name, points, total_checkins, current_streak, best_streak, last_checkin, updated_at)
-		 VALUES ($1,$2,$3,$4,$5,1,$6,$7,$8,NOW())
-		 ON CONFLICT (bot_id, chat_id, user_id) DO UPDATE SET
-		   user_name=$4,
-		   points=user_points.points+$5,
-		   total_checkins=user_points.total_checkins+1,
-		   current_streak=$6,
-		   best_streak=GREATEST(user_points.best_streak,$7),
-		   last_checkin=$8,
-		   updated_at=NOW()`,
-		sctx.BotID, sctx.ChatID, userID, name, gained, streak, newBest, today)
-	if err != nil {
-		return c.Reply("⚠️ 签到失败，请稍后重试")
-	}
-
-	total := curPoints + int64(gained)
 	tpl := getStringConfig(sctx.Config, "checkin_message", checkinDefaultMessage)
 	reply := strings.NewReplacer(
 		"{name}", name,
@@ -296,9 +246,8 @@ func (s *Checkin) handleReset(c telebot.Context) error {
 	}
 	bg, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err1 := sctx.DB.Exec(bg, `DELETE FROM user_points WHERE bot_id=$1 AND chat_id=$2`, sctx.BotID, sctx.ChatID)
-	_, err2 := sctx.DB.Exec(bg, `DELETE FROM checkin_records WHERE bot_id=$1 AND chat_id=$2`, sctx.BotID, sctx.ChatID)
-	if err1 != nil || err2 != nil {
+	_, err := sctx.DB.Exec(bg, `WITH reset AS (DELETE FROM user_points WHERE bot_id=$1 AND chat_id=$2) DELETE FROM checkin_records WHERE bot_id=$1 AND chat_id=$2`, sctx.BotID, sctx.ChatID)
+	if err != nil {
 		return c.Reply("⚠️ 重置失败，请稍后重试")
 	}
 	if sctx.Logger != nil {

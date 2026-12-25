@@ -67,6 +67,7 @@ type Chat struct {
 }
 
 type SkillInstance struct {
+	HasSecret map[string]bool        `json:"has_secret,omitempty"`
 	ID        string                 `json:"id"`
 	BotID     string                 `json:"bot_id"`
 	ChatID    int64                  `json:"chat_id"`

@@ -96,6 +96,7 @@ export interface Chat {
 
 // ============ Skills ============
 export interface ConfigField {
+  items?: ConfigField[];
   key: string;
   label: string;
   label_en?: string;
@@ -149,6 +150,7 @@ export interface SkillDef {
   icon: string;
   tier: 'free' | 'pro' | 'enterprise';
   version: string;
+  secret_fields?: string[];
   config_schema: ConfigField[];
   commands_meta: CommandMeta[];
   enabled?: boolean;
@@ -156,6 +158,7 @@ export interface SkillDef {
 }
 
 export interface SkillInstance {
+  has_secret?: Record<string, boolean>;
   id?: string;
   bot_id: string;
   chat_id: number;

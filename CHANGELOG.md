@@ -4,6 +4,14 @@ All releases use semantic versions. Git tags are prefixed with `v`, for example
 `v1.0.0`, and the tag must match the version in the repository root `VERSION`
 file.
 
+## 1.2.0 - 2026-12-25
+
+- Unify dashboard and Telegram skill validation, permission checks and command handling.
+- Add configuration history, tenant templates, batch previews and side-effect-free skill previews.
+- Protect AI and voice credentials at rest. Provider endpoints must use HTTPS; rotate previously exposed keys at the provider.
+- Improve moderation, join verification recovery, message deduplication, order idempotency and provider metrics.
+- Apply migrations 045 and 046. See [skill operations](docs/skills.md) for rollout and recovery notes.
+
 ## 1.1.0 - 2026-12-25
 
 - Show leased worker health, Telegram menu and webhook drift and blocked skills.

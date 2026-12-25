@@ -15,7 +15,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"io"
+
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,8 +28,6 @@ import (
 
 // RSSFeed RSS 订阅技能
 type RSSFeed struct{}
-
-var rssClient = &http.Client{Timeout: 10 * time.Second}
 
 // ============ RSS/Atom XML 结构 ============
 
@@ -237,19 +235,9 @@ func (s *RSSFeed) fetchAndParse(feedURL string) ([]rssFeedEntry, error) {
 	}
 	req.Header.Set("User-Agent", "TelegramBotHub-RSS/1.0")
 
-	resp, err := rssClient.Do(req)
+	body, err := providerRequest("rss-feed", req, 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("读取响应失败")
+		return nil, err
 	}
 
 	return s.parseFeed(body), nil

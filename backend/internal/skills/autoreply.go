@@ -2,12 +2,11 @@ package skills
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math/rand"
 	"strings"
+	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -24,7 +23,8 @@ func (s *AutoReply) Manifest() SkillManifest {
 		Tier:        "free",
 		Version:     "1.0.0",
 		ConfigSchema: []ConfigField{
-			{Key: "rules", Label: "回复规则", Type: "array", Default: nil,
+			{Key: "rules", Label: "回复规则", Type: "array", Default: []any{}, Items: []ConfigField{
+				{Key: "keyword", Label: "关键词", Type: "text", Required: true}, {Key: "replies", Label: "回复内容", Type: "array", Required: true}, {Key: "mode", Label: "匹配模式", Type: "select", Options: []ConfigOption{{Label: "精确", Value: "exact"}, {Label: "包含", Value: "contains"}}}},
 				Hint: "关键词匹配规则列表，每项包含 keyword, reply, exact 字段"},
 			{Key: "match_mode", Label: "默认匹配模式", Type: "select", Default: "contains",
 				Options: []ConfigOption{
@@ -93,47 +93,60 @@ func (s *AutoReply) HandleMessage(ctx SkillContext, msg *telebot.Message) error 
 		return nil
 	}
 
-	rules := s.getRules(ctx.Config)
-	if len(rules) == 0 {
+	rule := s.match(ctx.Config, msg.Text)
+	if rule != nil {
+		cooldown := getIntConfig(ctx.Config, "cooldown", 5)
+		if cooldown > 0 && ctx.Redis != nil && msg.Sender != nil {
+			key := fmt.Sprintf("autoreply:%s:%d:%d", ctx.BotID, ctx.ChatID, msg.Sender.ID)
+			ok, err := ctx.Redis.SetNX(context.Background(), key, "1", time.Duration(cooldown)*time.Second).Result()
+			if err == nil && !ok {
+				return nil
+			}
+		}
+		// 多回复随机选择
+		reply := rule.Replies[rand.Intn(len(rule.Replies))]
+
+		var err error
+		if CommandRichTextEnabled(ctx.DB, "auto-reply", "reply_add") && IsRichHTML(reply) {
+			// 富文本模式：渲染为图片发送（不支持 ReplyTo）
+			_, err = SendRichContent(ctx, msg.Chat, reply, nil)
+		} else {
+			_, err = ctx.Bot.Send(msg.Chat, reply, &telebot.SendOptions{
+				ReplyTo: msg,
+			})
+		}
+		if err == nil {
+			ctx.Logger("replied", "auto-reply", fmt.Sprintf("匹配关键词「%s」已回复", rule.Keyword))
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *AutoReply) match(cfg map[string]any, text string) *replyRule {
+	if text == "" {
 		return nil
 	}
-
-	textLower := strings.ToLower(msg.Text)
-
-	for _, rule := range rules {
-		if rule.Keyword == "" || len(rule.Replies) == 0 {
-			continue
-		}
-
-		matched := false
-		if rule.Mode == "exact" {
-			matched = textLower == strings.ToLower(rule.Keyword)
-		} else {
-			// 默认 contains 模式，不区分大小写
-			matched = strings.Contains(textLower, strings.ToLower(rule.Keyword))
-		}
-
-		if matched {
-			// 多回复随机选择
-			reply := rule.Replies[rand.Intn(len(rule.Replies))]
-
-			var err error
-			if CommandRichTextEnabled(ctx.DB, "auto-reply", "reply_add") && IsRichHTML(reply) {
-				// 富文本模式：渲染为图片发送（不支持 ReplyTo）
-				_, err = SendRichContent(ctx, msg.Chat, reply, nil)
-			} else {
-				_, err = ctx.Bot.Send(msg.Chat, reply, &telebot.SendOptions{
-					ReplyTo: msg,
-				})
-			}
-			if err == nil {
-				ctx.Logger("replied", "auto-reply", fmt.Sprintf("匹配关键词「%s」已回复", rule.Keyword))
-			}
-			return nil
+	for _, rule := range s.getRules(cfg) {
+		if len(rule.Replies) > 0 && autoReplyMatches(rule.Keyword, text, rule.Mode, getStringConfig(cfg, "match_mode", "contains"), getBoolConfig(cfg, "ignore_case", true)) {
+			return &rule
 		}
 	}
-
 	return nil
+}
+
+func autoReplyMatches(keyword, message, ruleMode, defaultMode string, ignoreCase bool) bool {
+	mode := ruleMode
+	if mode == "" {
+		mode = defaultMode
+	}
+	if ignoreCase {
+		keyword, message = strings.ToLower(keyword), strings.ToLower(message)
+	}
+	if mode == "exact" {
+		return message == keyword
+	}
+	return strings.Contains(message, keyword)
 }
 
 func (s *AutoReply) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
@@ -173,7 +186,7 @@ func (s *AutoReply) getRules(config map[string]interface{}) []replyRule {
 					Mode:    getString(m, "mode"),
 				}
 				if rule.Mode == "" {
-					rule.Mode = "contains"
+					rule.Mode = getStringConfig(config, "match_mode", "contains")
 				}
 
 				// 处理 replies 数组
@@ -219,12 +232,12 @@ func (s *AutoReply) handleReplyAdd(c telebot.Context) error {
 	keyword := strings.TrimSpace(parts[0])
 	reply := strings.TrimSpace(parts[1])
 
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 	rules := s.getRules(config)
 
 	// 获取当前匹配模式
 	mode := "contains"
-	if m, ok := config["reply_mode"].(string); ok && m == "exact" {
+	if m, ok := config["match_mode"].(string); ok && m == "exact" {
 		mode = "exact"
 	}
 
@@ -247,9 +260,7 @@ func (s *AutoReply) handleReplyAdd(c telebot.Context) error {
 		})
 	}
 
-	config["rules"] = rules
-
-	if err := s.saveConfig(c, config); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"rules": rules}); err != nil {
 		return c.Reply("保存失败，请稍后重试。")
 	}
 
@@ -267,7 +278,7 @@ func (s *AutoReply) handleReplyRemove(c telebot.Context) error {
 
 	keyword := strings.Join(args[1:], " ")
 
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 	rules := s.getRules(config)
 
 	newRules := make([]replyRule, 0)
@@ -284,9 +295,7 @@ func (s *AutoReply) handleReplyRemove(c telebot.Context) error {
 		return c.Reply(fmt.Sprintf("未找到关键词「%s」的规则", keyword))
 	}
 
-	config["rules"] = newRules
-
-	if err := s.saveConfig(c, config); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"rules": newRules}); err != nil {
 		return c.Reply("保存失败，请稍后重试。")
 	}
 
@@ -294,7 +303,7 @@ func (s *AutoReply) handleReplyRemove(c telebot.Context) error {
 }
 
 func (s *AutoReply) handleReplyList(c telebot.Context) error {
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 	rules := s.getRules(config)
 
 	if len(rules) == 0 {
@@ -302,7 +311,7 @@ func (s *AutoReply) handleReplyList(c telebot.Context) error {
 	}
 
 	mode := "模糊匹配"
-	if m, ok := config["reply_mode"].(string); ok && m == "exact" {
+	if m, ok := config["match_mode"].(string); ok && m == "exact" {
 		mode = "精确匹配"
 	}
 
@@ -325,7 +334,7 @@ func (s *AutoReply) handleReplyMode(c telebot.Context) error {
 	}
 
 	mode := args[1]
-	if err := s.updateConfig(c, "reply_mode", mode); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"match_mode": mode}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -344,119 +353,12 @@ func (s *AutoReply) handleReplyTest(c telebot.Context) error {
 
 	keyword := strings.Join(args[1:], " ")
 
-	config := s.loadConfigFromDB(c)
-	rules := s.getRules(config)
-
-	keywordLower := strings.ToLower(keyword)
-	matchedRules := make([]string, 0)
-
-	for _, rule := range rules {
-		if rule.Keyword == "" {
-			continue
-		}
-
-		matched := false
-		if rule.Mode == "exact" {
-			matched = keywordLower == strings.ToLower(rule.Keyword)
-		} else {
-			matched = strings.Contains(keywordLower, strings.ToLower(rule.Keyword))
-		}
-
-		if matched {
-			for _, reply := range rule.Replies {
-				matchedRules = append(matchedRules, fmt.Sprintf("  • %s → %s", rule.Keyword, reply))
-			}
-		}
-	}
-
+	matchedRules := Preview(s, getSkillCtx(c).Config, keyword)
 	if len(matchedRules) == 0 {
 		return c.Reply(fmt.Sprintf("没有规则匹配「%s」", keyword))
 	}
 
 	return c.Reply(fmt.Sprintf("匹配到以下规则:\n%s", strings.Join(matchedRules, "\n")))
-}
-
-// ============ 配置辅助 ============
-
-func (s *AutoReply) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'auto-reply'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *AutoReply) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := map[string]interface{}{}
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'auto-reply'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *AutoReply) saveConfig(c telebot.Context, config map[string]interface{}) error {
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'auto-reply'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *AutoReply) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }
 
 func getString(m map[string]interface{}, key string) string {

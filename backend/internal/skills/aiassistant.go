@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+
 	"net/http"
 	"strings"
 	"time"
@@ -54,13 +54,14 @@ type AIAssistant struct{}
 
 func (s *AIAssistant) Manifest() SkillManifest {
 	return SkillManifest{
-		ID:          "ai-assistant",
-		Name:        "AI 助手",
-		Description: "GPT 集成 · 上下文问答 · @bot 触发 · 可配 System Prompt",
-		Category:    "advanced",
-		Icon:        "brain",
-		Tier:        "pro",
-		Version:     "1.0.0",
+		ID:           "ai-assistant",
+		Name:         "AI 助手",
+		Description:  "GPT 集成 · 上下文问答 · @bot 触发 · 可配 System Prompt",
+		Category:     "advanced",
+		Icon:         "brain",
+		Tier:         "pro",
+		Version:      "1.0.0",
+		SecretFields: []string{"api_key"},
 		ConfigSchema: []ConfigField{
 			{Key: "api_key", Label: "OpenAI API Key", Type: "text", Default: "", Placeholder: "sk-...", Hint: "OpenAI 兼容 API 密钥"},
 			{Key: "api_base", Label: "API 地址", Type: "text", Default: "https://api.openai.com/v1", Placeholder: "https://api.openai.com/v1", Hint: "支持 OpenAI 兼容接口"},
@@ -92,7 +93,7 @@ func (s *AIAssistant) Commands() []SkillCommand {
 		{Name: "ai_status", Description: "查看 AI 助手状态", AdminOnly: false, Handler: s.handleStatus,
 			Usage:    "/ai_status",
 			Examples: []string{"/ai_status"}},
-		{Name: "ai_prompt", Description: "设置系统提示词（管理员）", AdminOnly: false, Handler: s.handleSetPrompt,
+		{Name: "ai_prompt", Description: "设置系统提示词（管理员）", AdminOnly: true, Handler: s.handleSetPrompt,
 			Usage:    "/ai_prompt <新的系统提示词>",
 			Examples: []string{"/ai_prompt 你是一个专业的客服助手"}},
 	}
@@ -100,47 +101,38 @@ func (s *AIAssistant) Commands() []SkillCommand {
 
 // ============ 消息处理 ============
 
-func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
-	apiKey := readAPIKey(ctx.Config)
-	if apiKey == "" {
-		return nil // 未配置 API Key，静默跳过
+func aiQuestion(msg *telebot.Message, username string) string {
+	if msg == nil || msg.Sender == nil {
+		return ""
 	}
-
-	// 检查是否 @bot 或 /ai 命令
-	text := msg.Text
-	if text == "" {
-		return nil
+	cmd, rest, _ := strings.Cut(msg.Text, " ")
+	if cmd == "/ai" || username != "" && strings.EqualFold(cmd, "/ai@"+username) {
+		return strings.TrimSpace(rest)
 	}
-
-	// 仅在 @bot 或包含 bot username 时触发（非命令模式下）
-	mentioned := false
-	if msg.Entities != nil {
-		for _, e := range msg.Entities {
-			if e.Type == telebot.EntityMention && msg.Sender != nil {
-				mentioned = true
-				break
+	if username == "" || strings.HasPrefix(cmd, "/") {
+		return ""
+	}
+	for _, e := range msg.Entities {
+		if e.Type == telebot.EntityMention {
+			mention := msg.EntityText(e)
+			if strings.EqualFold(mention, "@"+username) {
+				return strings.TrimSpace(strings.ReplaceAll(msg.Text, mention, ""))
 			}
 		}
 	}
+	return ""
+}
 
-	// 检查是否以 /ai 开头
-	if !mentioned && !strings.HasPrefix(text, "/ai ") {
+func aiHistoryKey(ctx SkillContext, userID int64) string {
+	return fmt.Sprintf("ai:%s:%d:%d:history", ctx.BotID, ctx.ChatID, userID)
+}
+
+func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
+	if ctx.Bot == nil || ctx.Bot.Me == nil {
 		return nil
 	}
-
-	// 提取问题
-	question := text
-	if strings.HasPrefix(question, "/ai ") {
-		question = strings.TrimPrefix(question, "/ai ")
-	} else if mentioned {
-		// 移除 @bot 部分
-		if ctx.Bot != nil && ctx.Bot.Me != nil {
-			question = strings.ReplaceAll(question, "@"+ctx.Bot.Me.Username, "")
-		}
-		question = strings.TrimSpace(question)
-	}
-
-	if question == "" {
+	question := aiQuestion(msg, ctx.Bot.Me.Username)
+	if question == "" || readAPIKey(ctx.Config) == "" {
 		return nil
 	}
 
@@ -152,12 +144,11 @@ func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) erro
 	}
 
 	// 获取上下文
-	chatID := fmt.Sprintf("%d", ctx.ChatID)
-	prefix := fmt.Sprintf("ai:%s:%s", ctx.BotID, chatID)
+	key := aiHistoryKey(ctx, msg.Sender.ID)
 	contextN := getIntConfig(ctx.Config, "context_messages", 5)
 
 	// 获取历史上下文
-	history, _ := ctx.Redis.LRange(context.Background(), prefix+":history", 0, int64(contextN*2-1)).Result()
+	history, _ := ctx.Redis.LRange(context.Background(), key, -int64(contextN*2), -1).Result()
 
 	// 构建消息
 	messages := []map[string]string{
@@ -165,11 +156,8 @@ func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) erro
 	}
 
 	// 添加历史消息（从旧到新）
-	for i := len(history) - 1; i >= 0; i -= 2 {
-		if i > 0 {
-			messages = append(messages, map[string]string{"role": "user", "content": history[i-1]})
-			messages = append(messages, map[string]string{"role": "assistant", "content": history[i]})
-		}
+	for i := 0; i+1 < len(history); i += 2 {
+		messages = append(messages, map[string]string{"role": "user", "content": history[i]}, map[string]string{"role": "assistant", "content": history[i+1]})
 	}
 
 	messages = append(messages, map[string]string{"role": "user", "content": question})
@@ -182,16 +170,16 @@ func (s *AIAssistant) HandleMessage(ctx SkillContext, msg *telebot.Message) erro
 	}
 
 	// 发送回复
-	_, err = ctx.Bot.Reply(msg, answer, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
-	if err != nil {
-		// 如果 Markdown 解析失败，用纯文本重试
-		_, _ = ctx.Bot.Reply(msg, answer)
+	if _, err = ctx.Bot.Reply(msg, answer); err != nil {
+		return err
 	}
-
-	// 保存上下文
-	ctx.Redis.RPush(context.Background(), prefix+":history", question, answer)
-	ctx.Redis.LTrim(context.Background(), prefix+":history", -int64(contextN*2), -1)
-	ctx.Redis.Expire(context.Background(), prefix+":history", 24*time.Hour)
+	pipe := ctx.Redis.TxPipeline()
+	pipe.RPush(context.Background(), key, question, answer)
+	pipe.LTrim(context.Background(), key, -int64(contextN*2), -1)
+	pipe.Expire(context.Background(), key, 24*time.Hour)
+	if _, err := pipe.Exec(context.Background()); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -203,17 +191,22 @@ func (s *AIAssistant) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) 
 // ============ 命令处理 ============
 
 func (s *AIAssistant) handleAsk(c telebot.Context) error {
-	// /ai 命令由 HandleMessage 处理
-	return c.Reply("请使用 /ai <你的问题> 来向 AI 提问")
+	ctx, _ := c.Get("skill_ctx").(SkillContext)
+	if aiQuestion(c.Message(), c.Bot().Me.Username) == "" {
+		return c.Reply("请使用 /ai <你的问题> 来向 AI 提问")
+	}
+	if readAPIKey(ctx.Config) == "" {
+		return c.Reply("请先在管理后台配置 AI 助手凭据。")
+	}
+	return s.HandleMessage(ctx, c.Message())
 }
 
 func (s *AIAssistant) handleClear(c telebot.Context) error {
 	ctx := c.Get("skill_ctx")
 	skillCtx, _ := ctx.(SkillContext)
-	chatID := fmt.Sprintf("%d", skillCtx.ChatID)
-	prefix := fmt.Sprintf("ai:%s:%s", skillCtx.BotID, chatID)
-
-	skillCtx.Redis.Del(context.Background(), prefix+":history")
+	if err := skillCtx.Redis.Del(context.Background(), aiHistoryKey(skillCtx, c.Sender().ID)).Err(); err != nil {
+		return err
+	}
 	return c.Reply("🧹 对话上下文已清除")
 }
 
@@ -251,20 +244,7 @@ func (s *AIAssistant) handleSetPrompt(c telebot.Context) error {
 		return c.Reply("用法: /ai_prompt <新的系统提示词>")
 	}
 
-	// 更新数据库中的配置
-	ctx := c.Get("skill_ctx")
-	skillCtx, _ := ctx.(SkillContext)
-
-	configJSON, _ := json.Marshal(map[string]interface{}{
-		"system_prompt": text,
-	})
-
-	_, err := skillCtx.DB.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'ai-assistant', $3::jsonb, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = skill_instances.config || $3::jsonb, updated_at = NOW()`,
-		skillCtx.BotID, skillCtx.ChatID, configJSON)
+	err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"system_prompt": text})
 	if err != nil {
 		return c.Reply("⚠️ 更新失败")
 	}
@@ -278,7 +258,7 @@ type chatCompletionRequest struct {
 	Model       string              `json:"model"`
 	Messages    []map[string]string `json:"messages"`
 	MaxTokens   int                 `json:"max_tokens,omitempty"`
-	Temperature float64             `json:"temperature,omitempty"`
+	Temperature float64             `json:"temperature"`
 }
 
 type chatCompletionResponse struct {
@@ -300,10 +280,15 @@ func (s *AIAssistant) callOpenAI(ctx SkillContext, messages []map[string]string)
 	model = clampAIModel(model, entitledAIModel(ctx))
 	maxTokens := getIntConfig(ctx.Config, "max_tokens", 500)
 
+	temperature, ok := number(ctx.Config["temperature"])
+	if !ok {
+		temperature = 0.7
+	}
 	reqBody := chatCompletionRequest{
-		Model:     model,
-		Messages:  messages,
-		MaxTokens: maxTokens,
+		Temperature: temperature,
+		Model:       model,
+		Messages:    messages,
+		MaxTokens:   maxTokens,
 	}
 
 	body, _ := json.Marshal(reqBody)
@@ -316,14 +301,10 @@ func (s *AIAssistant) callOpenAI(ctx SkillContext, messages []map[string]string)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Do(httpReq)
+	respBody, err := providerRequest("ai-assistant", httpReq, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
 
 	var result chatCompletionResponse
 	if err := json.Unmarshal(respBody, &result); err != nil {
@@ -331,7 +312,7 @@ func (s *AIAssistant) callOpenAI(ctx SkillContext, messages []map[string]string)
 	}
 
 	if result.Error != nil {
-		return "", fmt.Errorf("api error: %s", result.Error.Message)
+		return "", fmt.Errorf("AI provider declined request")
 	}
 
 	if len(result.Choices) == 0 {

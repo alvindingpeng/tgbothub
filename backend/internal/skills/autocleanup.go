@@ -7,14 +7,12 @@ package skills
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -232,7 +230,7 @@ func (s *AutoCleanup) handleCleanupSet(c telebot.Context) error {
 		return c.Reply("⚠️ 请输入 1-720 之间的整数")
 	}
 
-	if err := s.updateConfig(c, "max_age_hours", hours); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"max_age_hours": hours}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
@@ -286,81 +284,11 @@ func (s *AutoCleanup) handlePinned(c telebot.Context) error {
 	}
 
 	value := args[1] == "on"
-	if err := s.updateConfig(c, "exempt_pinned", value); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"exempt_pinned": value}); err != nil {
 		return c.Reply("⚠️ 更新失败，请稍后重试")
 	}
 
 	return c.Reply(fmt.Sprintf("✅ 置顶消息豁免已%s", boolToOnOff(value)))
-}
-
-// ============ 配置辅助 ============
-
-func (s *AutoCleanup) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'auto-cleanup'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *AutoCleanup) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := map[string]interface{}{
-		"max_age_hours":            24,
-		"cleanup_interval_minutes": 60,
-		"exempt_pinned":            true,
-		"exempt_media":             false,
-	}
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'auto-cleanup'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *AutoCleanup) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }
 
 // ============ Redis 辅助 ============

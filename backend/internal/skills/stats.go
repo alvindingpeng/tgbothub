@@ -239,6 +239,30 @@ func (s *Stats) handleMe(c telebot.Context) error {
 	return c.Reply(text, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 }
 
+// Aggregate by hour of day, including the current partial hour.
+func heatmap(ctx context.Context, db *redis.Client, prefix string, now time.Time, hours int) ([24]float64, error) {
+	var counts [24]float64
+	pipe := db.Pipeline()
+	var queries []*redis.FloatCmd
+	var slots []int
+	for i := 0; i < min(max(hours, 1), 168); i++ {
+		at := now.Add(-time.Duration(i) * time.Hour)
+		key := prefix + ":hours:day:" + at.Format("2006-01-02")
+		queries = append(queries, pipe.ZScore(ctx, key, strconv.Itoa(at.Hour())))
+		slots = append(slots, at.Hour())
+	}
+	if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+		return counts, err
+	}
+	for i, q := range queries {
+		if err := q.Err(); err != nil && err != redis.Nil {
+			return counts, err
+		}
+		counts[slots[i]] += q.Val()
+	}
+	return counts, nil
+}
+
 func (s *Stats) handleHeatmap(c telebot.Context) error {
 	msg := c.Message()
 	if msg == nil || msg.Chat == nil {
@@ -250,34 +274,22 @@ func (s *Stats) handleHeatmap(c telebot.Context) error {
 	chatID := strconv.FormatInt(msg.Chat.ID, 10)
 	prefix := fmt.Sprintf("stats:%s:%s", skillCtx.BotID, chatID)
 
-	today := time.Now().Format("2006-01-02")
-
-	results, err := skillCtx.Redis.ZRangeWithScores(context.Background(), fmt.Sprintf("%s:hours:day:%s", prefix, today), 0, -1).Result()
-	if err != nil || len(results) == 0 {
-		return c.Reply("📊 暂无今日时段数据")
+	hours := getIntConfig(skillCtx.Config, "heatmap_hours", 24)
+	counts, err := heatmap(context.Background(), skillCtx.Redis, prefix, time.Now(), hours)
+	if err != nil {
+		return err
 	}
-
-	var sb strings.Builder
-	sb.WriteString("🔥 *今日时段热力图*\n\n")
-	sb.WriteString("```\n")
-
 	maxCount := 0.0
-	for _, z := range results {
-		if z.Score > maxCount {
-			maxCount = z.Score
-		}
+	for _, count := range counts {
+		maxCount = max(maxCount, count)
 	}
-
-	for hour := 0; hour < 24; hour++ {
-		hourStr := strconv.Itoa(hour)
-		count := 0.0
-		for _, z := range results {
-			if z.Member.(string) == hourStr {
-				count = z.Score
-				break
-			}
-		}
-
+	if maxCount == 0 {
+		return c.Reply("📊 暂无该时段数据")
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "🔥 *近 %d 小时时段热力图*\n\n", hours)
+	sb.WriteString("```\n")
+	for hour, count := range counts {
 		// 生成柱状条
 		barLen := 0
 		if maxCount > 0 {

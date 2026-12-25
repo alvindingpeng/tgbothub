@@ -2,13 +2,11 @@ package skills
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -134,7 +132,7 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 	}
 
 	// 检查是否开启入群显示群规
-	showOnJoin, _ := ctx.Config["show_on_join"].(bool)
+	showOnJoin := getBoolConfig(ctx.Config, "show_on_join", true)
 	if !showOnJoin {
 		return nil
 	}
@@ -162,7 +160,7 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 		}
 		sentMsg, err = SendRichContent(ctx, msg.Chat, rulesText, nil)
 		if err != nil {
-			ctx.Logger("error", "rules", fmt.Sprintf("发送群规图片失败: %v", err))
+			return err
 		}
 		if forceAccept {
 			inlineKeys := [][]telebot.InlineButton{
@@ -191,35 +189,16 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 
 	// 强制确认：记录待确认状态，超时未确认则踢出
 	if forceAccept {
-		acceptTimeout := 5
-		if at, ok := ctx.Config["accept_timeout"].(float64); ok && int(at) > 0 {
-			acceptTimeout = int(at)
-		}
-		linkWarn, _ := ctx.Config["link_warn_system"].(bool)
-		key := rulesPendingKey(ctx.BotID, msg.Chat.ID, msg.UserJoined.ID)
-		delay := time.Duration(acceptTimeout) * time.Minute
-		if err := ctx.Redis.Set(context.Background(), key, token, delay+time.Minute).Err(); err != nil {
+		delay := time.Duration(getIntConfig(ctx.Config, "accept_timeout", 5)) * time.Minute
+		d := joinDeadline{Chat: msg.Chat.ID, User: msg.UserJoined.ID, RulesToken: token, LinkWarn: getBoolConfig(ctx.Config, "link_warn_system", false)}
+		if err := d.save(ctx.Redis, ctx.BotID, rulesPendingKey(ctx.BotID, d.Chat, d.User), token, delay); err != nil {
 			return err
 		}
-		chat := msg.Chat
-		user := msg.UserJoined
-		bot := ctx.Bot
-		go func() {
-			time.AfterFunc(delay, func() {
-				// Claim only this join's pending confirmation; absence means no action.
-				claimed, err := ctx.Redis.Eval(context.Background(), claimRulesPending, []string{key}, token).Int()
-				if err != nil || claimed != 1 {
-					return
-				}
-				// 超时未确认 → 踢出群组（封禁后立刻解封实现“踢人”效果）
-				bot.Ban(chat, &telebot.ChatMember{User: user}, false)
-				bot.Unban(chat, user, false)
-				if linkWarn {
-					bot.Send(chat, fmt.Sprintf("⚠️ %s 未在 %d 分钟内确认群规，已被移出群组。", displayName, acceptTimeout))
-				}
-				ctx.Logger("accept_timeout", "rules", fmt.Sprintf("用户 %s 超时未确认群规，已踢出", displayName))
-			})
-		}()
+		time.AfterFunc(delay, func() {
+			if err := d.expire(ctx); err != nil {
+				ctx.Logger("error", "rules", "处理确认超时失败")
+			}
+		})
 	}
 
 	// 自动删除欢迎消息（clean_after 秒后）
@@ -227,7 +206,7 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 	if ca, ok := ctx.Config["clean_after"].(float64); ok {
 		cleanAfter = int(ca)
 	}
-	if cleanAfter > 0 && sentMsg != nil {
+	if !forceAccept && cleanAfter > 0 && sentMsg != nil {
 		go func() {
 			time.Sleep(time.Duration(cleanAfter) * time.Second)
 			_ = ctx.Bot.Delete(sentMsg)
@@ -239,6 +218,9 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 }
 
 func (s *Rules) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) error {
+	if ctx.Redis != nil && msg.UserLeft != nil {
+		return ctx.Redis.Del(context.Background(), rulesPendingKey(ctx.BotID, ctx.ChatID, msg.UserLeft.ID)).Err()
+	}
 	return nil
 }
 
@@ -248,28 +230,6 @@ func (s *Rules) getRulesText(ctx SkillContext) string {
 	// 优先从配置中获取
 	if text, ok := ctx.Config["rules_text"].(string); ok && text != "" {
 		return text
-	}
-
-	// 从数据库加载
-	botID := ctx.BotID
-	chatID := ctx.ChatID
-
-	if botID == "" {
-		return s.defaultRulesText()
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'rules'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		var config map[string]interface{}
-		if err := json.Unmarshal(configJSON, &config); err == nil {
-			if text, ok := config["rules_text"].(string); ok && text != "" {
-				return text
-			}
-		}
 	}
 
 	return s.defaultRulesText()
@@ -287,34 +247,11 @@ func (s *Rules) handleRules(c telebot.Context) error {
 		return c.Reply("❌ 无法获取群组信息")
 	}
 
-	// 获取群规内容
-	rulesText := s.defaultRulesText()
-
-	// 尝试从数据库加载
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
+	rulesText := s.getRulesText(getSkillCtx(c))
+	if IsRichHTML(rulesText) {
+		_, err := SendRichContent(getSkillCtx(c), msg.Chat, rulesText, nil)
+		return err
 	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err == nil {
-		var configJSON []byte
-		err := database.Pool.QueryRow(context.Background(),
-			`SELECT config FROM skill_instances
-			 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'rules'`,
-			dbBotID, msg.Chat.ID).Scan(&configJSON)
-		if err == nil && configJSON != nil {
-			var config map[string]interface{}
-			if err := json.Unmarshal(configJSON, &config); err == nil {
-				if text, ok := config["rules_text"].(string); ok && text != "" {
-					rulesText = text
-				}
-			}
-		}
-	}
-
 	return c.Reply(rulesText, &telebot.SendOptions{ParseMode: telebot.ModeMarkdown})
 }
 
@@ -339,30 +276,7 @@ func (s *Rules) handleSet(c telebot.Context) error {
 		rulesText = strings.Join(args[1:], " ")
 	}
 
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return c.Reply("❌ Bot 未在系统中注册")
-	}
-
-	// 更新或插入配置
-	config := map[string]interface{}{
-		"rules_text": rulesText,
-	}
-	configJSON, _ := json.Marshal(config)
-
-	_, err = database.Pool.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'rules', $3, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id) 
-		 DO UPDATE SET config = $3, updated_at = NOW()`,
-		dbBotID, msg.Chat.ID, configJSON)
+	err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"rules_text": rulesText})
 	if err != nil {
 		return c.Reply("❌ 保存群规失败: " + err.Error())
 	}
@@ -379,30 +293,7 @@ func (s *Rules) handleForce(c telebot.Context) error {
 
 	value := args[1] == "on"
 
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return c.Reply("❌ Bot 未在系统中注册")
-	}
-
-	msg := c.Message()
-	config := map[string]interface{}{
-		"force_accept": value,
-	}
-	configJSON, _ := json.Marshal(config)
-
-	_, err = database.Pool.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'rules', $3, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = skill_instances.config || $3::jsonb, updated_at = NOW()`,
-		dbBotID, msg.Chat.ID, configJSON)
+	err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"force_accept": value})
 	if err != nil {
 		return c.Reply("❌ 更新失败")
 	}
@@ -422,30 +313,7 @@ func (s *Rules) handleTimeout(c telebot.Context) error {
 		return c.Reply("超时时间范围为 1-60 分钟")
 	}
 
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return c.Reply("❌ Bot 未在系统中注册")
-	}
-
-	msg := c.Message()
-	config := map[string]interface{}{
-		"accept_timeout": timeout,
-	}
-	configJSON, _ := json.Marshal(config)
-
-	_, err = database.Pool.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'rules', $3, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = skill_instances.config || $3::jsonb, updated_at = NOW()`,
-		dbBotID, msg.Chat.ID, configJSON)
+	err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"accept_timeout": timeout})
 	if err != nil {
 		return c.Reply("❌ 更新失败")
 	}

@@ -51,9 +51,11 @@ func StartScheduler(botID string, bot *telebot.Bot, db *pgxpool.Pool, rdb *redis
 		if !ruleengine.AcquireLock(context.Background(), rdb, "sched_tick_lock:"+botID, 14*time.Second) {
 			return // 本轮已由其它实例执行
 		}
+		recoverJoinDeadlines(SkillContext{BotID: botID, Bot: bot, Redis: rdb, LiveConfig: config, Logger: schedLogger})
 		(&ScheduledMessages{}).TickSendDue(botID, db, rdb, bot, schedLogger, config)
 		(&Reminder{}).TickSendDue(botID, db, rdb, bot, schedLogger, config)
 		(&RSSFeed{}).TickCheck(botID, db, rdb, bot, schedLogger, config)
+		(&Lottery{}).tick(botID, db, rdb, bot, config)
 		(&MemberCountRefresher{}).TickRefresh(botID, db, rdb, bot, schedLogger)
 		ruleengine.TickScheduledRules(context.Background(), db, rdb, bot, botID, schedLogger)
 	}

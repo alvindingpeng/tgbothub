@@ -824,44 +824,30 @@ func newMuteMember(user *telebot.User, duration int, now time.Time) *telebot.Cha
 	}
 }
 
-type warningRecord struct {
-	Count      int      `json:"count"`
-	LastWarned string   `json:"last_warned"`
-	Reasons    []string `json:"reasons"`
-}
+// Both Studio and the warning skill update the same member record.
+var changeWarning = redis.NewScript(`local raw=redis.call('HGET',KEYS[1],ARGV[1])
+local r=raw and cjson.decode(raw) or {count=0}
+if not r.reasons or r.reasons==cjson.null then r.reasons={} end
+if ARGV[2]=='1' then
+    if r.count<=1 then redis.call('HDEL',KEYS[1],ARGV[1]); return 0 end
+    r.count=r.count-1
+    if #r.reasons>0 then table.remove(r.reasons) end
+else
+    r.count=r.count+1
+    r.last_warned=ARGV[3]
+    if ARGV[4]~='' then table.insert(r.reasons,ARGV[4]) end
+end
+if #r.reasons==0 then r.reasons=nil end
+redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(r))
+if ARGV[2]~='1' then redis.call('EXPIRE',KEYS[1],ARGV[5]) end
+return r.count`)
 
-func recordRuleWarning(ctx context.Context, rdb *redis.Client, botID string, chatID, userID int64, reason string) (int, error) {
+func ChangeWarning(ctx context.Context, rdb *redis.Client, botID string, chatID, userID int64, reason string, days int, remove bool) (int, error) {
 	if rdb == nil || botID == "" {
 		return 0, fmt.Errorf("warning store unavailable")
 	}
-	key, field := fmt.Sprintf("warns:%s:%d", botID, chatID), strconv.FormatInt(userID, 10)
-	record := warningRecord{Reasons: []string{}}
-	if raw, err := rdb.HGet(ctx, key, field).Result(); err == nil {
-		if err := json.Unmarshal([]byte(raw), &record); err != nil {
-			return 0, fmt.Errorf("decode warning record: %w", err)
-		}
-	} else if err != redis.Nil {
-		return 0, fmt.Errorf("load warning record: %w", err)
-	}
-	if record.Reasons == nil {
-		record.Reasons = []string{}
-	}
-	record.Count++
-	record.LastWarned = time.Now().UTC().Format(time.RFC3339)
-	if reason != "" {
-		record.Reasons = append(record.Reasons, reason)
-	}
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return 0, err
-	}
-	pipe := rdb.Pipeline()
-	pipe.HSet(ctx, key, field, raw)
-	pipe.Expire(ctx, key, 30*24*time.Hour)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return 0, fmt.Errorf("save warning record: %w", err)
-	}
-	return record.Count, nil
+	key := fmt.Sprintf("warns:%s:%d", botID, chatID)
+	return changeWarning.Run(ctx, rdb, []string{key}, userID, remove, time.Now().UTC().Format(time.RFC3339), reason, days*86400).Int()
 }
 
 func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, botID string) (string, error) {
@@ -918,7 +904,7 @@ func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.
 			return "", fmt.Errorf("warn requires a chat and user")
 		}
 		reason := getStringConfig(action.Config, "reason", "违反群规")
-		count, err := recordRuleWarning(ctx, e.Redis, botID, msg.Chat.ID, msg.Sender.ID, reason)
+		count, err := ChangeWarning(ctx, e.Redis, botID, msg.Chat.ID, msg.Sender.ID, reason, 30, false)
 		if err != nil {
 			return "", err
 		}

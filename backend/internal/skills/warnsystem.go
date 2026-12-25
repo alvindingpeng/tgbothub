@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/telegrambothub/backend/internal/database"
+	"github.com/telegrambothub/backend/internal/ruleengine"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -37,7 +37,7 @@ func (s *WarnSystem) Manifest() SkillManifest {
 				},
 				Hint: "达到最大警告次数后的处罚方式"},
 			{Key: "punish_duration", Label: "处罚时长(秒)", Type: "number", Default: 3600, Min: intPtr(60), Max: intPtr(2592000),
-				Hint: "静音/封禁的持续时间（秒），0 表示永久"},
+				Hint: "静音持续时间（秒）；封禁为永久"},
 			{Key: "warn_expire_days", Label: "警告过期天数", Type: "number", Default: 30, Min: intPtr(1), Max: intPtr(365),
 				Hint: "警告记录在此天数后自动清除"},
 			{Key: "notify_user", Label: "通知被警告用户", Type: "toggle", Default: true,
@@ -91,12 +91,12 @@ func (s *WarnSystem) Commands() []SkillCommand {
 			Usage:    "/warn_list",
 			Examples: []string{"/warn_list"}},
 		{
-			Name:        "warn_limit",
+			Name:        "max_warns",
 			Description: "设置封禁阈值（默认3）",
 			AdminOnly:   true,
 			Handler:     s.handleWarnLimit,
 
-			Usage:    "/warn_limit <次数(1-50)>",
+			Usage:    "/warn_limit <次数(1-10)>",
 			Examples: []string{"/warn_limit 3"}},
 		{
 			Name:        "warn_reset",
@@ -114,17 +114,6 @@ func (s *WarnSystem) Commands() []SkillCommand {
 
 			Usage:    "/warn_status",
 			Examples: []string{"/warn_status"}},
-	}
-}
-
-// ============ 默认配置 ============
-
-func defaultWarnSystemConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"warn_limit":       3,
-		"warn_action":      "ban",
-		"warn_duration":    "1d",
-		"auto_expire_days": 30,
 	}
 }
 
@@ -164,38 +153,8 @@ func (s *WarnSystem) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) e
 
 // addWarn 增加用户警告计数，返回新的计数和是否达到阈值
 func (s *WarnSystem) addWarn(ctx SkillContext, userID int64, reason string) (int, bool, error) {
-	cctx := context.Background()
-	key := warnHashKey(ctx.BotID, ctx.ChatID)
-	field := strconv.FormatInt(userID, 10)
-
-	// 获取当前记录
-	record := s.getWarnRecord(ctx, userID)
-
-	// 增加计数
-	record.Count++
-	record.LastWarned = time.Now().UTC().Format(time.RFC3339)
-	if reason != "" {
-		record.Reasons = append(record.Reasons, reason)
-	}
-
-	// 保存回 Redis
-	data, err := json.Marshal(record)
-	if err != nil {
-		return record.Count, false, err
-	}
-
-	pipe := ctx.Redis.Pipeline()
-	pipe.HSet(cctx, key, field, string(data))
-	// 设置过期时间（auto_expire_days）
-	expireDays := s.getAutoExpireDays(ctx.Config)
-	pipe.Expire(cctx, key, time.Duration(expireDays)*24*time.Hour)
-	_, err = pipe.Exec(cctx)
-	if err != nil {
-		return record.Count, false, err
-	}
-
-	limit := s.getWarnLimit(ctx.Config)
-	return record.Count, record.Count >= limit, nil
+	count, err := ruleengine.ChangeWarning(context.Background(), ctx.Redis, ctx.BotID, ctx.ChatID, userID, reason, s.getAutoExpireDays(ctx.Config), false)
+	return count, err == nil && count >= s.getWarnLimit(ctx.Config), err
 }
 
 // getWarnRecord 获取用户警告记录
@@ -221,29 +180,7 @@ func (s *WarnSystem) getWarnRecord(ctx SkillContext, userID int64) warnRecord {
 
 // removeWarn 减少1次警告，最低0
 func (s *WarnSystem) removeWarn(ctx SkillContext, userID int64) (int, error) {
-	cctx := context.Background()
-	key := warnHashKey(ctx.BotID, ctx.ChatID)
-	field := strconv.FormatInt(userID, 10)
-
-	record := s.getWarnRecord(ctx, userID)
-	if record.Count > 0 {
-		record.Count--
-		if len(record.Reasons) > 0 {
-			record.Reasons = record.Reasons[:len(record.Reasons)-1]
-		}
-	}
-
-	data, err := json.Marshal(record)
-	if err != nil {
-		return record.Count, err
-	}
-
-	err = ctx.Redis.HSet(cctx, key, field, string(data)).Err()
-	if err != nil {
-		return record.Count, err
-	}
-
-	return record.Count, nil
+	return ruleengine.ChangeWarning(context.Background(), ctx.Redis, ctx.BotID, ctx.ChatID, userID, "", 0, true)
 }
 
 // resetWarn 清除用户所有警告
@@ -256,9 +193,9 @@ func (s *WarnSystem) resetWarn(ctx SkillContext, userID int64) error {
 }
 
 // executeWarnAction 执行达到阈值的处罚
-func (s *WarnSystem) executeWarnAction(ctx SkillContext, targetUser *telebot.User, chat *telebot.Chat) {
+func (s *WarnSystem) executeWarnAction(ctx SkillContext, targetUser *telebot.User, chat *telebot.Chat) error {
 	if ctx.Bot == nil || chat == nil || targetUser == nil {
-		return
+		return fmt.Errorf("missing Telegram context")
 	}
 
 	action := s.getWarnAction(ctx.Config)
@@ -266,11 +203,8 @@ func (s *WarnSystem) executeWarnAction(ctx SkillContext, targetUser *telebot.Use
 
 	switch action {
 	case "mute":
-		minutes, _ := parseDuration(durationStr)
-		if minutes <= 0 {
-			minutes = 1440 // 默认1天
-		}
-		restrictUntil := time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+		duration, _ := time.ParseDuration(durationStr)
+		restrictUntil := time.Now().Add(duration).Unix()
 		memberRestrict := &telebot.ChatMember{
 			User: targetUser,
 			Rights: telebot.Rights{
@@ -281,11 +215,15 @@ func (s *WarnSystem) executeWarnAction(ctx SkillContext, targetUser *telebot.Use
 			},
 			RestrictedUntil: restrictUntil,
 		}
-		_ = ctx.Bot.Restrict(chat, memberRestrict)
+		if err := ctx.Bot.Restrict(chat, memberRestrict); err != nil {
+			return err
+		}
 		ctx.Bot.Send(chat, fmt.Sprintf("⛔️ %s 因警告达到阈值已被禁言 %s。", GetUserDisplayName(targetUser), durationStr))
 
 	case "kick":
-		_ = ctx.Bot.Unban(chat, targetUser)
+		if err := ctx.Bot.Unban(chat, targetUser); err != nil {
+			return err
+		}
 		ctx.Bot.Send(chat, fmt.Sprintf("⛔️ %s 因警告达到阈值已被踢出群组。", GetUserDisplayName(targetUser)))
 
 	case "ban":
@@ -293,9 +231,12 @@ func (s *WarnSystem) executeWarnAction(ctx SkillContext, targetUser *telebot.Use
 			User:            targetUser,
 			RestrictedUntil: time.Now().Add(367 * 24 * time.Hour).Unix(),
 		}
-		_ = ctx.Bot.Ban(chat, memberBan)
+		if err := ctx.Bot.Ban(chat, memberBan); err != nil {
+			return err
+		}
 		ctx.Bot.Send(chat, fmt.Sprintf("⛔️ %s 因警告达到阈值已被永久封禁。", GetUserDisplayName(targetUser)))
 	}
+	return nil
 }
 
 // ============ 命令处理器 ============
@@ -336,7 +277,7 @@ func (s *WarnSystem) handleWarnAdd(c telebot.Context) error {
 		reason = strings.Join(args[1:], " ")
 	}
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	count, reached, err := s.addWarn(ctx, targetUser.ID, reason)
 	if err != nil {
@@ -352,17 +293,26 @@ func (s *WarnSystem) handleWarnAdd(c telebot.Context) error {
 		notify = fmt.Sprintf("⚠️ %s 你已被警告（%d/%d）",
 			s.userMention(targetUser), count, limit)
 	}
-	c.Bot().Send(msg.Chat, notify)
+	s.notify(ctx, msg.Chat, targetUser, notify)
 
 	ctx.Logger("warned", "warn-system", fmt.Sprintf("%s 被警告（%d/%d），原因：%s", GetUserDisplayName(targetUser), count, limit, reason))
 
 	// 达到阈值 → 执行处罚
 	if reached {
-		s.executeWarnAction(ctx, targetUser, msg.Chat)
+		if err := s.executeWarnAction(ctx, targetUser, msg.Chat); err != nil {
+			return c.Reply("⚠️ 已记录警告，但处罚失败，请检查机器人权限。")
+		}
 		ctx.Logger("punished", "warn-system", fmt.Sprintf("%s 警告达阈值，执行处罚", GetUserDisplayName(targetUser)))
 	}
 
 	return nil
+}
+
+func (s *WarnSystem) notify(ctx SkillContext, chat *telebot.Chat, user *telebot.User, text string) {
+	_, _ = ctx.Bot.Send(chat, text)
+	if getBoolConfig(ctx.Config, "notify_user", true) {
+		_, _ = ctx.Bot.Send(user, text)
+	}
 }
 
 // handleDWarn 警告 + 删除消息
@@ -401,7 +351,7 @@ func (s *WarnSystem) handleDWarn(c telebot.Context) error {
 		reason = strings.Join(args[1:], " ")
 	}
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	count, reached, err := s.addWarn(ctx, targetUser.ID, reason)
 	if err != nil {
@@ -420,13 +370,15 @@ func (s *WarnSystem) handleDWarn(c telebot.Context) error {
 		notify = fmt.Sprintf("⚠️ %s 你已被警告（%d/%d）\n（原消息已删除）",
 			s.userMention(targetUser), count, limit)
 	}
-	c.Bot().Send(msg.Chat, notify)
+	s.notify(ctx, msg.Chat, targetUser, notify)
 
 	ctx.Logger("dwarned", "warn-system", fmt.Sprintf("%s 被警告+删消息（%d/%d），原因：%s", GetUserDisplayName(targetUser), count, limit, reason))
 
 	// 达到阈值 → 执行处罚
 	if reached {
-		s.executeWarnAction(ctx, targetUser, msg.Chat)
+		if err := s.executeWarnAction(ctx, targetUser, msg.Chat); err != nil {
+			return c.Reply("⚠️ 已记录警告，但处罚失败，请检查机器人权限。")
+		}
 		ctx.Logger("punished", "warn-system", fmt.Sprintf("%s 警告达阈值，执行处罚", GetUserDisplayName(targetUser)))
 	}
 
@@ -469,7 +421,7 @@ func (s *WarnSystem) handleSWarn(c telebot.Context) error {
 		reason = strings.Join(args[1:], " ")
 	}
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	count, reached, err := s.addWarn(ctx, targetUser.ID, reason)
 	if err != nil {
@@ -494,7 +446,9 @@ func (s *WarnSystem) handleSWarn(c telebot.Context) error {
 
 	// 达到阈值 → 执行处罚
 	if reached {
-		s.executeWarnAction(ctx, targetUser, msg.Chat)
+		if err := s.executeWarnAction(ctx, targetUser, msg.Chat); err != nil {
+			return c.Reply("⚠️ 已记录警告，但处罚失败，请检查机器人权限。")
+		}
 		ctx.Logger("punished", "warn-system", fmt.Sprintf("%s 警告达阈值，执行处罚", GetUserDisplayName(targetUser)))
 	}
 
@@ -520,7 +474,7 @@ func (s *WarnSystem) handleWarnRemove(c telebot.Context) error {
 
 	targetUser := msg.ReplyTo.Sender
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	count, err := s.removeWarn(ctx, targetUser.ID)
 	if err != nil {
@@ -539,7 +493,7 @@ func (s *WarnSystem) handleWarnList(c telebot.Context) error {
 		return nil
 	}
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	var targetUser *telebot.User
 	if msg.ReplyTo != nil && msg.ReplyTo.Sender != nil {
@@ -600,11 +554,11 @@ func (s *WarnSystem) handleWarnLimit(c telebot.Context) error {
 	}
 
 	n, err := strconv.Atoi(args[1])
-	if err != nil || n < 1 || n > 50 {
-		return c.Reply("请输入 1-50 之间的有效数字。")
+	if err != nil || n < 1 || n > 10 {
+		return c.Reply("请输入 1-10 之间的有效数字。")
 	}
 
-	if err := s.updateConfig(c, "warn_limit", n); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"max_warns": n}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -630,7 +584,7 @@ func (s *WarnSystem) handleWarnReset(c telebot.Context) error {
 
 	targetUser := msg.ReplyTo.Sender
 
-	ctx := s.buildContext(c)
+	ctx := getSkillCtx(c)
 
 	if err := s.resetWarn(ctx, targetUser.ID); err != nil {
 		return c.Reply("⚠️ 操作失败，请稍后重试。")
@@ -643,7 +597,7 @@ func (s *WarnSystem) handleWarnReset(c telebot.Context) error {
 
 // handleWarnStatus 查看警告配置
 func (s *WarnSystem) handleWarnStatus(c telebot.Context) error {
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 
 	limit := s.getWarnLimit(config)
 	action := s.getWarnAction(config)
@@ -674,34 +628,31 @@ func (s *WarnSystem) handleWarnStatus(c telebot.Context) error {
 // ============ 配置辅助 ============
 
 func (s *WarnSystem) getWarnLimit(config map[string]interface{}) int {
-	if v, ok := config["warn_limit"].(float64); ok && v > 0 {
+	if v, ok := config["max_warns"].(float64); ok && v > 0 {
 		return int(v)
 	}
-	if v, ok := config["warn_limit"].(int); ok && v > 0 {
+	if v, ok := config["max_warns"].(int); ok && v > 0 {
 		return v
 	}
 	return 3
 }
 
 func (s *WarnSystem) getWarnAction(config map[string]interface{}) string {
-	if v, ok := config["warn_action"].(string); ok && (v == "mute" || v == "kick" || v == "ban") {
+	if v, ok := config["punish_action"].(string); ok && (v == "mute" || v == "kick" || v == "ban") {
 		return v
 	}
-	return "ban"
+	return "mute"
 }
 
 func (s *WarnSystem) getWarnDuration(config map[string]interface{}) string {
-	if v, ok := config["warn_duration"].(string); ok && v != "" {
-		return v
-	}
-	return "1d"
+	return (time.Duration(getIntConfig(config, "punish_duration", 3600)) * time.Second).String()
 }
 
 func (s *WarnSystem) getAutoExpireDays(config map[string]interface{}) int {
-	if v, ok := config["auto_expire_days"].(float64); ok && v > 0 {
+	if v, ok := config["warn_expire_days"].(float64); ok && v > 0 {
 		return int(v)
 	}
-	if v, ok := config["auto_expire_days"].(int); ok && v > 0 {
+	if v, ok := config["warn_expire_days"].(int); ok && v > 0 {
 		return v
 	}
 	return 30
@@ -713,85 +664,4 @@ func (s *WarnSystem) userMention(user *telebot.User) string {
 		return "@" + user.Username
 	}
 	return GetUserDisplayName(user)
-}
-
-// buildContext 从 telebot.Context 构建 SkillContext
-func (s *WarnSystem) buildContext(c telebot.Context) SkillContext {
-	botID, chatID := s.getBotAndChatID(c)
-	config := s.loadConfigFromDB(c)
-
-	return SkillContext{
-		BotID:  botID,
-		ChatID: chatID,
-		Config: config,
-		Bot:    c.Bot(),
-		DB:     database.Pool,
-		Redis:  database.Redis,
-		Logger: func(action, skill, detail string) {},
-	}
-}
-
-// ============ 数据库配置辅助 ============
-
-func (s *WarnSystem) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'warn-system'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *WarnSystem) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := defaultWarnSystemConfig()
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'warn-system'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *WarnSystem) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }

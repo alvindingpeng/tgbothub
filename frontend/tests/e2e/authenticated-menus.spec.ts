@@ -56,6 +56,68 @@ const impactMenu = {
 
 test.beforeEach(async ({ page }) => mockAuthenticatedAPI(page));
 
+test('skill dry run excludes credentials and invalidates stale results', async ({page}) => {
+  await page.route('**/api/skills', r => r.fulfill({json:[{id:'ai-assistant',name:'问答样例',name_en:'AI fixture',category:'content',tier:'free',enabled:true,commands_meta:[],secret_fields:['api_key'],config_schema:[{key:'api_key',label:'API Key',type:'text',default:''}]}]}));
+  await page.route('**/chats/-123/skills', r => r.fulfill({json:[]}));
+  await page.route('**/skills/ai-assistant/**', async r => {
+    expect(r.request().url()).toMatch(/simulate$/);
+    expect(r.request().postDataJSON()).toEqual({config:{},text:'/ai hello'});
+    await r.fulfill({json:{outputs:['hello']}});
+  });
+  await page.goto('/CN/skills/config/e2e-bot/-123');
+  await page.getByText(/问答样例|AI fixture/).first().click();
+  await page.locator('input[type=password]').fill('test-only');
+  const field = page.getByRole('textbox',{name:/测试消息|Test message/});
+  await field.fill('/ai hello');
+  await page.getByRole('button',{name:/^试运行$|^Run preview$/}).click();
+  const match = page.getByRole('status').filter({hasText:'hello'});
+  await expect(match).toBeVisible();
+  await field.fill('/ai changed');
+  await expect(match).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('load prior skill config and preview a team batch before applying', async ({page}) => {
+  await page.route('**/api/skills', r => r.fulfill({json:[{id:'checkin',name:'积分样例',name_en:'Points fixture',category:'engagement',tier:'free',enabled:true,commands_meta:[],config_schema:[{key:'rank_size',label:'排名',type:'number',default:10}]}]}));
+  await page.route('**/bots/e2e-bot/chats', r => r.fulfill({json:[{id:-123,title:'Here'},{id:-124,title:'Target'}]}));
+  await page.route('**/chats/-123/skills', r => r.fulfill({json:[{skill_id:'checkin',enabled:true,config:{rank_size:11}}]}));
+  await page.route('**/checkin/versions', r => r.fulfill({json:[{id:'1',name:'',schema_version:1,created_at:'2026-01-01',config:{rank_size:8}}]}));
+  let applied = 0;
+  await page.route('**/checkin/batch', async r => {
+    const body = r.request().postDataJSON();
+    expect(body.chat_ids).toEqual([-124]);
+    expect(body.config.rank_size).toBe(8);
+    if (body.revisions) applied++;
+    await r.fulfill({json:body.revisions ? {updated:1} : {revisions:{'-124':'new'},changes:{'-124':['rank_size']}}});
+  });
+  await page.goto('/CN/skills/config/e2e-bot/-123');
+  await page.getByText(/积分样例|Points fixture/).first().click();
+  await page.locator('summary').filter({hasText:/版本、模板|Versions, templates/}).click();
+  await page.getByRole('button',{name:/^载入$|^Load$/}).click();
+  await expect(page.getByRole('spinbutton')).toHaveValue('8');
+  await page.getByRole('checkbox',{name:/Target/}).check();
+  await page.getByRole('button',{name:/预览批量|Preview bulk/}).click();
+  await expect(page.getByText(/-124: 排名/)).toBeVisible();
+  expect(applied).toBe(0);
+  await page.getByRole('button',{name:/确认批量|Confirm bulk/}).click();
+  await expect(page.getByText(/已更新群组数|Updated chats/)).toBeVisible();
+  expect(applied).toBe(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('missing Telegram rights block activation before mutation', async ({ page }) => {
+  let writes = 0;
+  await page.route('**/api/skills', r => r.fulfill({json:[{id:'captcha',name:'验证',name_en:'Captcha',category:'moderation',tier:'free',enabled:true,commands_meta:[],config_schema:[]}]}));
+  await page.route('**/chats/-123/skills', r => r.fulfill({json:[]}));
+  await page.route('**/skills/captcha/impact', r => r.fulfill({json:{commands:[],tasks:0,preflight:{permissions:['can_restrict_members'],missing:['can_restrict_members']}}}));
+  await page.route('**/skills/captcha/toggle', r => { writes++; return r.abort(); });
+  await page.goto('/CN/skills/config/e2e-bot/-123');
+  await page.getByRole('switch', {name:/验证|Captcha/}).click();
+  await expect(page.getByRole('alert').filter({hasText:/限制成员|Restrict members/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/确认启用|Enable skill/})).toBeDisabled();
+  expect(writes).toBe(0);
+});
+
 test('skill impact must be confirmed before pausing a skill', async ({ page }) => {
   let writes = 0;
   const instance = { skill_id: 'checkin', enabled: true, config: {} };

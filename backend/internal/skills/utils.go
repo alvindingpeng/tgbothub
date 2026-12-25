@@ -59,15 +59,9 @@ func FormatTimeAgo(d time.Duration) string {
 	return fmt.Sprintf("%d天前", int(d.Hours()/24))
 }
 
-// logMessage 记录消息日志到数据库
-func LogMessage(botID string, chatID int64, userID int64, username string, text string, action string, skillID string) {
-	if len(text) > 500 {
-		text = text[:500] + "..."
-	}
-	database.Pool.Exec(context.Background(),
-		`INSERT INTO message_logs (bot_id, chat_id, user_id, username, text, action, skill)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		botID, chatID, userID, username, text, action, skillID)
+// Activity counts and alerts do not need message contents or sender identity.
+func LogMessage(botID string, chatID int64, action, skillID string) {
+	_, _ = database.Pool.Exec(context.Background(), "INSERT INTO message_logs(bot_id,chat_id,username,text,action,skill) VALUES($1,$2,'','',$3,$4)", botID, chatID, action, skillID)
 }
 
 // ============ 群组成员数 ============

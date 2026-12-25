@@ -11,12 +11,9 @@ package skills
 // 以避免冲突。
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -42,7 +39,8 @@ func (s *CustomCommands) Manifest() SkillManifest {
 		ConfigSchema: []ConfigField{
 			{Key: "max_commands", Label: "最大命令数", Type: "number", Default: 20,
 				Min: intPtr(1), Max: intPtr(50), Hint: "每个群组最多可创建的自定义命令数量"},
-			{Key: "commands", Label: "命令列表", Type: "array", Default: []interface{}{},
+			{Key: "commands", Label: "命令列表", Type: "array", Default: []any{}, Items: []ConfigField{
+				{Key: "name", Label: "命令", Type: "text", Required: true}, {Key: "response", Label: "回复", Type: "textarea", Required: true}, {Key: "created_by", Label: "创建人", Type: "text"}},
 				Hint: "自定义命令列表（由系统自动管理）"},
 		},
 	}
@@ -71,59 +69,36 @@ func (s *CustomCommands) HandleMessage(ctx SkillContext, msg *telebot.Message) e
 		return nil
 	}
 
-	// 只处理以 / 开头的消息
-	if !strings.HasPrefix(msg.Text, "/") {
-		return nil
-	}
-
-	// 提取命令名（去掉 / 前缀，取空格前或整段）
-	cmdName := msg.Text[1:]
-	if idx := strings.IndexAny(cmdName, " \n"); idx > 0 {
-		cmdName = cmdName[:idx]
-	}
-	// 去掉 @botusername 后缀
-	if atIdx := strings.Index(cmdName, "@"); atIdx > 0 {
-		cmdName = cmdName[:atIdx]
-	}
-	if cmdName == "" {
-		return nil
-	}
-
-	// 跳过系统保留命令
-	if reservedCommands[cmdName] {
-		return nil
-	}
-
-	// 跳过已注册的系统命令前缀（如 antispam_, poll_, sched_ 等）
-	// 检查是否有下划线，如果有，检查前缀是否为已知技能命令前缀
-	// 这里通过检查 reservedCommands 和 cmd_add/cmd_remove/cmd_list 自身来避免循环
-	if cmdName == "cmd_add" || cmdName == "cmd_remove" || cmdName == "cmd_list" {
-		return nil
-	}
-
-	// 加载自定义命令列表
-	commands := s.loadCommands(ctx)
-	if len(commands) == 0 {
-		return nil
-	}
-
-	// 匹配自定义命令
-	for _, cmd := range commands {
-		if cmd.Name == cmdName {
-			// 发送预设回复（富文本模式开启时按结构化富媒体发送，否则纯文本）
-			if CommandRichTextEnabled(ctx.DB, "custom-commands", "cmd_add") {
-				_ = SendRichMedia(ctx, msg.Chat, cmd.Response, nil)
-			} else {
-				_, _ = ctx.Bot.Send(msg.Chat, cmd.Response)
-			}
-
-			if ctx.Logger != nil {
-				ctx.Logger("triggered", "custom-commands", fmt.Sprintf("自定义命令 /%s 被触发", cmdName))
-			}
-			break
+	if cmd := s.match(ctx.Config, msg.Text); cmd != nil {
+		var err error
+		if CommandRichTextEnabled(ctx.DB, "custom-commands", "cmd_add") {
+			err = SendRichMedia(ctx, msg.Chat, cmd.Response, nil)
+		} else {
+			_, err = ctx.Bot.Send(msg.Chat, cmd.Response)
+		}
+		if err != nil {
+			return err
+		}
+		if ctx.Logger != nil {
+			ctx.Logger("triggered", "custom-commands", fmt.Sprintf("自定义命令 /%s 被触发", cmd.Name))
 		}
 	}
+	return nil
+}
 
+func (s *CustomCommands) match(cfg map[string]any, text string) *CustomCommand {
+	if !strings.HasPrefix(text, "/") {
+		return nil
+	}
+	name, _, _ := strings.Cut(strings.Fields(text)[0][1:], "@")
+	if name == "" || reservedCommands[name] || name == "cmd_add" || name == "cmd_remove" || name == "cmd_list" {
+		return nil
+	}
+	for _, cmd := range s.loadCommands(SkillContext{Config: cfg}) {
+		if cmd.Name == name {
+			return &cmd
+		}
+	}
 	return nil
 }
 
@@ -361,57 +336,7 @@ func (s *CustomCommands) loadCommands(ctx SkillContext) []CustomCommand {
 
 // saveCommands 将自定义命令列表保存到 skill config
 func (s *CustomCommands) saveCommands(ctx SkillContext, commands []CustomCommand) error {
-	botID, chatID := ctx.BotID, ctx.ChatID
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	// 读取当前完整配置
-	config := s.loadConfigFromDB(botID, chatID)
-
-	// 更新 commands 字段
-	// 转换为 []interface{} 以保持与 JSON 反序列化一致
-	cmdList := make([]interface{}, len(commands))
-	for i, cmd := range commands {
-		cmdList[i] = map[string]interface{}{
-			"name":       cmd.Name,
-			"response":   cmd.Response,
-			"created_by": cmd.CreatedBy,
-		}
-	}
-	config["commands"] = cmdList
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`INSERT INTO skill_instances (bot_id, chat_id, skill_id, config, enabled)
-		 VALUES ($1, $2, 'custom-commands', $3, true)
-		 ON CONFLICT (bot_id, chat_id, skill_id)
-		 DO UPDATE SET config = $3, updated_at = NOW()`,
-		botID, chatID, configJSON)
-	return err
-}
-
-// loadConfigFromDB 从数据库加载完整配置
-func (s *CustomCommands) loadConfigFromDB(botID string, chatID int64) map[string]interface{} {
-	config := map[string]interface{}{
-		"max_commands": 20,
-		"commands":     []interface{}{},
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'custom-commands'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
+	return saveCommandConfig(ctx, s, map[string]any{"commands": commands})
 }
 
 // isSystemCommand 检查命令名是否与已注册的系统命令冲突

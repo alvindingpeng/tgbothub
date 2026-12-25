@@ -7,7 +7,8 @@ import AppShell from '@/components/layout/AppShell';
 import { getSkillImpact, type SkillImpact, getSkillInstances, toggleSkill, updateSkillConfig, listSkillDefinitions, getBotChats, listBots, me } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useLocalized } from '@/lib/useLocalized';
-import type { SkillDef, SkillInstance, ConfigField } from '@/lib/types';
+import type { Chat, SkillDef, SkillInstance, ConfigField } from '@/lib/types';
+import SkillVersions from '@/components/skills/SkillVersions';
 import RichContentEditor from '@/components/RichContentEditor';
 import CommerceManager from '@/components/commerce/CommerceManager';
 import {
@@ -94,15 +95,31 @@ function defaultsFromSchema(schema: ConfigField[]): Record<string, unknown> {
 
 function ConfigFieldRenderer({
   field,
+  secret = false,
+  configured = false,
   value,
   onChange,
 }: {
   field: ConfigField;
+  secret?: boolean;
+  configured?: boolean;
   value: unknown;
   onChange: (key: string, val: unknown) => void;
 }) {
   const tr = useTranslations('skillsConfig');
   const L = useLocalized();
+  const label = L(field.label, field.label_en);
+  if (field.type === 'array' && field.items) {
+    const rows: Record<string, unknown>[] = Array.isArray(value) ? value : [];
+    return <fieldset className="min-w-0 space-y-3"><legend>{label}</legend>
+      {rows.map((row, index) => <div key={index} className="space-y-2 rounded-lg border border-border p-3">
+        {field.items?.map(child => <ConfigFieldRenderer key={child.key} field={child} value={row?.[child.key]}
+          onChange={(key, val) => onChange(field.key, rows.map((entry, i) => i === index ? { ...entry, [key]: val } : entry))} />)}
+        <button type="button" className="text-danger text-sm" onClick={() => onChange(field.key, rows.filter((_, i) => index !== i))}>{L('移除此项','Remove item')}</button>
+      </div>)}
+      <button type="button" className="text-sm text-accent" onClick={() => onChange(field.key, [...rows, {}])}>{L('新增一项','Add item')}</button>
+    </fieldset>;
+  }
   if (field.type === 'array') {
     const items = (Array.isArray(value) ? value : []) as string[];
     return (
@@ -129,7 +146,7 @@ function ConfigFieldRenderer({
           ))}
         </div>
         <input
-          type="text"
+          type="text" aria-label={label}
           placeholder={L(field.placeholder, field.placeholder_en) || tr('arrayPlaceholder')}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -155,7 +172,7 @@ function ConfigFieldRenderer({
           {(field.hint || field.hint_en) && <p className="text-[11px] text-text-muted mt-0.5">{L(field.hint, field.hint_en)}</p>}
         </div>
         <button
-          onClick={() => onChange(field.key, !value)}
+          role="switch" aria-label={label} aria-checked={!!value} onClick={() => onChange(field.key, !value)}
           className={cn(
             'relative w-10 h-[22px] rounded-[11px] transition-colors cursor-pointer',
             value ? 'bg-success' : 'bg-border-light',
@@ -177,11 +194,11 @@ function ConfigFieldRenderer({
       <div className="space-y-1.5">
         <label className="text-sm font-medium">{L(field.label, field.label_en)}</label>
         <input
-          type={field.key === 'api_key' ? 'password' : 'text'}
-          autoComplete={field.key === 'api_key' ? 'new-password' : undefined}
+          aria-label={label} type={secret ? 'password' : 'text'}
+          autoComplete={secret ? 'new-password' : undefined}
           value={(value ?? '') as string}
           onChange={(e) => onChange(field.key, e.target.value)}
-          placeholder={L(field.placeholder, field.placeholder_en)}
+          placeholder={configured ? L('已配置，留空保留原值','Configured, leave blank to keep') : L(field.placeholder, field.placeholder_en)}
           className="w-full px-3 py-2 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
         />
         {(field.hint || field.hint_en) && <p className="text-[11px] text-text-muted">{L(field.hint, field.hint_en)}</p>}
@@ -193,7 +210,7 @@ function ConfigFieldRenderer({
     return (
       <div className="space-y-1.5">
         <label className="text-sm font-medium">{L(field.label, field.label_en)}</label>
-        <textarea
+        <textarea aria-label={label}
           value={(value ?? '') as string}
           onChange={(e) => onChange(field.key, e.target.value)}
           placeholder={L(field.placeholder, field.placeholder_en)}
@@ -210,7 +227,7 @@ function ConfigFieldRenderer({
       <div className="space-y-1.5">
         <label className="text-sm font-medium">{L(field.label, field.label_en)}</label>
         <input
-          type="number"
+          type="number" aria-label={label} step={field.key === 'temperature' ? 0.1 : 1}
           value={value !== undefined ? Number(value) : (field.default as number)}
           onChange={(e) => onChange(field.key, Number(e.target.value))}
           min={field.min}
@@ -226,11 +243,12 @@ function ConfigFieldRenderer({
     return (
       <div className="space-y-1.5">
         <label className="text-sm font-medium">{L(field.label, field.label_en)}</label>
-        <select
+        <select aria-label={label}
           value={(value ?? field.default) as string}
           onChange={(e) => onChange(field.key, e.target.value)}
           className="w-full px-3 py-2 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
         >
+          {field.default == null && <option value="">{L('使用默认值','Default')}</option>}
           {field.options?.map((opt) => (
             <option key={opt.value} value={opt.value}>{L(opt.label, opt.label_en)}</option>
           ))}
@@ -268,6 +286,7 @@ export default function SkillConfigPage() {
   const chatId = params.chatId as string;
 
   const [defs, setDefs] = useState<SkillDef[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
   const [instances, setInstances] = useState<SkillInstance[]>([]);
   const [chatName, setChatName] = useState('');
   const [botName, setBotName] = useState('');
@@ -278,11 +297,25 @@ export default function SkillConfigPage() {
   const [impact, setImpact] = useState<(SkillImpact & {id: string}) | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const requirement = (key: string) => ({
+    can_delete_messages: L('删除消息', 'Delete messages'),
+    can_restrict_members: L('限制成员', 'Restrict members'),
+    'skill:warn-system': L('请先启用警告系统', 'Enable the warning system first'),
+    'credential:api_key': L('请先填写 API 密钥', 'Enter an API key first'),
+    telegram_unavailable: L('无法核验 Telegram 权限，请稍后重试', 'Cannot verify Telegram permissions. Try again later.'),
+  }[key] || key);
+
   const previewToggle = async (id: string) => {
     setBusy(true);
     setImpact(null);
     try {
-      setImpact({ ...await getSkillImpact(botId, chatId, id), id });
+      const existing = instances.some(i => i.skill_id === id);
+      const config = existing ? undefined : { ...localConfigs[id] };
+      // Only presence is needed for preview. Send credentials on explicit save only.
+      if (config) for (const key of defs.find(d => d.id === id)?.secret_fields || []) {
+        config[key] = String(config[key] || '').trim() ? 'configured' : '';
+      }
+      setImpact({ ...await getSkillImpact(botId, chatId, id, config), id });
     } catch {
       // The API interceptor reports the failure. Do not toggle without a preview.
     } finally {
@@ -308,6 +341,7 @@ export default function SkillConfigPage() {
         if (meUser?.plan) setUserPlan(meUser.plan);
         if (meUser?.role === 'admin') setIsAdmin(true);
         setDefs(defsData || []);
+        setChats(chatsData || []);
         setInstances(instData || []);
         const bot = botsData.find((b: { id: string; first_name: string }) => b.id === botId);
         setBotName(bot?.first_name || '');
@@ -343,7 +377,7 @@ export default function SkillConfigPage() {
     let saved: SkillInstance;
     setBusy(true);
     try {
-      saved = await toggleSkill(botId, chatId, skillId, newEnabled, newEnabled ? config : undefined);
+      saved = await toggleSkill(botId, chatId, skillId, newEnabled, newEnabled && !instances.some(i => i.skill_id === skillId) ? config : undefined);
       setImpact(null);
       window.dispatchEvent(new Event('tbh:skills'));
     } catch {
@@ -358,17 +392,12 @@ export default function SkillConfigPage() {
       }
       return [...prev, saved];
     });
-    if (newEnabled) {
-      setLocalConfigs((prev) => ({
-        ...prev,
-        [skillId]: prev[skillId] || defaultsFromSchema(
-          defs.find((d) => d.id === skillId)?.config_schema || []
-        ),
-      }));
-    }
+    const fields = defs.find(d => d.id === skillId)?.config_schema || [];
+    setLocalConfigs(prev => ({ ...prev, [skillId]: { ...defaultsFromSchema(fields), ...saved.config } }));
   };
 
   const handleConfigChange = (skillId: string, key: string, value: unknown) => {
+    setImpact(null);
     setLocalConfigs((prev) => ({
       ...prev,
       [skillId]: { ...prev[skillId], [key]: value },
@@ -378,17 +407,18 @@ export default function SkillConfigPage() {
   const handleSaveConfig = async (skillId: string) => {
     const config = localConfigs[skillId];
     setSaving(skillId);
+    let response;
     try {
-      await updateSkillConfig(botId, chatId, skillId, config);
+      response = await updateSkillConfig(botId, chatId, skillId, config);
     } catch {
       return;
     } finally {
       setSaving(null);
     }
     const savedConfig = { ...config };
-    delete savedConfig.api_key;
+    for (const key of defs.find(d => d.id === skillId)?.secret_fields || []) delete savedConfig[key];
     setLocalConfigs((prev) => ({ ...prev, [skillId]: savedConfig }));
-    setInstances((prev) => prev.map((i) => i.skill_id === skillId ? { ...i, config: savedConfig } : i));
+    setInstances((prev) => prev.map((i) => i.skill_id === skillId ? { ...i, config: savedConfig, has_secret: response.has_secret } : i));
   };
 
   const userPlanLabel = (p: string) =>
@@ -506,9 +536,11 @@ export default function SkillConfigPage() {
                     <p>{L('草稿按钮', 'Draft buttons')} · {impact.draft?.join(' · ') || '—'}</p>
                     <p>{L('已发布按钮', 'Published buttons')} · {impact.published?.join(' · ') || '—'}</p>
                     <p>{L('已开启的命令实例', 'Active command instances')} · {impact.tasks}</p>
+                    {!!impact.preflight?.permissions?.length && <p>{L('所需 Telegram 权限', 'Telegram permissions')} · {impact.preflight.permissions.map(requirement).join(' · ')}</p>}
+                    {!!impact.preflight?.missing.length && <p role="alert" className="font-semibold">{L('未满足的启用条件', 'Missing requirements')} · {impact.preflight.missing.map(requirement).join(' · ')}</p>}
                     <p className="text-text-secondary">{L('保留配置和菜单布局。已发布的 Telegram 命令将在后台同步。', 'Settings and layout are kept. Published Telegram commands sync in the background.')}</p>
                     <div className="flex flex-wrap gap-3">
-                      <button disabled={busy} className="rounded-lg bg-accent text-white px-4 py-2" onClick={() => void handleToggle(def.id, isEnabled)}>
+                      <button disabled={busy || (!isEnabled && !!impact.preflight?.missing.length)} className="rounded-lg bg-accent text-white px-4 py-2" onClick={() => void handleToggle(def.id, isEnabled)}>
                         {isEnabled ? L('确认暂停', 'Pause skill') : L('确认启用', 'Enable skill')}
                       </button>
                       <button disabled={busy} onClick={() => setImpact(null)}>{L('取消', 'Cancel')}</button>
@@ -524,6 +556,8 @@ export default function SkillConfigPage() {
                           <ConfigFieldRenderer
                             key={field.key}
                             field={field}
+                            secret={def.secret_fields?.includes(field.key)}
+                            configured={!!instance?.has_secret?.[field.key]}
                             value={localCfg[field.key]}
                             onChange={(key, val) => handleConfigChange(def.id, key, val)}
                           />
@@ -538,15 +572,19 @@ export default function SkillConfigPage() {
                     {schema.length > 0 && (
                       <div className="mt-4">
                         <button
-                          onClick={() => handleSaveConfig(def.id)}
+                          onClick={() => instance ? handleSaveConfig(def.id) : previewToggle(def.id)}
                           disabled={saving === def.id}
                           className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:opacity-50"
                         >
-                          {saving === def.id ? tr('saving') : tr('saveConfig')}
+                          {saving === def.id ? tr('saving') : instance ? tr('saveConfig') : L('预览并启用', 'Preview and enable')}
                         </button>
                       </div>
                     )}
 
+                    {schema.length > 0 && <SkillVersions botId={botId} chatId={chatId} skill={def} config={localCfg} chats={chats} load={value => {
+                      setImpact(null);
+                      setLocalConfigs(prev => ({...prev, [def.id]: {...defaultsFromSchema(schema), ...value}}));
+                    }} />}
                     {commands.length > 0 && (
                       <div className="mt-4 pt-4 border-t border-border">
                         <h4 className="text-sm font-semibold mb-2">{tr('availableCommands')}</h4>

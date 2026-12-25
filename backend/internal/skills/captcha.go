@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/telegrambothub/backend/internal/database"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -24,12 +23,13 @@ func (s *Captcha) Manifest() SkillManifest {
 	return SkillManifest{
 		ID:          "captcha",
 		Name:        "入群验证",
-		Description: "4种验证模式 · 按钮/算术/文字 · 超时自动踢出",
+		Description: "3种验证模式 · 按钮/算术/文字 · 超时自动踢出",
 		Category:    "moderation",
 		Icon:        "shield-check",
 		Tier:        "free",
 		Version:     "1.0.0",
 		ConfigSchema: []ConfigField{
+			{Key: "fail_action", Label: "失败处理", Type: "select", Default: "kick", Options: []ConfigOption{{Label: "踢出", Value: "kick"}, {Label: "封禁", Value: "ban"}}},
 			{Key: "mode", Label: "验证模式", Type: "select", Default: "button",
 				Options: []ConfigOption{
 					{Label: "按钮验证", Value: "button"},
@@ -38,7 +38,7 @@ func (s *Captcha) Manifest() SkillManifest {
 				},
 				Hint: "button=点击按钮即可, math=回答算术题, text=输入验证码"},
 			{Key: "timeout", Label: "验证超时(秒)", Type: "number", Default: 120, Min: intPtr(30), Max: intPtr(600), Hint: "超时未验证自动踢出"},
-			{Key: "max_retries", Label: "最大重试次数", Type: "number", Default: 3, Min: intPtr(1), Max: intPtr(10), Hint: "验证失败后允许重试的次数"},
+			{Key: "max_retries", Label: "最大重试次数", Type: "number", Default: 3, Min: intPtr(0), Max: intPtr(10), Hint: "验证失败后允许重试的次数"},
 			{Key: "welcome_after", Label: "验证后发送欢迎语", Type: "toggle", Default: true, Hint: "通过验证后自动发送欢迎消息"},
 		},
 	}
@@ -58,11 +58,11 @@ func (s *Captcha) Commands() []SkillCommand {
 			Examples: []string{"/captcha_mode button"}},
 		{
 			Name:        "captcha_timeout",
-			Description: "超时时间秒（默认300）",
+			Description: "超时时间秒（默认120）",
 			AdminOnly:   true,
 			Handler:     s.handleCaptchaTimeout,
 
-			Usage:    "/captcha_timeout <秒数(10-3600)>",
+			Usage:    "/captcha_timeout <秒数(30-600)>",
 			Examples: []string{"/captcha_timeout 300"}},
 		{
 			Name:        "captcha_fail_action",
@@ -99,27 +99,15 @@ func (s *Captcha) Commands() []SkillCommand {
 	}
 }
 
-// ============ 默认配置 ============
-
-func defaultCaptchaConfig() map[string]interface{} {
-	return map[string]interface{}{
-		"mode":               "button",
-		"timeout_seconds":    300,
-		"fail_action":        "kick",
-		"max_retries":        2,
-		"welcome_after_pass": true,
-	}
-}
-
 // ============ Redis 会话类型 ============
 
 type captchaSession struct {
-	Mode                string `json:"mode"`
-	Answer              string `json:"answer"`
-	Attempts            int    `json:"attempts"`
-	MessageID           int    `json:"message_id"`
-	TimerKey            string `json:"timer_key"`
-	WelcomeSkillEnabled bool   `json:"welcome_skill_enabled"`
+	Mode      string `json:"mode"`
+	Answer    string `json:"answer"`
+	Attempts  int    `json:"attempts"`
+	MessageID int    `json:"message_id"`
+
+	WelcomeSkillEnabled bool `json:"welcome_skill_enabled"`
 }
 
 func captchaKey(botID string, chatID int64, userID int64) string {
@@ -127,6 +115,31 @@ func captchaKey(botID string, chatID int64, userID int64) string {
 }
 
 // ============ 事件处理 ============
+
+// PendingCaptcha gates commands, buttons and text before other skills can act.
+func PendingCaptcha(db *redis.Client, botID string, update telebot.Update) (bool, error) {
+	msg := update.Message
+	var user *telebot.User
+	if cb := update.Callback; cb != nil {
+		if IsCaptchaCallback(cb.Data) || strings.HasPrefix(cb.Data, "rules_accept:") {
+			return false, nil
+		}
+		msg, user = cb.Message, cb.Sender
+	} else if msg != nil {
+		if msg.UserJoined != nil || len(msg.UsersJoined) > 0 || msg.UserLeft != nil || msg.MigrateFrom != 0 || msg.MigrateTo != 0 {
+			return false, nil
+		}
+		user = msg.Sender
+	}
+	if msg == nil || msg.Chat == nil || user == nil || msg.Chat.ID >= 0 {
+		return false, nil
+	}
+	if db == nil {
+		return false, fmt.Errorf("captcha store unavailable")
+	}
+	n, err := db.Exists(context.Background(), captchaKey(botID, msg.Chat.ID, user.ID)).Result()
+	return n > 0, err
+}
 
 // HandleMessage 检查未验证用户的消息，删除并提示
 func (s *Captcha) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
@@ -164,33 +177,45 @@ func (s *Captcha) HandleMessage(ctx SkillContext, msg *telebot.Message) error {
 			return s.passCaptcha(ctx, msg.Chat, msg.Sender, key, session)
 		}
 		// 错误答案，扣除尝试次数
-		session.Attempts--
-		if session.Attempts <= 0 {
+		attempts, err := captchaAttempt(ctx.Redis, key, session.MessageID, false)
+		if err != nil || attempts < 0 {
+			return err
+		}
+		if attempts == 0 {
 			return s.failCaptcha(ctx, msg.Chat, msg.Sender, key, session)
 		}
-		s.saveSession(ctx.Redis, key, session, s.getTimeout(ctx.Config))
+		session.Attempts = attempts
 		remainingMsg, _ := ctx.Bot.Send(msg.Chat,
 			fmt.Sprintf("❌ 验证码错误！你还有 %d 次机会，请重新输入验证码。", session.Attempts))
-		go func() {
-			time.Sleep(5 * time.Second)
-			_ = ctx.Bot.Delete(remainingMsg)
-		}()
+		if remainingMsg != nil {
+			time.AfterFunc(5*time.Second, func() { _ = ctx.Bot.Delete(remainingMsg) })
+		}
 		return nil
 	}
 
 	// button/math 模式：提示点击按钮
 	hintMsg, _ := ctx.Bot.Send(msg.Chat,
 		fmt.Sprintf("请先完成验证再发言，点击上方验证按钮。"))
-	go func() {
-		time.Sleep(5 * time.Second)
-		_ = ctx.Bot.Delete(hintMsg)
-	}()
+	if hintMsg != nil {
+		time.AfterFunc(5*time.Second, func() { _ = ctx.Bot.Delete(hintMsg) })
+	}
 
 	return nil
 }
 
+func IsCaptchaCallback(data string) bool {
+	if data == "captcha_verify" {
+		return true
+	}
+	_, err := strconv.Atoi(data)
+	return err == nil
+}
+
 // HandleCallback 处理验证按钮回调
 func (s *Captcha) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
+	if !IsCaptchaCallback(cb.Data) {
+		return nil
+	}
 	if cb.Sender == nil || cb.Message == nil || cb.Message.Chat == nil {
 		return nil
 	}
@@ -218,31 +243,38 @@ func (s *Captcha) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	}
 
 	var session captchaSession
+	if strings.HasPrefix(string(sessionData), "expired:") {
+		return ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "验证已超时。"})
+	}
 	if err := json.Unmarshal(sessionData, &session); err != nil {
 		return ctx.Bot.Respond(cb, &telebot.CallbackResponse{
 			Text: "验证数据异常，请联系管理员。",
 		})
 	}
 
+	if session.MessageID != cb.Message.ID {
+		return ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "请点击自己的最新验证消息"})
+	}
 	data := cb.Data
-
-	// 判断是否点击了正确选项
-	if session.Mode == "button" {
-		// button模式：data为 "captcha_verify" 表示点击了验证按钮
-		if data == "captcha_verify" {
-			return s.passCaptcha(ctx, chat, cb.Sender, key, session)
+	if session.Mode == "button" && data == "captcha_verify" || session.Mode == "math" && data == session.Answer {
+		if err := s.passCaptcha(ctx, chat, cb.Sender, key, session); err != nil {
+			return err
 		}
-	} else if session.Mode == "math" {
-		// math模式：data为答案数字
-		if data == session.Answer {
-			return s.passCaptcha(ctx, chat, cb.Sender, key, session)
+		return ctx.Bot.Respond(cb, &telebot.CallbackResponse{})
+	}
+	if session.Mode == "math" {
+		attempts, err := captchaAttempt(ctx.Redis, key, session.MessageID, false)
+		if err != nil {
+			return err
 		}
-		// 错误答案
-		session.Attempts--
-		if session.Attempts <= 0 {
+		if attempts < 0 {
+			return ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "验证已结束"})
+		}
+		if attempts == 0 {
+			_ = ctx.Bot.Respond(cb, &telebot.CallbackResponse{Text: "验证失败"})
 			return s.failCaptcha(ctx, chat, cb.Sender, key, session)
 		}
-		s.saveSession(ctx.Redis, key, session, s.getTimeout(ctx.Config))
+		session.Attempts = attempts
 		return ctx.Bot.Respond(cb, &telebot.CallbackResponse{
 			Text: fmt.Sprintf("❌ 答案错误！你还有 %d 次机会。", session.Attempts),
 		})
@@ -274,20 +306,7 @@ func (s *Captcha) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 			continue
 		}
 
-		// 限制用户权限（只读）
-		restrictUntil := time.Now().Add(367 * 24 * time.Hour).Unix()
-		memberRestrict := &telebot.ChatMember{
-			User: &member,
-			Rights: telebot.Rights{
-				CanSendMessages: false,
-				CanSendPolls:    false,
-				CanSendOther:    false,
-				CanAddPreviews:  false,
-			},
-			RestrictedUntil: restrictUntil,
-		}
-		_ = ctx.Bot.Restrict(msg.Chat, memberRestrict)
-
+		// Text verification must allow the new member to send the answer.
 		// 获取配置
 		mode := s.getMode(ctx.Config)
 		timeout := s.getTimeout(ctx.Config)
@@ -365,13 +384,26 @@ func (s *Captcha) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 
 		session.MessageID = sentMsg.ID
 
-		// 保存会话到Redis
-		key := captchaKey(ctx.BotID, ctx.ChatID, member.ID)
-		s.saveSession(ctx.Redis, key, session, timeout)
+		if mode != "text" {
+			// Bound restrictions even if this worker exits before the timer fires.
+			until := time.Now().Add(time.Duration(timeout+60) * time.Second).Unix()
+			if err := ctx.Bot.Restrict(msg.Chat, &telebot.ChatMember{User: &member, RestrictedUntil: until}); err != nil {
+				_ = ctx.Bot.Delete(sentMsg)
+				return err
+			}
+		}
 
-		// 设置超时定时器
-		session.TimerKey = key
-		go s.startTimeout(ctx, msg.Chat, &member, key, session, time.Duration(timeout)*time.Second)
+		delay := time.Duration(timeout) * time.Second
+		d := joinDeadline{Chat: ctx.ChatID, User: member.ID, CaptchaMessage: session.MessageID}
+		if err := s.saveSession(ctx.Redis, ctx.BotID, d, session, timeout); err != nil {
+			_ = ctx.Bot.Delete(sentMsg)
+			return err
+		}
+		time.AfterFunc(delay, func() {
+			if err := d.expire(ctx); err != nil {
+				ctx.Logger("error", "captcha", "处理验证超时失败")
+			}
+		})
 
 		ctx.Logger("challenged", "captcha", fmt.Sprintf("已向 %s 发送验证（模式：%s）", GetUserDisplayName(&member), mode))
 	}
@@ -396,7 +428,10 @@ func (s *Captcha) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) erro
 // ============ 验证通过/失败处理 ============
 
 func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebot.User, key string, session captchaSession) error {
-	// 恢复用户权限
+	claimed, err := captchaAttempt(ctx.Redis, key, session.MessageID, true)
+	if err != nil || claimed != 0 {
+		return err
+	}
 	memberRestore := &telebot.ChatMember{
 		User: user,
 		Rights: telebot.Rights{
@@ -407,10 +442,11 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 		},
 		RestrictedUntil: 0,
 	}
-	_ = ctx.Bot.Restrict(chat, memberRestore)
-
-	// 清理Redis会话
-	ctx.Redis.Del(context.Background(), key)
+	if session.Mode != "text" {
+		if err := ctx.Bot.Restrict(chat, memberRestore); err != nil {
+			return err
+		}
+	}
 
 	// 删除验证消息
 	if session.MessageID > 0 {
@@ -422,7 +458,7 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 
 	// 欢迎消息
 	welcomeAfterPass := true
-	if v, ok := ctx.Config["welcome_after_pass"].(bool); ok {
+	if v, ok := ctx.Config["welcome_after"].(bool); ok {
 		welcomeAfterPass = v
 	}
 	if welcomeAfterPass && !session.WelcomeSkillEnabled {
@@ -434,8 +470,13 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 }
 
 func (s *Captcha) failCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebot.User, key string, session captchaSession) error {
-	// 清理Redis会话
-	ctx.Redis.Del(context.Background(), key)
+	if ctx.LiveConfig != nil {
+		cfg, enabled := ctx.LiveConfig("captcha", ctx.ChatID)
+		if !enabled {
+			return nil
+		}
+		ctx.Config = cfg
+	}
 
 	// 删除验证消息
 	if session.MessageID > 0 {
@@ -451,83 +492,16 @@ func (s *Captcha) failCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 		failAction = v
 	}
 
+	if err := removeUnverified(ctx.Bot, chat, user, failAction == "ban"); err != nil {
+		return err
+	}
 	if failAction == "ban" {
-		memberBan := &telebot.ChatMember{
-			User:            user,
-			RestrictedUntil: time.Now().Add(367 * 24 * time.Hour).Unix(),
-		}
-		_ = ctx.Bot.Ban(chat, memberBan)
 		ctx.Logger("banned", "captcha", fmt.Sprintf("%s 验证失败已封禁", GetUserDisplayName(user)))
 	} else {
-		// kick: 解除限制后立即踢出
-		memberRestore := &telebot.ChatMember{
-			User: user,
-			Rights: telebot.Rights{
-				CanSendMessages: true,
-				CanSendPolls:    true,
-				CanSendOther:    true,
-				CanAddPreviews:  true,
-			},
-			RestrictedUntil: 0,
-		}
-		_ = ctx.Bot.Restrict(chat, memberRestore)
-		_ = ctx.Bot.Unban(chat, user)
 		ctx.Logger("kicked", "captcha", fmt.Sprintf("%s 验证失败已踢出", GetUserDisplayName(user)))
 	}
 
 	return nil
-}
-
-// ============ 超时处理 ============
-
-func (s *Captcha) startTimeout(ctx SkillContext, chat *telebot.Chat, user *telebot.User, key string, session captchaSession, timeout time.Duration) {
-	time.AfterFunc(timeout, func() {
-		// 检查Redis会话是否还存在
-		exists, err := ctx.Redis.Exists(context.Background(), key).Result()
-		if err != nil || exists == 0 {
-			return // 已处理
-		}
-
-		// 清理会话
-		ctx.Redis.Del(context.Background(), key)
-
-		// 删除验证消息
-		if session.MessageID > 0 {
-			_ = ctx.Bot.Delete(&telebot.StoredMessage{
-				ChatID:    chat.ID,
-				MessageID: strconv.Itoa(session.MessageID),
-			})
-		}
-
-		// 执行失败动作
-		failAction := "kick"
-		if v, ok := ctx.Config["fail_action"].(string); ok {
-			failAction = v
-		}
-
-		if failAction == "ban" {
-			memberBan := &telebot.ChatMember{
-				User:            user,
-				RestrictedUntil: time.Now().Add(367 * 24 * time.Hour).Unix(),
-			}
-			_ = ctx.Bot.Ban(chat, memberBan)
-			ctx.Logger("banned", "captcha", fmt.Sprintf("%s 验证超时已封禁", GetUserDisplayName(user)))
-		} else {
-			memberRestore := &telebot.ChatMember{
-				User: user,
-				Rights: telebot.Rights{
-					CanSendMessages: true,
-					CanSendPolls:    true,
-					CanSendOther:    true,
-					CanAddPreviews:  true,
-				},
-				RestrictedUntil: 0,
-			}
-			_ = ctx.Bot.Restrict(chat, memberRestore)
-			_ = ctx.Bot.Unban(chat, user)
-			ctx.Logger("kicked", "captcha", fmt.Sprintf("%s 验证超时已踢出", GetUserDisplayName(user)))
-		}
-	})
 }
 
 // ============ 验证生成辅助 ============
@@ -591,13 +565,13 @@ func (s *Captcha) getMode(config map[string]interface{}) string {
 }
 
 func (s *Captcha) getTimeout(config map[string]interface{}) int {
-	if v, ok := config["timeout_seconds"].(float64); ok && v > 0 {
+	if v, ok := config["timeout"].(float64); ok && v > 0 {
 		return int(v)
 	}
-	if v, ok := config["timeout_seconds"].(int); ok && v > 0 {
+	if v, ok := config["timeout"].(int); ok && v > 0 {
 		return v
 	}
-	return 300
+	return 120
 }
 
 func (s *Captcha) getMaxRetries(config map[string]interface{}) int {
@@ -607,15 +581,31 @@ func (s *Captcha) getMaxRetries(config map[string]interface{}) int {
 	if v, ok := config["max_retries"].(int); ok && v >= 0 {
 		return v
 	}
-	return 2
+	return 3
 }
 
-func (s *Captcha) saveSession(rdb *redis.Client, key string, session captchaSession, ttlSeconds int) {
+// Match the original challenge and consume it atomically. -1 means stale; 0 owns completion.
+var claimCaptcha = redis.NewScript(`local data=redis.call('GET',KEYS[1])
+if not data or string.sub(data,1,1)~='{' then return -1 end
+local s=cjson.decode(data)
+if s.message_id~=tonumber(ARGV[1]) then return -1 end
+if ARGV[2]=='1' or s.attempts<=1 then redis.call('DEL',KEYS[1]);return 0 end
+s.attempts=s.attempts-1
+local ttl=redis.call('PTTL',KEYS[1])
+if ttl<=0 then return -1 end
+redis.call('SET',KEYS[1],cjson.encode(s),'PX',ttl)
+return s.attempts`)
+
+func captchaAttempt(db *redis.Client, key string, id int, finish bool) (int, error) {
+	return claimCaptcha.Run(context.Background(), db, []string{key}, id, finish).Int()
+}
+
+func (s *Captcha) saveSession(rdb *redis.Client, bot string, d joinDeadline, session captchaSession, ttlSeconds int) error {
 	data, err := json.Marshal(session)
 	if err != nil {
-		return
+		return err
 	}
-	rdb.Set(context.Background(), key, data, time.Duration(ttlSeconds)*time.Second)
+	return d.save(rdb, bot, captchaKey(bot, d.Chat, d.User), data, time.Duration(ttlSeconds)*time.Second)
 }
 
 // ============ 命令处理器 ============
@@ -627,7 +617,7 @@ func (s *Captcha) handleCaptchaMode(c telebot.Context) error {
 	}
 
 	mode := args[1]
-	if err := s.updateConfig(c, "mode", mode); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"mode": mode}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -642,15 +632,15 @@ func (s *Captcha) handleCaptchaMode(c telebot.Context) error {
 func (s *Captcha) handleCaptchaTimeout(c telebot.Context) error {
 	args := strings.Fields(c.Message().Text)
 	if len(args) < 2 {
-		return c.Reply("用法: /captcha_timeout <n>\n\nn 为超时秒数（默认300）")
+		return c.Reply("用法: /captcha_timeout <n>\n\nn 为超时秒数（默认120）")
 	}
 
 	n, err := strconv.Atoi(args[1])
-	if err != nil || n < 10 || n > 3600 {
-		return c.Reply("请输入 10-3600 之间的有效秒数。")
+	if err != nil || n < 30 || n > 600 {
+		return c.Reply("请输入 30-600 之间的有效秒数。")
 	}
 
-	if err := s.updateConfig(c, "timeout_seconds", n); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"timeout": n}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -664,7 +654,7 @@ func (s *Captcha) handleCaptchaFailAction(c telebot.Context) error {
 	}
 
 	action := args[1]
-	if err := s.updateConfig(c, "fail_action", action); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"fail_action": action}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -686,7 +676,7 @@ func (s *Captcha) handleCaptchaRetries(c telebot.Context) error {
 		return c.Reply("请输入 0-10 之间的有效数字。")
 	}
 
-	if err := s.updateConfig(c, "max_retries", n); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"max_retries": n}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -700,7 +690,7 @@ func (s *Captcha) handleCaptchaWelcome(c telebot.Context) error {
 	}
 
 	value := args[1] == "on"
-	if err := s.updateConfig(c, "welcome_after_pass", value); err != nil {
+	if err := saveCommandConfig(getSkillCtx(c), s, map[string]any{"welcome_after": value}); err != nil {
 		return c.Reply("更新失败，请稍后重试。")
 	}
 
@@ -712,17 +702,17 @@ func (s *Captcha) handleCaptchaWelcome(c telebot.Context) error {
 }
 
 func (s *Captcha) handleCaptchaStatus(c telebot.Context) error {
-	config := s.loadConfigFromDB(c)
+	config := getSkillCtx(c).Config
 
 	mode := "button"
 	if v, ok := config["mode"].(string); ok {
 		mode = v
 	}
 
-	timeout := 300
-	if v, ok := config["timeout_seconds"].(float64); ok {
+	timeout := 120
+	if v, ok := config["timeout"].(float64); ok {
 		timeout = int(v)
-	} else if v, ok := config["timeout_seconds"].(int); ok {
+	} else if v, ok := config["timeout"].(int); ok {
 		timeout = v
 	}
 
@@ -731,7 +721,7 @@ func (s *Captcha) handleCaptchaStatus(c telebot.Context) error {
 		failAction = v
 	}
 
-	retries := 2
+	retries := 3
 	if v, ok := config["max_retries"].(float64); ok {
 		retries = int(v)
 	} else if v, ok := config["max_retries"].(int); ok {
@@ -739,7 +729,7 @@ func (s *Captcha) handleCaptchaStatus(c telebot.Context) error {
 	}
 
 	welcomeAfterPass := true
-	if v, ok := config["welcome_after_pass"].(bool); ok {
+	if v, ok := config["welcome_after"].(bool); ok {
 		welcomeAfterPass = v
 	}
 
@@ -768,69 +758,4 @@ func (s *Captcha) handleCaptchaStatus(c telebot.Context) error {
 	)
 
 	return c.Reply(status)
-}
-
-// ============ 数据库配置辅助 ============
-
-func (s *Captcha) updateConfig(c telebot.Context, key string, value interface{}) error {
-	config := s.loadConfigFromDB(c)
-	config[key] = value
-
-	configJSON, err := json.Marshal(config)
-	if err != nil {
-		return err
-	}
-
-	botID, chatID := s.getBotAndChatID(c)
-	if botID == "" {
-		return fmt.Errorf("无法获取 botID")
-	}
-
-	_, err = database.Pool.Exec(context.Background(),
-		`UPDATE skill_instances SET config = $1
-		 WHERE bot_id = $2 AND chat_id = $3 AND skill_id = 'captcha'`,
-		configJSON, botID, chatID)
-	return err
-}
-
-func (s *Captcha) loadConfigFromDB(c telebot.Context) map[string]interface{} {
-	botID, chatID := s.getBotAndChatID(c)
-
-	config := defaultCaptchaConfig()
-
-	if botID == "" {
-		return config
-	}
-
-	var configJSON []byte
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT config FROM skill_instances
-		 WHERE bot_id = $1 AND chat_id = $2 AND skill_id = 'captcha'`,
-		botID, chatID).Scan(&configJSON)
-	if err == nil && configJSON != nil {
-		_ = json.Unmarshal(configJSON, &config)
-	}
-
-	return config
-}
-
-func (s *Captcha) getBotAndChatID(c telebot.Context) (string, int64) {
-	msg := c.Message()
-	if msg == nil || msg.Chat == nil {
-		return "", 0
-	}
-
-	botUsername := ""
-	if c.Bot().Me != nil {
-		botUsername = c.Bot().Me.Username
-	}
-
-	var dbBotID string
-	err := database.Pool.QueryRow(context.Background(),
-		`SELECT id FROM bots WHERE username = $1`, botUsername).Scan(&dbBotID)
-	if err != nil {
-		return "", msg.Chat.ID
-	}
-
-	return dbBotID, msg.Chat.ID
 }
