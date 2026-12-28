@@ -26,7 +26,15 @@ install -d -o telegrambothub -g telegrambothub "$release/www/.next/cache"
 printf '%s\n' "$version" > "$release/VERSION"
 printf 'version=%s\nrelease=%s\n' "$version" "$release_id" > "$release/RELEASE"
 if [ ! -d "$release/www/node_modules" ]; then
-  if [ -n "$previous" ] && cmp -s "$release/www/package-lock.json" "$previous/www/package-lock.json" && [ -d "$previous/www/node_modules" ]; then
+  if [ -n "$previous" ] && [ -d "$previous/www/node_modules" ] && node - "$previous/www/package-lock.json" "$release/www/package-lock.json" <<'NODE'
+const fs = require('fs')
+const oldLock = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+const nextLock = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))
+oldLock.version = nextLock.version
+if (oldLock.packages?.['']) oldLock.packages[''].version = nextLock.packages?.['']?.version
+process.exit(JSON.stringify(oldLock) === JSON.stringify(nextLock) ? 0 : 1)
+NODE
+  then
     cp -al "$previous/www/node_modules" "$release/www/node_modules"
   else
     echo "artifact does not contain production node_modules and no lock-identical previous runtime exists" >&2

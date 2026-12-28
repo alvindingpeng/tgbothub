@@ -6,7 +6,7 @@ import type { SkillDef } from '@/lib/types';
 import { useLocalized } from '@/lib/useLocalized';
 
 type Composition = { id: string; name: string; name_en: string; description: string; description_en: string; skills: string[] };
-type Item = { id: string; name: string; name_en: string; enabled: boolean; commands: string[]; required_permissions: string[]; missing: string[] };
+type Item = { id: string; name: string; name_en: string; enabled: boolean; commands: string[]; required_permissions?: string[]; missing: string[] };
 type Preview = { composition: Composition; revisions: Record<string, string>; skills: Item[]; missing: string[]; can_apply: boolean };
 type Run = { id: string; composition_id: string; created_at: string; reverted_at: string | null };
 

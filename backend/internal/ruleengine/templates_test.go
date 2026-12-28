@@ -55,10 +55,17 @@ func TestValidateActionTemplatesUsesTriggerContract(t *testing.T) {
 func TestEventTemplateValuesPreserveMessageAndTrigger(t *testing.T) {
 	msg := &telebot.Message{ID: 7, Chat: &telebot.Chat{ID: -7}, Sender: &telebot.User{ID: 42, Username: "alice"}, Text: "hello"}
 	values := eventTemplateValues("skill.rules.accepted", msg, nil)
-	for key, want := range map[string]string{"trigger_type": "skill.rules.accepted", "chat_id": "-7", "message_id": "7", "user_id": "42", "username": "alice"} {
+	for key, want := range map[string]string{"trigger_type": "skill.rules.accepted", "chat_id": "-7", "user_id": "42", "username": "alice"} {
 		if values[key] != want {
 			t.Errorf("%s: got %q, want %q", key, values[key], want)
 		}
+	}
+	if _, ok := values["message_id"]; ok {
+		t.Fatal("skill events do not have source messages")
+	}
+	messageValues := eventTemplateValues(TriggerMessage, msg, nil)
+	if messageValues["message_id"] != "7" || messageValues["text"] != "hello" {
+		t.Fatalf("message variables unavailable: %v", messageValues)
 	}
 }
 

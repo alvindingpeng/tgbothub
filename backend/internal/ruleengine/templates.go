@@ -20,7 +20,7 @@ func TemplateVariables(trigger string) []string {
 	variables := []string{"event.trigger_type", "event.chat_id"}
 	if hasActor(trigger) {
 		variables = append(variables, "event.user_id", "event.username", "event.first_name", "event.last_name")
-		if trigger != "skill.commerce.paid" {
+		if trigger == TriggerMessage || trigger == TriggerMemberJoin || trigger == TriggerMemberLeave {
 			variables = append(variables, "event.message_id")
 		}
 	}
@@ -39,7 +39,7 @@ func eventTemplateValues(trigger string, msg *telebot.Message, supplied map[stri
 		if msg.Chat != nil {
 			values["chat_id"] = fmt.Sprint(msg.Chat.ID)
 		}
-		if hasActor(trigger) && trigger != "skill.commerce.paid" && msg.ID > 0 {
+		if (trigger == TriggerMessage || trigger == TriggerMemberJoin || trigger == TriggerMemberLeave) && msg.ID > 0 {
 			values["message_id"] = fmt.Sprint(msg.ID)
 		}
 		if trigger == TriggerMessage {
