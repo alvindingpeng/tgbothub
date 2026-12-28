@@ -41,7 +41,7 @@ interface FlowNodeData extends Record<string, unknown> {
 interface RuleFlowEditorProps {
   focusNodeId?: string;
   triggerType: string;
-  triggers: { value: string; label: string }[];
+  triggers: { value: string; label: string; variables?: string[] }[];
   onTriggerTypeChange: (t: string) => void;
   conditions: Condition[];
   actions: Action[];
@@ -270,6 +270,12 @@ export default function RuleFlowEditor(props: RuleFlowEditorProps) {
             </select>
           </div>
           <p className="text-[11px] text-text-muted">{tr('vf.triggerHint')}</p>
+          {!!props.triggers.find(t => t.value === triggerType)?.variables?.length && (
+            <p className="text-[11px] text-text-muted" aria-label={props.locale === 'zh-CN' ? '可用触发变量' : 'Available trigger variables'}>
+              {props.locale === 'zh-CN' ? '可用变量：' : 'Variables: '}
+              {props.triggers.find(t => t.value === triggerType)?.variables?.map(name => `{{${name}}}`).join(' · ')}
+            </p>
+          )}
         </div>
       );
     }

@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { useLocalized } from '@/lib/useLocalized';
 import type { Chat, SkillDef, SkillInstance, ConfigField } from '@/lib/types';
 import SkillVersions from '@/components/skills/SkillVersions';
+import SkillCompositions from '@/components/skills/SkillCompositions';
 import RichContentEditor from '@/components/RichContentEditor';
 import CommerceManager from '@/components/commerce/CommerceManager';
 import {
@@ -460,6 +461,25 @@ export default function SkillConfigPage() {
         </div>
       </div>
 
+      <SkillCompositions key={botId+':'+chatId} botId={botId} chatId={chatId} definitions={defs} onConfigure={id => {
+        setExpanded(id);
+        document.getElementById('skill-'+id)?.scrollIntoView({block:'start'});
+      }} onChanged={async () => {
+        setImpact(null);
+        window.dispatchEvent(new Event('tbh:skills'));
+        const updated = await getSkillInstances(botId, chatId);
+        setInstances(updated);
+        setLocalConfigs(prev => {
+          const next = {...prev};
+          for (const item of updated) {
+            if (!instances.some(existing => existing.skill_id === item.skill_id)) {
+              next[item.skill_id] = {...next[item.skill_id], ...item.config};
+            }
+          }
+          return next;
+        });
+      }} />
+
       {/* Skill cards grid */}
       <div className="space-y-3">
         {hiddenCount > 0 && (
@@ -483,7 +503,7 @@ export default function SkillConfigPage() {
             const localCfg = localConfigs[def.id] || {};
 
             return (
-              <div key={def.id}>
+              <div key={def.id} id={'skill-'+def.id} className="scroll-mt-20">
                 {/* Skill card */}
                 <div
                   className={cn(

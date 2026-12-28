@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, dev, "codex/**"]
+    branches: [main, master, dev, "codex/**", "release/**"]
   pull_request:
-    branches: [main, master, dev, "codex/**"]
+    branches: [main, master, dev, "codex/**", "release/**"]
 
 jobs:
   backend:

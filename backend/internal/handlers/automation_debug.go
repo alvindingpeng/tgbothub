@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -18,6 +19,31 @@ var credentialRef = regexp.MustCompile(`\{\{\s*credential\.([A-Za-z0-9_-]+)\s*\}
 
 func analyzeAutomation(d automationDefinition) []gin.H {
 	issues := make([]gin.H, 0)
+	if d.Trigger.Type == ruleengine.TriggerScheduled {
+		if d.BotID == nil || *d.BotID == "" || d.ChatID == nil || *d.ChatID == 0 {
+			issues = append(issues, gin.H{"severity": "error", "code": "schedule_scope", "node_id": "trigger", "message": "Select a bot and target group"})
+		}
+		cfg := d.Trigger.Config
+		mode, modeOK := cfg["mode"].(string)
+		valid := len(d.Conditions) == 0 && (cfg["mode"] == nil || modeOK)
+		switch mode {
+		case "daily":
+			at, _ := cfg["at"].(string)
+			tz, zoneOK := cfg["tz"].(string)
+			_, clockErr := time.Parse("15:04", at)
+			_, zoneErr := time.LoadLocation(tz)
+			valid = valid && len(at) == 5 && clockErr == nil && zoneErr == nil && (cfg["tz"] == nil || zoneOK)
+		case "interval", "":
+			s, _ := cfg["interval"].(string)
+			duration, err := time.ParseDuration(s)
+			valid = valid && err == nil && duration > 0
+		default:
+			valid = false
+		}
+		if !valid {
+			issues = append(issues, gin.H{"severity": "error", "code": "invalid_schedule", "node_id": "trigger", "message": "Check the schedule, time zone and conditions"})
+		}
+	}
 	if d.Trigger.Type == "" {
 		issues = append(issues, gin.H{"severity": "error", "code": "missing_trigger", "node_id": "trigger"})
 	} else if d.Trigger.Type != ruleengine.TriggerMessage && d.Trigger.Type != ruleengine.TriggerMemberJoin && d.Trigger.Type != ruleengine.TriggerMemberLeave && d.Trigger.Type != ruleengine.TriggerScheduled && ruleengine.SkillFor(d.Trigger.Type, ruleengine.SkillEvents) == "" {
@@ -32,6 +58,9 @@ func analyzeAutomation(d automationDefinition) []gin.H {
 		}
 	}
 	for _, issue := range ruleengine.ValidateActions(d.Actions) {
+		issues = append(issues, gin.H{"severity": issue.Severity, "code": issue.Code, "node_id": issue.NodeID, "message": issue.Message})
+	}
+	for _, issue := range ruleengine.ValidateActionTemplates(d.Actions, d.Trigger.Type) {
 		issues = append(issues, gin.H{"severity": issue.Severity, "code": issue.Code, "node_id": issue.NodeID, "message": issue.Message})
 	}
 	var scanCredentials func([]ruleengine.Action)
@@ -79,10 +108,14 @@ func skillIssues(c *gin.Context, d automationDefinition) []gin.H {
 }
 
 func allowSkillBindings(c *gin.Context, d automationDefinition) bool {
-	issues := skillIssues(c, d)
+	issues := append(analyzeAutomation(d), skillIssues(c, d)...)
 	for _, issue := range issues {
 		if issue["severity"] == "error" {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": issue["message"], "issues": issues})
+			msg := issue["message"]
+			if msg == nil || msg == "" {
+				msg = issue["code"]
+			}
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": msg, "issues": issues})
 			return false
 		}
 	}

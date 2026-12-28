@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -159,6 +160,121 @@ func TestManualDeliveryEndToEnd(t *testing.T) {
 		}
 	})
 	request("POST", "/api/auth/login", `{"email":"retry@example.invalid","password":"test-password"}`, 200)
+	t.Run("automation review and replay", func(t *testing.T) {
+		exec("UPDATE workspace_members SET can_edit=true,can_publish=true WHERE tenant_id=$1", user)
+		a := NewAutomationHandler()
+		h := NewRuleHandler()
+		team := NewCollaborationHandler()
+		g := router.Group("/flow", middleware.AuthMiddleware())
+		g.POST("/create", h.CreateRule)
+		g.GET("/rules", h.ListRules)
+		g.PUT("/:id", h.UpdateRule)
+		g.GET("/:id/versions", a.ListVersions)
+		g.GET("/tasks", ListTasks)
+		g.POST("/:id/toggle", h.ToggleRule)
+		g.POST("/:id/draft", a.CreateDraft)
+		g.POST("/:id/submit", team.RequestApproval)
+		g.PUT("/review/:approvalId", team.ReviewApproval)
+		g.POST("/:id/publish/:version", a.Publish)
+		g.POST("/:id/rollback/:version", a.Rollback)
+		g.GET("/runs/:id", AutomationRun)
+		g.POST("/tasks/:source/:id", RetryTask)
+		def := fmt.Sprintf(`{"name":"scheduled","bot_id":"%s","chat_id":-123,"trigger":{"type":"scheduled","config":{"interval":"1h"}},"actions":[{"type":"send_to_chat","config":{"text":"example"}}]}`, bot)
+		request("POST", "/flow/create", strings.ReplaceAll(def, `"chat_id":-123,`, ""), 422)
+		for _, cfg := range []string{`"interval":"0s"`, `"mode":"daily","at":"25:00"`, `"mode":"daily","at":"12:00","tz":"bad/zone"`, `"mode":1,"interval":"1h"`} {
+			request("POST", "/flow/create", strings.Replace(def, `"interval":"1h"`,cfg,1),422)
+		}
+		request("POST", "/flow/create",strings.Replace(def, "send_to_chat", "ban",1),422)
+		var r struct {
+			ID      string
+			Enabled bool
+		}
+		check(json.Unmarshal(request("POST", "/flow/create", def, 201), &r))
+		if r.Enabled || r.ID == "" {
+			t.Fatal("new draft must not run")
+		}
+		p := "/flow/" + r.ID
+		request("POST", p+"/toggle", `{"enabled":true}`, 409)
+		request("POST", p+"/toggle", `{}`, 400)
+		request("POST", p+"/publish/1", "", 409)
+		request("POST", p+"/rollback/1", "", 409)
+		request("POST", p+"/submit", `{"version":9}`, 409)
+		approve := func(v int) {
+			body := fmt.Sprintf(`{"version":%d}`, v)
+			var ticket struct{ ID string }
+			check(json.Unmarshal(request("POST", p+"/submit", body, 201), &ticket))
+			if !strings.Contains(string(request("GET", "/flow/rules", "", 200)), `"has_pending":true`) || !strings.Contains(string(request("GET", p+"/versions", "", 200)), ticket.ID) {
+				t.Fatal("pending approval missing from rule or version")
+			}
+			if v == 1 {
+				request("PUT", "/flow/review/"+ticket.ID, `{"status":"rejected","reason":" "}`, 400)
+				request("PUT", "/flow/review/"+ticket.ID, `{"status":"rejected","reason":"check"}`, 200)
+				if !strings.Contains(string(request("GET", p+"/versions", "", 200)), `"rejection_reason":"check"`) {
+					t.Fatal("rejection lost")
+				}
+				request("POST", p+"/submit", body, 201)
+			}
+			request("PUT", "/flow/review/"+ticket.ID, `{"status":"approved"}`, 200)
+			request("POST", fmt.Sprintf("%s/publish/%d", p, v), "", 200)
+		}
+		approve(1)
+		run := uuid.NewString()
+		exec(`INSERT INTO automation_runs(id,rule_id,tenant_id,version,bot_id,chat_id,trigger_type,status,error,due_at) VALUES($1,$2,$3,1,$4,-123,'scheduled','failed','delivery_unknown',now())`, run, r.ID, user, bot)
+		exec(`INSERT INTO automation_run_steps(run_id,node_id,position,action_type,status,input) VALUES($1,'action-0',0,'send_to_chat','unknown','{"text":"private payload"}')`, run)
+		if result := string(request("GET", "/flow/runs/"+run, "", 200)); !strings.Contains(result, "action-0") || strings.Contains(result, "private payload") {
+			t.Fatal("missing or unsafe run details")
+		}
+		if !strings.Contains(string(request("GET", "/flow/tasks?source=automation&state=failed", "", 200)), "unknown") {
+			t.Fatal("uncertain delivery missing from task list")
+		}
+		retry := "/flow/tasks/automation/" + run
+		exec("UPDATE workspace_members SET can_publish=false WHERE tenant_id=$1", user)
+		request("POST", retry+"?confirm_not_received=true", "", 403)
+		exec("UPDATE workspace_members SET can_publish=true WHERE tenant_id=$1", user)
+		request("POST", retry, "", 409)
+		request("POST", retry+"?confirm_not_received=true", "", 202)
+		request("POST", retry+"?confirm_not_received=true", "", 409)
+		request("POST", p+"/draft", `{"definition":`+def+`}`, 201)
+		approve(2)
+		request("POST", p+"/publish/1", "", 409)
+		request("POST", p+"/rollback/1", "", 200)
+		exec("UPDATE automation_runs SET status='dead' WHERE id=$1", run)
+		request("POST", retry, "", 409)
+		request("PUT", p, `{"enabled":true}`, 400)
+		request("PUT", p, `{"name":"new draft"}`, 201)
+		request("PUT", p, `{"trigger":{"type":"message"},"actions":[{"type":"reply","config":{"text":"welcome"}}]}`, 201)
+		var revisions []struct{ Definition automationDefinition }
+		check(json.Unmarshal(request("GET", p+"/versions", "", 200), &revisions))
+		if len(revisions) != 5 || revisions[1].Definition.Name != "new draft" || revisions[1].Definition.Trigger.Config["interval"] != "1h" || len(revisions[0].Definition.Trigger.Config) != 0 {
+			t.Fatal("partial edit lost omitted fields or merged obsolete config")
+		}
+		if strings.Contains(string(request("GET", "/flow/rules", "", 200)), "new draft") {
+			t.Fatal("partial update changed published rule")
+		}
+	})
+	t.Run("API keys can only create a scoped inactive draft",func(t *testing.T){
+		h:=NewRuleHandler()
+		router.POST("/open/rules",APIKeyAuthMiddleware("write:rules"),h.CreateRule)
+		router.POST("/open/rules/:id/toggle",APIKeyAuthMiddleware("write:rules"),h.ToggleRule)
+		for _,scope:=range []string{"read:rules","write:rules"} {
+			key:=uuid.NewString()
+			exec(`INSERT INTO api_keys(tenant_id,name,key_hash,key_prefix,permissions) VALUES ($1,'test',$2,'test',$3)`,user,fmt.Sprintf("%x",sha256.Sum256([]byte(key))),[]string{scope})
+			post:=func(path,body string,want int) []byte {
+				req:=httptest.NewRequest("POST",path,strings.NewReader(body))
+				req.Header.Set("X-API-Key",key)
+				w:=httptest.NewRecorder()
+				router.ServeHTTP(w,req)
+				if w.Code!=want {t.Fatalf("%s %s: %d want %d",scope,path,w.Code,want)}
+				return w.Body.Bytes()
+			}
+			const body=`{"name":"api","enabled":true,"trigger":{"type":"message"},"actions":[{"type":"delete_message"}]}`
+			if scope=="read:rules" {post("/open/rules",body,403);continue}
+			var draft struct{ID string;Enabled bool}
+			check(json.Unmarshal(post("/open/rules",body,201),&draft))
+			if draft.Enabled || draft.ID=="" {t.Fatal("API key activated draft")}
+			post("/open/rules/"+draft.ID+"/toggle",`{"enabled":true}`,409)
+		}
+	})
 	var records []struct {
 		ID, State string
 		Attempts  int

@@ -16,7 +16,7 @@ func TestLoadSubflowRequiresLockedVersion(t *testing.T) {
 
 func TestExecuteActionTreeRejectsExcessiveSubflowDepth(t *testing.T) {
 	engine := &Engine{}
-	results, _ := engine.executeActionTree(context.Background(), Rule{TenantID: "tenant"}, "bot", nil, nil, 9, map[string]bool{})
+	results, _ := engine.executeActionTree(context.Background(), Rule{TenantID: "tenant"}, "bot", nil, nil, nil, 9, map[string]bool{})
 	if len(results) != 1 || !strings.Contains(results[0], "maximum execution depth") {
 		t.Fatalf("unexpected results: %#v", results)
 	}

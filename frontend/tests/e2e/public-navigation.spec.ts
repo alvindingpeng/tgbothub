@@ -15,7 +15,8 @@ test('page has no horizontal overflow', async ({ page }) => {
 });
 
 test('frontend API dependencies are registered instead of returning 404', async ({ request }) => {
-	test.skip(!process.env.E2E_BASE_URL, 'requires a deployed backend');
+  const api = process.env.E2E_TEST_API_URL || process.env.E2E_BASE_URL;
+  test.skip(!api, 'requires a backend');
   const checks: Array<[string, string]> = [
     ['GET', '/api/rule-schemas'],
     ['DELETE', '/api/admin/nodes/non-existent'],
@@ -23,7 +24,7 @@ test('frontend API dependencies are registered instead of returning 404', async 
     ['POST', '/api/admin/monitor/test'],
   ];
   for (const [method, path] of checks) {
-    const response = await request.fetch(path, { method });
-    expect(response.status(), `${method} ${path}`).not.toBe(404);
+    const response = await request.fetch(new URL(path,api).href, { method });
+    expect([401,403], `${method} ${path}`).toContain(response.status());
   }
 });

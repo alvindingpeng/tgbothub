@@ -34,6 +34,16 @@ type Instance struct {
 	eventSlots chan struct{}
 }
 
+type SkillEvent struct {
+	BotID     string                 `json:"bot_id"`
+	EventID   string                 `json:"event_id"`
+	Trigger   string                 `json:"trigger"`
+	ChatID    int64                  `json:"chat_id"`
+	MessageID int                    `json:"message_id"`
+	Actor     telebot.User           `json:"actor"`
+	Values    map[string]interface{} `json:"values,omitempty"`
+}
+
 func (i *Instance) startEvent(fn func()) bool {
 	i.admit()
 	go func() {
@@ -260,7 +270,7 @@ func (i *Instance) executeNativeCommand(c telebot.Context, cmd skills.CommandDef
 // ============ 消息处理管线 ============
 
 func (i *Instance) processMessage(msg *telebot.Message) {
-	if msg.Chat == nil {
+	if msg == nil || msg.Chat == nil {
 		return
 	}
 	log.Printf("📨 收到消息 chat_id=%d type=%s", msg.Chat.ID, msg.Chat.Type)
@@ -317,14 +327,19 @@ func (i *Instance) processMessage(msg *telebot.Message) {
 }
 
 func (i *Instance) evaluateRules(msg *telebot.Message, trigger string) {
-	if msg.Chat == nil {
-		return
+	if err := i.evaluateRulesForEvent(context.Background(), msg, trigger, ""); err != nil {
+		log.Printf("⚠️ 规则加载失败: %v", err)
 	}
-	ctx := context.Background()
+}
+
+func (i *Instance) evaluateRulesForEvent(ctx context.Context, msg *telebot.Message, trigger, sourceEventID string, eventValues ...map[string]interface{}) error {
+	if msg.Chat == nil {
+		return nil
+	}
 	rules, err := ruleengine.LoadRules(ctx, database.Pool, i.ID, msg.Chat.ID)
 	if err != nil {
 		log.Printf("⚠️ 加载规则失败: %v", err)
-		return
+		return err
 	}
 	engine := skills.NewRuleEngine(database.Pool, database.Redis, i.Bot)
 	for _, rule := range rules {
@@ -340,7 +355,11 @@ func (i *Instance) evaluateRules(msg *telebot.Message, trigger string) {
 			continue
 		}
 		rule.BotID = &i.ID
-		results := engine.ExecuteActions(ctx, rule, msg)
+		rule.SourceEventID = sourceEventID
+		results := engine.ExecuteActions(ctx, rule, msg, eventValues...)
+		if len(results) == 1 && results[0] == "already processed" {
+			continue
+		}
 		actionTaken := "matched; " + strings.Join(results, "; ")
 		var userID int64
 		username := ""
@@ -357,7 +376,27 @@ func (i *Instance) evaluateRules(msg *telebot.Message, trigger string) {
 		}
 		ruleengine.LogRuleExecution(ctx, database.Pool, rule.ID, i.ID, msg.Chat.ID, userID, username, trigger, true, actionTaken, "")
 		events.Dispatch(database.Pool, i.ID, events.EventRuleMatched, payload)
+		for _, result := range results {
+			if strings.HasPrefix(result, "❌") {
+				return fmt.Errorf("skill event automation failed")
+			}
+		}
 	}
+	return nil
+}
+
+func (i *Instance) ProcessSkillEvent(ctx context.Context, event SkillEvent) error {
+	if event.BotID != i.ID || event.EventID == "" || event.ChatID == 0 || event.Actor.ID <= 0 || ruleengine.SkillFor(event.Trigger, ruleengine.SkillEvents) == "" {
+		return fmt.Errorf("invalid skill event")
+	}
+	var valid bool
+	if err := database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bots b JOIN chats c ON c.bot_id=b.id WHERE b.id=$1 AND b.tenant_id=$2 AND c.id=$3)`, i.ID, i.TenantID, event.ChatID).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return fmt.Errorf("skill event scope is unavailable")
+	}
+	return i.evaluateRulesForEvent(ctx, &telebot.Message{ID: event.MessageID, Chat: &telebot.Chat{ID: event.ChatID}, Sender: &event.Actor}, event.Trigger, event.EventID, event.Values)
 }
 
 func (i *Instance) processUserJoin(msg *telebot.Message) {
@@ -504,14 +543,28 @@ func (i *Instance) buildSkillContext(msg *telebot.Message, chatID int64) skills.
 		Bot:        i.Bot,
 		LiveConfig: i.ScheduledSkillConfig,
 		Emit: func(trigger string, actor *telebot.User) {
-			if msg.Chat != nil && msg.Chat.ID == chatID && ruleengine.SkillFor(trigger, ruleengine.SkillEvents) != "" {
-				i.evaluateRules(&telebot.Message{Chat: msg.Chat, Sender: actor}, trigger)
+			if err := i.enqueueSkillEvent(msg, chatID, trigger, actor); err != nil {
+				log.Printf("skill event enqueue failed bot=%s trigger=%s: %v", i.ID, trigger, err)
 			}
 		},
 		Logger: func(action, skillName, detail string) {
 			skills.LogMessage(i.ID, msg.Chat.ID, action, skillName)
 		},
 	}
+}
+
+func (i *Instance) enqueueSkillEvent(msg *telebot.Message, chatID int64, trigger string, actor *telebot.User) error {
+	if msg == nil || msg.Chat == nil || msg.Chat.ID != chatID || msg.ID == 0 || actor == nil || actor.ID <= 0 || ruleengine.SkillFor(trigger, ruleengine.SkillEvents) == "" {
+		return fmt.Errorf("invalid skill event")
+	}
+	eventID := fmt.Sprintf("%s:%s:%d:%d:%d", i.ID, trigger, chatID, msg.ID, actor.ID)
+	payload, err := json.Marshal(SkillEvent{BotID: i.ID, EventID: eventID, Trigger: trigger, ChatID: chatID, MessageID: msg.ID, Actor: *actor})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return taskqueue.EnqueueOnce(ctx, database.Pool, i.ID, "skill_event", eventID, payload)
 }
 
 func moderationSkill(id string) bool {

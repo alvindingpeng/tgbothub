@@ -13,6 +13,12 @@ func RuleSchemas(c *gin.Context) {
 	param := func(key, kind, zh, en string, required bool) gin.H {
 		return gin.H{"key": key, "type": kind, "label_zh": zh, "label_en": en, "required": required}
 	}
+	templateParam := func(key, kind, zh, en string, required bool) gin.H {
+		value := param(key, kind, zh, en, required)
+		value["hint_zh"] = "支持使用触发器提供的变量，具体字段见触发器说明，例如 {{event.user_id}}。"
+		value["hint_en"] = "Use variables available from the selected trigger, such as {{event.user_id}}."
+		return value
+	}
 	action := func(kind, zh, en string, params ...gin.H) gin.H {
 		return gin.H{"type": kind, "category": "general", "label_zh": zh, "label_en": en,
 			"desc_zh": zh, "desc_en": en, "requires_sender": false, "requires_chat": true, "params": params}
@@ -24,7 +30,18 @@ func RuleSchemas(c *gin.Context) {
 		{"type": "scheduled", "order": 40, "label_zh": "定时触发", "label_en": "Scheduled", "desc_zh": "按计划触发", "desc_en": "Triggered on schedule", "has_source_message": false, "requires_chat_binding": true},
 	}
 	for i, event := range ruleengine.SkillEvents {
-		triggers = append(triggers, gin.H{"type": event.Value, "order": 50 + i, "label_zh": "技能 · " + event.LabelZH, "label_en": "Skill · " + event.LabelEN, "desc_zh": "由当前群的 " + event.SkillID + " 技能触发，仅传递群组与成员身份。", "desc_en": "Triggered by " + event.SkillID + " with group and member identity only.", "requires_chat_binding": true, "has_source_message": false})
+		descZH := "由当前群的 " + event.SkillID + " 技能触发，仅传递群组与成员身份。"
+		descEN := "Triggered by " + event.SkillID + " with group and member identity only."
+		if event.Value == "skill.commerce.paid" {
+			descZH = "商城订单在本群支付成功时触发；可用订单号、商品名、金额和币种，不会传递提货码或商品内容。"
+			descEN = "Triggered when a store order in this group is paid. Order number, product name, amount and currency are available; pickup codes and inventory content are never passed."
+		}
+		triggers = append(triggers, gin.H{"type": event.Value, "order": 50 + i, "label_zh": "技能 · " + event.LabelZH, "label_en": "Skill · " + event.LabelEN, "desc_zh": descZH, "desc_en": descEN, "requires_chat_binding": true, "has_source_message": false})
+	}
+	for _, trigger := range triggers {
+		if kind, ok := trigger["type"].(string); ok {
+			trigger["template_variables"] = ruleengine.TemplateVariables(kind)
+		}
 	}
 	command := param("command", "select", "内置命令", "Built-in command", true)
 	command["options"] = ruleengine.SkillCommands
@@ -53,14 +70,14 @@ func RuleSchemas(c *gin.Context) {
 			action("call_skill", "调用技能", "Call skill", command),
 			{"type": "branch", "category": "general", "label_zh": "条件分支", "label_en": "Branch", "desc_zh": "根据条件选择动作路径", "desc_en": "Choose a path based on a condition", "is_branch": true},
 			action("delete_message", "删除消息", "Delete message"),
-			action("reply", "回复消息", "Reply", param("text", "textarea", "回复内容", "Reply text", true)),
+			action("reply", "回复消息", "Reply", templateParam("text", "textarea", "回复内容", "Reply text", true)),
 			action("mute", "禁言用户", "Mute user", param("duration", "text", "时长", "Duration", false)),
 			action("kick", "移出用户", "Kick user"),
 			action("ban", "封禁用户", "Ban user"),
-			action("warn", "警告用户", "Warn user"),
-			action("send_to_chat", "发送到群组", "Send to chat", param("text", "textarea", "消息内容", "Message text", true)),
+			action("warn", "警告用户", "Warn user", templateParam("reason", "text", "警告原因", "Warning reason", false)),
+			action("send_to_chat", "发送到群组", "Send to chat", templateParam("text", "textarea", "消息内容", "Message text", true)),
 			action("forward", "转发消息", "Forward message", param("target_chat", "text", "目标群组", "Target chat", true)),
-			action("webhook", "调用 Webhook", "Call webhook", param("url", "text", "URL", "URL", true), param("body_template", "textarea", "请求体", "Request body", false)),
+			action("webhook", "调用 Webhook", "Call webhook", param("url", "text", "URL", "URL", true), templateParam("body_template", "textarea", "请求体", "Request body", false)),
 			action("call_subflow", "调用子流程", "Call subflow", param("subflow_name", "text", "子流程名称", "Subflow name", true), param("version", "number", "锁定版本", "Locked version", true)),
 		},
 	})

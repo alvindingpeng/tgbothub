@@ -23,7 +23,6 @@ test "$("$release/opt/node-agent" --version)" = "$version"
 cp -a "$artifact_dir/migrations" "$release/opt/"
 cp -a "$artifact_dir/frontend/." "$release/www/"
 install -d -o telegrambothub -g telegrambothub "$release/www/.next/cache"
-find "$release/www/node_modules/.bin" -type f -exec chmod 0755 {} +
 printf '%s\n' "$version" > "$release/VERSION"
 printf 'version=%s\nrelease=%s\n' "$version" "$release_id" > "$release/RELEASE"
 if [ ! -d "$release/www/node_modules" ]; then
@@ -34,18 +33,26 @@ if [ ! -d "$release/www/node_modules" ]; then
     exit 1
   fi
 fi
-(cd "$release/opt" && set -a && . "$env_file" && set +a && ./server --migrate-only)
-(cd "$release/opt" && set -a && . "$env_file" && set +a && PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
+find "$release/www/node_modules/.bin" -type f -exec chmod 0755 {} +
+test "$("$release/opt/server" --version)" = "$version"
+test ! -e /app/migrations || test "$release/opt/migrations" -ef /app/migrations
+if curl -s --max-time 2 http://127.0.0.1:18080/health >/dev/null; then
+  echo "Canary port already in use" >&2
+  exit 1
+fi
+(cd "$release/opt" && set -a && . "$env_file" && set +a && TBH_SKIP_WORKERS=1 ./server --migrate-only)
+(cd "$release/opt" && set -a && . "$env_file" && set +a && exec env TBH_BIND_ADDRESS=127.0.0.1 PORT=18080 TBH_SKIP_WORKERS=1 timeout 30 ./server >"$release/canary.log" 2>&1) &
 canary_pid=$!
 ready=0
 for _ in $(seq 1 20); do
-  if curl -fsS http://127.0.0.1:18080/health | grep -Fq "\"version\":\"$version\""; then
+  if kill -0 "$canary_pid" 2>/dev/null && curl -fsS --max-time 2 http://127.0.0.1:18080/health | grep -Fq "\"version\":\"$version\""; then
     ready=1
     break
   fi
   sleep 1
 done
 kill "$canary_pid" 2>/dev/null || true
+wait "$canary_pid" 2>/dev/null || true
 test "$ready" = 1
 rollback() {
   if [ -n "$previous" ]; then
@@ -69,8 +76,8 @@ systemctl restart telegrambothub telegrambothub-frontend
 sleep 5
 health_failed=1
 if curl -fsS http://127.0.0.1:8080/health >/dev/null &&
-   curl -fsS -o /dev/null http://127.0.0.1:3000/zh-CN &&
-   test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/zh-CN/admin)" != "500" &&
+   test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/CN)" = "200" &&
+   test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/CN/admin)" = "200" &&
    test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me)" = "401" &&
    curl -fsS http://127.0.0.1:8080/health | grep -Fq "\"version\":\"$version\""; then
   health_failed=0

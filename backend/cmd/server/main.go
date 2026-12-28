@@ -228,6 +228,7 @@ func main() {
 			// Dashboard
 			dashHandler := handlers.NewDashboardHandler(engine)
 			authed.GET("/ops/tasks", handlers.ListTasks)
+			authed.GET("/ops/tasks/automation/:id", handlers.AutomationRun)
 			authed.POST("/ops/tasks/:source/:id/retry", handlers.RetryTask)
 			authed.GET("/ops/health", handlers.FleetHealth)
 			authed.GET("/ops/online", handlers.OnlineCount)
@@ -263,6 +264,11 @@ func main() {
 			authed.DELETE("/bots/:id/chats/:chatId/skills/:skillId/templates/:template", skillHandler.Versions)
 			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/batch", skillHandler.Batch)
 			authed.POST("/bots/:id/chats/:chatId/skills/:skillId/simulate", skillHandler.Simulate)
+			authed.GET("/bots/:id/chats/:chatId/skill-compositions", skillHandler.ListCompositions)
+			authed.POST("/bots/:id/chats/:chatId/skill-compositions/:compositionId/preview", skillHandler.PreviewComposition)
+			authed.POST("/bots/:id/chats/:chatId/skill-compositions/:compositionId/apply", skillHandler.ApplyComposition)
+			authed.GET("/bots/:id/chats/:chatId/skill-compositions/runs", skillHandler.CompositionRuns)
+			authed.POST("/bots/:id/chats/:chatId/skill-compositions/runs/:runId/revert", skillHandler.RevertComposition)
 
 			// Commands (命令管理 + 按钮面板)
 			cmdHandler := handlers.NewCommandHandler(registry, engine)

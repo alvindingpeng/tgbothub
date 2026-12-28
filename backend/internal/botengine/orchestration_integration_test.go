@@ -19,6 +19,7 @@ import (
 	"github.com/telegrambothub/backend/internal/database"
 	"github.com/telegrambothub/backend/internal/ruleengine"
 	"github.com/telegrambothub/backend/internal/skills"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -77,7 +78,7 @@ func TestSkillOrchestration(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
-			if strings.Contains(body.Text, "还没有人签到") || body.Text == "group rules" || strings.Contains(body.Text, "当前没有进行中的抽奖") || strings.Contains(body.Text, "Weekly poll") {
+			if strings.Contains(body.Text, "还没有人签到") || body.Text == "group rules" || strings.Contains(body.Text, "当前没有进行中的抽奖") || strings.Contains(body.Text, "Weekly poll") || body.Text == "parallel event" || body.Text == "TBH-ORDER-42 · fixture product · 5.00 USD · alice" {
 				sends.Add(1)
 			}
 			fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":-123,"type":"supergroup"}}}`)
@@ -130,6 +131,52 @@ func TestSkillOrchestration(t *testing.T) {
 	cb := &telebot.Callback{ID: "ack", Data: "rules_accept:-123:42:once", Message: &telebot.Message{ID: 18, Chat: &telebot.Chat{ID: chat, Type: telebot.ChatSuperGroup}, Sender: &telebot.User{ID: 99}}, Sender: &telebot.User{ID: 42}}
 	inst.processCallback(cb)
 	inst.processCallback(cb)
+	var pending int
+	check(db.QueryRow(ctx, "SELECT count(*) FROM worker_tasks WHERE kind='skill_event' AND status='pending'").Scan(&pending))
+	if pending != 1 || sends.Load() != 0 {
+		t.Fatalf("expected one durable skill event before delivery; queued=%d sends=%d", pending, sends.Load())
+	}
+	task, err := taskqueue.Claim(ctx, db, bot, "test-worker")
+	check(err)
+	if task == nil || task.Kind != "skill_event" {
+		t.Fatalf("expected skill event task, got %+v", task)
+	}
+	var skillEvent SkillEvent
+	check(json.Unmarshal(task.Payload, &skillEvent))
+	check(inst.ProcessSkillEvent(ctx, skillEvent))
+	if !taskqueue.Complete(ctx, db, task) {
+		t.Fatal("skill event task completion was not confirmed")
+	}
+	check(taskqueue.EnqueueOnce(ctx, db, bot, "skill_event", skillEvent.EventID, task.Payload))
+	var events int
+	check(db.QueryRow(ctx, "SELECT count(*) FROM worker_tasks WHERE kind='skill_event'").Scan(&events))
+	if events != 1 {
+		t.Fatalf("completed skill event was enqueued %d times", events)
+	}
+	check(inst.ProcessSkillEvent(ctx, skillEvent))
+	if sends.Load() != 1 {
+		t.Fatalf("replayed skill event sent %d automation messages", sends.Load())
+	}
+	var eventRuns, eventCharges int
+	check(db.QueryRow(ctx, "SELECT count(*) FROM automation_runs WHERE source_event_id=$1", skillEvent.EventID).Scan(&eventRuns))
+	check(db.QueryRow(ctx, `SELECT count(*) FROM usage_events u JOIN automation_runs r ON u.source_id=r.id::text WHERE r.source_event_id=$1`, skillEvent.EventID).Scan(&eventCharges))
+	if eventRuns != 1 || eventCharges != 1 {
+		t.Fatalf("duplicate event side effects: runs=%d charges=%d", eventRuns, eventCharges)
+	}
+	beforeInactive := sends.Load()
+	exec("UPDATE rules SET enabled=false WHERE id=$1", rule.ID)
+	inactiveEvent := skillEvent
+	inactiveEvent.EventID += ":disabled"
+	check(inst.ProcessSkillEvent(ctx, inactiveEvent))
+	exec("UPDATE rules SET enabled=true WHERE id=$1", rule.ID)
+	if sends.Load() != beforeInactive {
+		t.Fatal("disabled rule executed a queued skill event")
+	}
+	var logged int
+	check(db.QueryRow(ctx, "SELECT count(*) FROM rule_logs WHERE rule_id=$1", rule.ID).Scan(&logged))
+	if logged != 1 {
+		t.Fatalf("replayed skill event logged %d times", logged)
+	}
 	var result string
 	check(db.QueryRow(ctx, "SELECT action_taken FROM rule_logs WHERE user_id=42 AND detail='' ").Scan(&result))
 	if sends.Load() != 1 || !strings.Contains(result, "✅ call_skill: /checkin_rank") {
@@ -195,4 +242,160 @@ func TestSkillOrchestration(t *testing.T) {
 	if success != 4 || failed != 6 {
 		t.Fatalf("receipt counts: %d/%d", success, failed)
 	}
+	t.Run("retry only unconfirmed steps after restart", func(t *testing.T) {
+		exec(`INSERT INTO rules(tenant_id,bot_id,chat_id,name,trigger,actions) VALUES($1,$2,-123,'daily',
+		'{"type":"scheduled","config":{"interval":"1h"}}','[{"type":"call_skill","config":{"command":"rules"}},{"type":"call_skill","config":{"command":"poll_list"}}]')`, tenant, bot)
+		tick := func() {
+			skills.NewRuleEngine(db, rdb, tb).TickScheduledRules(ctx, bot, func(_, _, err string) { t.Error(err) })
+		}
+		tick()
+		tick()
+		if sends.Load() != 5 {
+			t.Fatalf("first step was sent %d times", sends.Load()-4)
+		}
+		var queued int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM automation_runs WHERE trigger_type='scheduled' AND status='queued'").Scan(&queued))
+		if queued != 1 {
+			t.Fatal("failed schedule was not queued for retry")
+		}
+		exec("UPDATE automation_runs SET next_attempt=now() WHERE trigger_type='scheduled'")
+		check(rdb.Set(ctx, pollKey, `[{"question":"Weekly poll"}]`, time.Minute).Err())
+		tick()
+		tick()
+		var steps, charges int
+		check(db.QueryRow(ctx, `SELECT (SELECT count(*) FROM automation_run_steps WHERE run_id=r.id AND status='succeeded'),
+		(SELECT count(*) FROM usage_events WHERE source_id=r.id::text) FROM automation_runs r WHERE trigger_type='scheduled' AND status='succeeded' AND attempt=2`).Scan(&steps, &charges))
+		if sends.Load() != 6 || steps != 2 || charges != 1 {
+			t.Fatalf("sends=%d steps=%d charges=%d", sends.Load(), steps, charges)
+		}
+	})
+	t.Run("lost receipt is quarantined", func(t *testing.T) {
+		exec("UPDATE rule_schedule_state SET last_run=now()-interval '2 hours'")
+		probe := skills.NewRuleEngine(db, rdb, tb)
+		called := 0
+		probe.SendSkill = func(string, *telebot.Chat, string, map[string]any) error { called++; return context.DeadlineExceeded }
+		for n := 0; n < 2; n++ {
+			probe.TickScheduledRules(ctx, bot, func(_, _, msg string) { t.Error(msg) })
+		}
+		var unknown int
+		if err := db.QueryRow(ctx, "SELECT count(*) FROM automation_runs WHERE status='failed' AND error='delivery_unknown'").Scan(&unknown); err != nil || unknown != 1 || called != 1 {
+			t.Fatalf("unknown=%d calls=%d err=%v", unknown, called, err)
+		}
+	})
+	t.Run("crash after an unknown receipt never replays automatically", func(t *testing.T) {
+		exec(`UPDATE automation_runs SET status='running',finished_at=NULL,error=NULL,touched_at=now()-interval '11 minutes'
+		WHERE error='delivery_unknown'`)
+		before := sends.Load()
+		engine.TickScheduledRules(ctx, bot, func(_, _, msg string) { t.Error(msg) })
+		var unknown int
+		check(db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE status='failed' AND error='delivery_unknown' AND finished_at IS NOT NULL`).Scan(&unknown))
+		if sends.Load() != before || unknown != 1 {
+			t.Fatal("crash replayed an uncertain delivery")
+		}
+	})
+	t.Run("concurrent schedule ticks claim one time slot", func(t *testing.T) {
+		exec("UPDATE rule_schedule_state SET last_run=now()-interval '2 hours'")
+		before := sends.Load()
+		done := make(chan struct{}, 12)
+		for n := 0; n < cap(done); n++ {
+			go func() {
+				engine.TickScheduledRules(ctx, bot, func(_, _, msg string) { t.Error(msg) })
+				done <- struct{}{}
+			}()
+		}
+		for n := 0; n < cap(done); n++ {
+			<-done
+		}
+		if sends.Load()-before != 2 {
+			t.Fatalf("two steps sent %d times", sends.Load()-before)
+		}
+	})
+	t.Run("superseded run stops before its next side effect", func(t *testing.T) {
+		exec("UPDATE rule_schedule_state SET last_run=now()-interval '2 hours'")
+		probe := skills.NewRuleEngine(db, rdb, tb)
+		calls := 0
+		probe.SendSkill = func(string, *telebot.Chat, string, map[string]any) error {
+			calls++
+			exec("UPDATE rules SET published_version=2,updated_at=now() WHERE name='daily'")
+			return nil
+		}
+		probe.TickScheduledRules(ctx, bot, func(_, _, msg string) { t.Error(msg) })
+		if calls != 1 {
+			t.Fatalf("sent %d actions after version changed", calls)
+		}
+	})
+	t.Run("recover pre-send crash with a bounded attempt budget", func(t *testing.T) {
+		exec(`INSERT INTO automation_runs(tenant_id,rule_id,version,bot_id,chat_id,trigger_type,status,attempt,due_at,touched_at)
+		 SELECT tenant_id,id,published_version,bot_id,chat_id,'scheduled','running',n,now()-n*interval '1 hour',now()-interval '11 minutes'
+		 FROM rules CROSS JOIN unnest(ARRAY[1,5]) n WHERE name='daily'`)
+		before := sends.Load()
+		engine.TickScheduledRules(ctx, bot, func(_, _, msg string) { t.Error(msg) })
+		var dead int
+		check(db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE status='dead' AND attempt=5 AND finished_at IS NOT NULL`).Scan(&dead))
+		if dead != 1 || sends.Load()-before != 2 {
+			t.Fatalf("dead=%d, sends=%d", dead, sends.Load()-before)
+		}
+	})
+	t.Run("last quota shared between workers", func(t *testing.T) {
+		exec(`UPDATE plan_features SET feature_value=(SELECT (count(*)+1)::text FROM usage_events WHERE tenant_id=$1 AND metric='automation_execution') WHERE plan='pro' AND feature_key='monthly_executions'`, tenant)
+		results := make(chan string, 12)
+		for i := 0; i < cap(results); i++ {
+			go func() { results <- strings.Join(engine.ExecuteScheduled(ctx, rule), ";") }()
+		}
+		ok := 0
+		for i := 0; i < cap(results); i++ {
+			r := <-results
+			if strings.Contains(r, "✅") {
+				ok++
+			} else if r != "quota exceeded" {
+				t.Error(r)
+			}
+		}
+		if ok != 1 {
+			t.Fatalf("executions allowed: %d", ok)
+		}
+	})
+	t.Run("concurrent delivery of one skill event is idempotent", func(t *testing.T) {
+		exec("UPDATE rules SET enabled=false WHERE id=$1", rule.ID)
+		exec(`INSERT INTO rules(tenant_id,bot_id,chat_id,name,trigger,actions) VALUES($1,$2,-123,'parallel event','{"type":"skill.rules.accepted"}','[{"type":"send_to_chat","config":{"text":"parallel event"}}]')`, tenant, bot)
+		exec("UPDATE plan_features SET feature_value='-1' WHERE plan='pro' AND feature_key='monthly_executions'")
+		event := skillEvent
+		event.EventID += ":parallel"
+		before := sends.Load()
+		done := make(chan error, 12)
+		for range cap(done) {
+			go func() { done <- inst.ProcessSkillEvent(ctx, event) }()
+		}
+		for range cap(done) {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		var count int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM automation_runs WHERE source_event_id=$1", event.EventID).Scan(&count))
+		if sends.Load()-before != 1 || count != 1 {
+			t.Fatalf("one event ran more than once: messages=%d runs=%d", sends.Load()-before, count)
+		}
+	})
+	t.Run("paid commerce event resolves safe order templates once", func(t *testing.T) {
+		exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,enabled,config) VALUES($1,-123,'commerce',true,'{}') ON CONFLICT(bot_id,chat_id,skill_id) DO UPDATE SET enabled=true`, bot)
+		exec(`INSERT INTO rules(tenant_id,bot_id,chat_id,name,trigger,actions) VALUES($1,$2,-123,'paid order','{"type":"skill.commerce.paid"}','[{"type":"reply","config":{"text":"{{event.order_number}} · {{event.product_name}} · {{event.amount}} {{event.currency}} · {{event.username}}"}}]')`, tenant, bot)
+		event := SkillEvent{BotID: bot, EventID: "commerce:paid:order-42", Trigger: "skill.commerce.paid", ChatID: chat, Actor: telebot.User{ID: 42, Username: "alice"}, Values: map[string]interface{}{"order_number": "TBH-ORDER-42", "product_name": "fixture product", "amount": "5.00", "currency": "USD"}}
+		before := sends.Load()
+		check(inst.ProcessSkillEvent(ctx, event))
+		check(inst.ProcessSkillEvent(ctx, event))
+		var runs int
+		check(db.QueryRow(ctx, "SELECT count(*) FROM automation_runs WHERE source_event_id=$1", event.EventID).Scan(&runs))
+		if sends.Load()-before != 1 || runs != 1 {
+			t.Fatalf("event replay was not deduplicated: sends=%d runs=%d", sends.Load()-before, runs)
+		}
+		event.EventID += ":old"
+		exec(`INSERT INTO automation_runs(tenant_id,rule_id,version,bot_id,chat_id,trigger_type,status,error,source_event_id)
+		 SELECT tenant_id,id,1,bot_id,chat_id,'skill.commerce.paid','failed','action_failed',$1 FROM rules WHERE name='paid order'`, event.EventID)
+		exec("UPDATE rules SET published_version=2 WHERE name='paid order'")
+		check(inst.ProcessSkillEvent(ctx, event))
+		if sends.Load()-before != 1 {
+			t.Fatal("stale event replayed on a different version")
+		}
+	})
 }

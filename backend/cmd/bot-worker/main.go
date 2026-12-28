@@ -215,6 +215,11 @@ func startTaskQueue(botID string, inst *botengine.Instance, stop <-chan struct{}
 				if err = json.Unmarshal(task.Payload, &payload); err == nil {
 					err = twoway.Deliver(context.Background(), database.Pool, inst.Bot, payload)
 				}
+			case "skill_event":
+				var event botengine.SkillEvent
+				if err = json.Unmarshal(task.Payload, &event); err == nil {
+					err = inst.ProcessSkillEvent(context.Background(), event)
+				}
 			default:
 				err = fmt.Errorf("unsupported task kind %s", task.Kind)
 			}

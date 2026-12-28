@@ -2,6 +2,7 @@ package commerce
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 )
 
 func TestPickupCodeFormatAndHashNormalization(t *testing.T) {
@@ -70,6 +72,36 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 		if _, err := db.Exec(ctx, string(migration)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := db.Exec(ctx, `CREATE TABLE worker_tasks(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),tenant_id uuid,bot_id uuid,kind text,payload jsonb,idempotency_key text NOT NULL DEFAULT '',status text NOT NULL DEFAULT 'pending',created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE automation_runs(rule_id uuid);`); err != nil {
+		t.Fatal(err)
+	}
+	legacyTenant, legacyBot := uuid.NewString(), uuid.NewString()
+	if _, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key,status,created_at)
+		VALUES($1,$2,'skill_event','{}','legacy-event','succeeded',now()-interval '1 minute'),($1,$2,'skill_event','{}','legacy-event','pending',now())`, legacyTenant, legacyBot); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := os.ReadFile("../../migrations/049_skill_event_deduplication.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	var historyRows, retainedKeys int
+	if err := db.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE idempotency_key='legacy-event') FROM worker_tasks WHERE bot_id=$1`, legacyBot).Scan(&historyRows, &retainedKeys); err != nil || historyRows != 2 || retainedKeys != 1 {
+		t.Fatalf("dedup migration should preserve task history with one retained key: rows=%d keys=%d err=%v", historyRows, retainedKeys, err)
+	}
+	down, err := os.ReadFile("../../migrations/down/049_skill_event_deduplication.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(down)); err != nil {
+		t.Fatalf("migration down 049: %v", err)
+	}
+	if _, err := db.Exec(ctx, string(migration)); err != nil {
+		t.Fatalf("migration up 049 after down: %v", err)
 	}
 	middleware.InitEncryption(strings.Repeat("commerce-test-key-", 2))
 
@@ -134,6 +166,28 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	if _, err := svc.MarkPaid(ctx, order.ID, "stripe", "old-payment", 500, "USD"); err != nil {
 		t.Fatal(err)
 	}
+	if code, err := svc.MarkPaid(ctx, order.ID, "stripe", "old-payment", 500, "USD"); err != nil || code != "" {
+		t.Fatalf("duplicate callback must be a no-op: %v", err)
+	}
+	if err := taskqueue.EnqueueOnce(ctx, db, botID, "skill_event", "commerce:paid:"+order.ID, []byte(`{"retry":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	var payload []byte
+	if err := db.QueryRow(ctx, `SELECT payload FROM worker_tasks WHERE kind='skill_event' AND bot_id=$1`, botID).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]interface{}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		t.Fatal(err)
+	}
+	values, _ := event["values"].(map[string]interface{})
+	if values["order_number"] != order.Number || values["amount"] != "5.00" || strings.Contains(string(payload), "old-payment") || strings.Contains(string(payload), "secret-one") || strings.Contains(string(payload), "pickup") {
+		t.Fatalf("unsafe or incomplete paid-event payload: %s", payload)
+	}
+	var paidEvents int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM worker_tasks WHERE kind='skill_event' AND bot_id=$1`, botID).Scan(&paidEvents); err != nil || paidEvents != 1 {
+		t.Fatalf("payment callback replay queued %d paid events: %v", paidEvents, err)
+	}
 	if err := db.QueryRow(ctx, `SELECT status FROM commerce_orders WHERE id=$1`, order.ID).Scan(&status); err != nil || status != "completed" {
 		t.Fatalf("late payment should consume remaining stock: status=%s err=%v", status, err)
 	}
@@ -181,5 +235,29 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	var preserved bool
 	if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM commerce_inventory_items WHERE order_id=$1 AND status='reserved') AND EXISTS(SELECT FROM commerce_orders WHERE id=$2 AND status='paid_pending_stock')`, fourth.ID, third.ID).Scan(&preserved); err != nil || !preserved {
 		t.Fatalf("late payment consumed another reservation: %v", err)
+	}
+	checkPaid := func() {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(ctx, `SELECT count(*) FROM worker_tasks WHERE bot_id=$1 AND payload->>'event_id'=$2`, botID, "commerce:paid:"+third.ID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("payment must fire exactly once, independent of restocking: %d, %v", n, err)
+		}
+	}
+	checkPaid()
+	if _, err := db.Exec(ctx, `INSERT INTO commerce_inventory_items(tenant_id,product_id,secret_ciphertext) VALUES($1,$2,'restock')`, tenantID, productID); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := svc.MarkPaid(ctx, third.ID, "stripe", "late", 500, "USD"); err != nil || code == "" {
+		t.Fatalf("restocking should complete the order: %v", err)
+	}
+	checkPaid()
+	if _, err := db.Exec(ctx, `ALTER TABLE worker_tasks ADD CONSTRAINT reject_new_tasks CHECK (false) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.MarkPaid(ctx, fourth.ID, "stripe", "fourth", 500, "USD"); err == nil {
+		t.Fatal("expected enqueue failure")
+	}
+	if err := db.QueryRow(ctx, `SELECT status FROM commerce_orders WHERE id=$1 AND NOT EXISTS (SELECT FROM commerce_pickup_codes WHERE order_id=$1)`, fourth.ID).Scan(&status); err != nil || status != "pending" {
+		t.Fatalf("failed enqueue must roll back the order and code: %s, %v", status, err)
 	}
 }

@@ -26,19 +26,24 @@ import (
 
 // Rule 规则定义
 type Rule struct {
-	ID          string        `json:"id"`
-	TenantID    string        `json:"tenant_id"`
-	BotID       *string       `json:"bot_id,omitempty"`
-	ChatID      *int64        `json:"chat_id,omitempty"`
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Trigger     TriggerConfig `json:"trigger"`
-	Conditions  []Condition   `json:"conditions"`
-	Actions     []Action      `json:"actions"`
-	Priority    int           `json:"priority"`
-	Enabled     bool          `json:"enabled"`
-	CreatedAt   time.Time     `json:"created_at"`
-	UpdatedAt   time.Time     `json:"updated_at"`
+	Version       *int   `json:"published_version,omitempty"`
+	Lifecycle     string `json:"lifecycle_status,omitempty"`
+	SourceEventID string `json:"-"`
+	run           *execution
+	path          string
+	ID            string        `json:"id"`
+	TenantID      string        `json:"tenant_id"`
+	BotID         *string       `json:"bot_id,omitempty"`
+	ChatID        *int64        `json:"chat_id,omitempty"`
+	Name          string        `json:"name"`
+	Description   string        `json:"description"`
+	Trigger       TriggerConfig `json:"trigger"`
+	Conditions    []Condition   `json:"conditions"`
+	Actions       []Action      `json:"actions"`
+	Priority      int           `json:"priority"`
+	Enabled       bool          `json:"enabled"`
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
 }
 
 // TriggerConfig 触发器配置
@@ -125,31 +130,70 @@ func (e *Engine) EvaluateEvent(rule Rule, trigger string, msg *telebot.Message) 
 }
 
 // ExecuteActions 执行规则动作
-func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Message) []string {
+func (e *Engine) ExecuteActions(ctx context.Context, rule Rule, msg *telebot.Message, eventValues ...map[string]interface{}) []string {
 	if rule.ChatID != nil && (msg == nil || msg.Chat == nil || *rule.ChatID != msg.Chat.ID) {
 		return []string{"❌ trigger: group mismatch"}
 	}
+	if e.DB == nil || msg == nil || msg.Chat == nil {
+		return []string{"❌ execution unavailable"}
+	}
+	run, err := e.beginRun(ctx, rule, msg.Chat.ID)
+	if err != nil || run == nil {
+		return []string{"❌ cannot record execution"}
+	}
+	if run.duplicate {
+		return []string{"already processed"}
+	}
+	rule.run = run
+	defer func() {
+		if p := recover(); p != nil {
+			run.status, run.reason = "failed", "delivery_unknown"
+			run.finish(ctx, e.DB)
+			panic(p)
+		}
+		run.finish(ctx, e.DB)
+	}()
 	if err := e.checkSkillSource(ctx, rule); err != nil {
+		run.status, run.reason = "failed", "source_unavailable"
 		return []string{"❌ trigger: " + err.Error()}
 	}
-	if !consumeExecutionQuota(ctx, e.DB, rule.TenantID) {
+	ok, err := consumeExecutionQuota(ctx, e.DB, rule.TenantID, run.id)
+	if err != nil {
+		run.status, run.reason = "queued", "quota_check_failed"
+		return []string{"❌ quota check failed"}
+	}
+	if !ok {
+		run.status, run.reason = "failed", "quota_exceeded"
 		return []string{"quota exceeded"}
 	}
 	botID := ""
 	if rule.BotID != nil {
 		botID = *rule.BotID
 	}
-	results, _ := e.executeActionTree(ctx, rule, botID, rule.Actions, msg, 0, map[string]bool{})
+	values := map[string]interface{}{}
+	if len(eventValues) > 0 && eventValues[0] != nil {
+		values = eventValues[0]
+	}
+	results, _ := e.executeActionTree(ctx, rule, botID, rule.Actions, msg, values, 0, map[string]bool{})
+	for _, line := range results {
+		if run.status == "" && strings.HasPrefix(line, "❌") {
+			run.status, run.reason = "failed", "invalid_action"
+		}
+	}
 	return results
 }
 
-func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string, actions []Action, msg *telebot.Message, depth int, active map[string]bool) ([]string, bool) {
+func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string, actions []Action, msg *telebot.Message, eventValues map[string]interface{}, depth int, active map[string]bool) ([]string, bool) {
 	tenantID := rule.TenantID
 	if depth > 8 {
 		return []string{"❌ action: maximum execution depth exceeded"}, true
 	}
 	var results []string
 	for index, action := range actions {
+		if rule.run != nil && rule.run.status == "failed" {
+			return results, true
+		}
+		node := fmt.Sprintf("%saction-%d", rule.path, index)
 		if action.Type == "branch" || action.Type == "if" {
 			branch, _, branchErr := branchForAction(action)
 			if branchErr != nil {
@@ -159,7 +203,13 @@ func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string,
 				}
 				continue
 			}
-			matched, err := e.evaluateBranch(ctx, tenantID, branch.If, msg)
+			name, err := rule.run.step(ctx, e.DB, node, action.Type, func() (string, error) {
+				matched, err := e.evaluateBranch(ctx, tenantID, branch.If, msg)
+				if matched {
+					return "then", err
+				}
+				return "else", err
+			})
 			if err != nil {
 				results = append(results, fmt.Sprintf("❌ branch: %v", err))
 				if action.OnError == "stop" {
@@ -167,12 +217,14 @@ func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string,
 				}
 				continue
 			}
-			selected, name := branch.Else, "else"
-			if matched {
-				selected, name = branch.Then, "then"
+			selected := branch.Else
+			if name == "then" {
+				selected = branch.Then
 			}
 			results = append(results, "✅ branch: "+name)
-			nested, stopped := e.executeActionTree(ctx, rule, botID, selected, msg, depth+1, active)
+			childRule := rule
+			childRule.path = node + "/" + name + "/"
+			nested, stopped := e.executeActionTree(ctx, childRule, botID, selected, msg, eventValues, depth+1, active)
 			results = append(results, nested...)
 			if stopped {
 				return results, true
@@ -196,7 +248,9 @@ func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string,
 				continue
 			}
 			active[key] = true
-			child, stopped := e.executeActionTree(ctx, rule, botID, nested, msg, depth+1, active)
+			childRule := rule
+			childRule.path = node + "/subflow/"
+			child, stopped := e.executeActionTree(ctx, childRule, botID, nested, msg, eventValues, depth+1, active)
 			results = append(results, child...)
 			delete(active, key)
 			if stopped && action.OnError == "stop" {
@@ -207,7 +261,9 @@ func (e *Engine) executeActionTree(ctx context.Context, rule Rule, botID string,
 		if action.Type == "call_skill" && rule.ChatID == nil {
 			return append(results, "❌ call_skill: select a bot and group for skill orchestration"), true
 		}
-		result, err := e.executeAction(ctx, action, msg, rule.Trigger.Type, tenantID, botID)
+		result, err := rule.run.step(ctx, e.DB, node, action.Type, func() (string, error) {
+			return e.executeAction(ctx, action, msg, rule.Trigger.Type, tenantID, botID, eventValues)
+		})
 		if err != nil {
 			label := action.Type
 			if action.Type == "call_skill" && depth == 0 {
@@ -592,12 +648,13 @@ func (e *Engine) PlanRule(ctx context.Context, rule Rule, event map[string]inter
 	case TriggerMemberLeave:
 		matched, err = e.EvaluateMemberLeave(ctx, rule, msg)
 	case TriggerScheduled:
+		msg = &telebot.Message{Chat: msg.Chat}
 		matched = rule.Enabled
 	default:
 		if SkillFor(rule.Trigger.Type, SkillEvents) == "" {
 			err = fmt.Errorf("unsupported trigger type: %s", rule.Trigger.Type)
 		} else {
-			msg = &telebot.Message{Chat: msg.Chat, Sender: msg.Sender}
+			msg = &telebot.Message{ID: msg.ID, Chat: msg.Chat, Sender: msg.Sender}
 			trigger := eventString(event["event_type"])
 			if trigger == "" {
 				trigger = rule.Trigger.Type
@@ -635,6 +692,23 @@ func (e *Engine) planActionTree(ctx context.Context, tenantID, botID, triggerTyp
 			steps = append(steps, step)
 			continue
 		}
+		resolved, templateErr := resolveActionTemplates(action, eventTemplateValues(triggerType, msg, event))
+		if templateErr != nil {
+			step.Status, step.Error = "failed", templateErr.Error()
+			step.Output["error"] = templateErr.Error()
+			steps = append(steps, step)
+			if action.OnError == "stop" {
+				stoppedHere = true
+				skipped = true
+			}
+			continue
+		}
+		for _, key := range []string{"text", "reason", "body_template"} {
+			if original, ok := action.Config[key].(string); ok && eventPlaceholder.MatchString(original) {
+				step.Output["resolved_"+key] = resolved.Config[key]
+			}
+		}
+		action = resolved
 		fail := func(err error) {
 			step.Status, step.Error = "failed", err.Error()
 			step.Output["error"] = err.Error()
@@ -753,16 +827,6 @@ func (e *Engine) loadSubflow(ctx context.Context, tenantID string, action Action
 	return actions, fmt.Sprintf("%s@%d", key, version), nil
 }
 
-func consumeExecutionQuota(ctx context.Context, db *pgxpool.Pool, tenantID string) bool {
-	if db == nil || tenantID == "" {
-		return false
-	}
-	tag, err := db.Exec(ctx, `INSERT INTO usage_events(tenant_id,metric,quantity)
-		SELECT t.id,'automation_execution',1 FROM tenants t JOIN plan_features pf ON pf.plan=t.plan AND pf.feature_key='monthly_executions'
-		WHERE t.id=$1 AND (pf.feature_value::bigint=-1 OR (SELECT COALESCE(SUM(quantity),0) FROM usage_events WHERE tenant_id=t.id AND metric='automation_execution' AND occurred_at>=date_trunc('month',NOW()))<pf.feature_value::bigint)`, tenantID)
-	return err == nil && tag.RowsAffected() == 1
-}
-
 // ExecuteScheduled 执行「定时触发」规则：构造指向规则所在群的合成消息，
 // 依次执行动作（send_to_chat / webhook / reply 降级为发送 等）。
 // 定时触发无来源消息，delete/mute/kick/ban 等依赖发送者的动作会被跳过并记录。
@@ -859,7 +923,12 @@ func ChangeWarning(ctx context.Context, rdb *redis.Client, botID string, chatID,
 	return changeWarning.Run(ctx, rdb, []string{key}, userID, remove, time.Now().UTC().Format(time.RFC3339), reason, days*86400).Int()
 }
 
-func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, tenantID, botID string) (string, error) {
+func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.Message, triggerType, tenantID, botID string, eventValues map[string]interface{}) (string, error) {
+	resolved, err := resolveActionTemplates(action, eventTemplateValues(triggerType, msg, eventValues))
+	if err != nil {
+		return "", err
+	}
+	action = resolved
 	if err := validateAction(action, msg, botID); err != nil {
 		return "", err
 	}
@@ -880,8 +949,10 @@ func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.
 		}
 		if msg.Sender == nil || msg.ID <= 0 {
 			// 定时触发等无来源消息场景：降级为发送到规则所在群
-			if _, err := e.Bot.Send(msg.Chat, text); err != nil {
+			if sent, err := e.Bot.Send(msg.Chat, text); err != nil {
 				return "", err
+			} else if sent == nil || sent.ID <= 0 {
+				return "", ErrMissingReceipt
 			}
 			return "sent", nil
 		}
@@ -933,7 +1004,10 @@ func (e *Engine) executeAction(ctx context.Context, action Action, msg *telebot.
 		if text == "" {
 			return "", fmt.Errorf("text is empty")
 		}
-		_, err := e.Bot.Send(msg.Chat, text)
+		sent, err := e.Bot.Send(msg.Chat, text)
+		if err == nil && (sent == nil || sent.ID <= 0) {
+			return "", ErrMissingReceipt
+		}
 		return "sent", err
 
 	case "forward":
@@ -1025,10 +1099,11 @@ func (e *Engine) postWebhook(rawURL, method, secret, bodyTpl string, msg *telebo
 	}
 	if bodyTpl != "" {
 		var tpl map[string]interface{}
-		if err := json.Unmarshal([]byte(bodyTpl), &tpl); err == nil {
-			for k, v := range tpl {
-				payload[k] = v
-			}
+		if err := json.Unmarshal([]byte(bodyTpl), &tpl); err != nil {
+			return fmt.Errorf("invalid webhook body template: %w", err)
+		}
+		for k, v := range tpl {
+			payload[k] = v
 		}
 	}
 
@@ -1126,7 +1201,7 @@ func getBoolConfig(config map[string]interface{}, key string, defaultVal bool) b
 func LoadRules(ctx context.Context, db *pgxpool.Pool, botID string, chatID int64) ([]Rule, error) {
 	rows, err := db.Query(ctx,
 		`SELECT id, tenant_id, bot_id, chat_id, name, description, 
-		        trigger, conditions, actions, priority, enabled, created_at, updated_at
+		        trigger, conditions, actions, priority, enabled, created_at, updated_at, published_version
 		 FROM rules WHERE enabled = true AND tenant_id = (SELECT tenant_id FROM bots WHERE id=$1)
 		 AND (bot_id IS NULL OR bot_id = $1)
 		 AND (chat_id IS NULL OR chat_id = $2)
@@ -1143,7 +1218,7 @@ func LoadRules(ctx context.Context, db *pgxpool.Pool, botID string, chatID int64
 		if err := rows.Scan(&r.ID, &r.TenantID, &r.BotID, &r.ChatID,
 			&r.Name, &r.Description,
 			&triggerJSON, &conditionsJSON, &actionsJSON,
-			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt, &r.Version); err != nil {
 			continue
 		}
 		json.Unmarshal(triggerJSON, &r.Trigger)

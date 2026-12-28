@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
 	"time"
@@ -190,7 +192,11 @@ func (h *CollaborationHandler) RequestApproval(c *gin.Context) {
 		return
 	}
 	id := uuid.NewString()
-	_, err := database.Pool.Exec(context.Background(), `INSERT INTO automation_approvals(id,tenant_id,rule_id,version,requested_by,note) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM automation_versions WHERE rule_id=$3 AND version=$4 AND status='draft') ON CONFLICT(rule_id,version) DO UPDATE SET status='pending',requested_by=EXCLUDED.requested_by,note=EXCLUDED.note,rejection_reason='',submission_count=automation_approvals.submission_count+1,reviewed_by=NULL,reviewed_at=NULL`, id, tenantID, ruleID, req.Version, middleware.GetUserID(c), req.Note)
+	err := database.Pool.QueryRow(context.Background(), `INSERT INTO automation_approvals(id,tenant_id,rule_id,version,requested_by,note) SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT 1 FROM automation_versions WHERE rule_id=$3 AND version=$4 AND status='draft' AND tenant_id=$2) ON CONFLICT(rule_id,version) DO UPDATE SET status='pending',requested_by=EXCLUDED.requested_by,note=EXCLUDED.note,rejection_reason='',submission_count=automation_approvals.submission_count+1,reviewed_by=NULL,reviewed_at=NULL,created_at=NOW() WHERE automation_approvals.status='rejected' RETURNING id`, id, tenantID, ruleID, req.Version, middleware.GetUserID(c), req.Note).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		Error(c, 409, "draft unavailable or already submitted")
+		return
+	}
 	if err != nil {
 		Error(c, 500, "request approval failed")
 		return

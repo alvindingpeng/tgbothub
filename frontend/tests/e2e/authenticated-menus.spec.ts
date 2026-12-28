@@ -56,6 +56,70 @@ const impactMenu = {
 
 test.beforeEach(async ({ page }) => mockAuthenticatedAPI(page));
 
+test('failed automation writes preserve server state', async ({page})=>{
+  const rule={id:'review',name:'Daily fixture',enabled:true,trigger:{type:'message'},conditions:[],actions:[{type:'reply',config:{text:'Welcome'}}]};
+  await page.route('**/api/rules',r=>r.fulfill({json:[rule]}));
+  await page.route('**/api/rules/review**',r=>r.fulfill({status:403,json:{error:'Review denied'}}));
+  await page.goto('/CN/automation');
+  await page.getByTitle('暂停',{exact:true}).click();
+  await expect(page.getByText('Review denied').first()).toBeVisible();
+  await expect(page.getByTitle('暂停',{exact:true})).toBeEnabled();
+  page.once('dialog',d=>d.accept());
+  await page.getByTitle('删除',{exact:true}).click();
+  await expect(page.getByTitle('删除',{exact:true})).toBeEnabled();
+  await expect(page.getByText(rule.name)).toBeVisible();
+});
+
+test('automation drafts can be rejected, resubmitted, published and restored', async ({page}) => {
+  const definition = {name:'Review fixture',trigger:{type:'message'},conditions:[],actions:[{type:'reply',config:{text:'Hello'}}]};
+  let status = 'draft', review = '', restored = false;
+  await page.route('**/api/rules', r => r.fulfill({json:[{...definition,id:'flow',enabled:true,has_pending:review==='pending',published_version:restored?3:status==='published'?2:1}]}));
+  await page.route('**/api/automations/flow/versions',r=>r.fulfill({json:[
+    ...(restored?[{version:3,status:'published',definition}]:[]),
+    {version:2,status,definition:{...definition,name:'Second'},review_status:review,review_id:'ticket',rejection_reason:review==='rejected'?'Fix timing':''},
+    {version:1,status:status==='draft'?'published':'superseded',definition},
+  ]}));
+  await page.route('**/api/automations/flow/approvals', r=>{
+    expect(r.request().postDataJSON().version).toBe(2);
+    review='pending'; return r.fulfill({json:{id:'ticket'}});
+  });
+  await page.route('**/api/automation-approvals/ticket', r=>{
+    const body=r.request().postDataJSON();
+    if(body.status==='rejected') expect(body.reason).toBe('Fix timing');
+    review=body.status; return r.fulfill({json:{}});
+  });
+  await page.route('**/api/automations/flow/versions/2/publish',r=>{status='published';return r.fulfill({json:{published_version:2}});});
+  await page.route('**/api/automations/flow/versions/1/rollback',r=>{status='superseded';restored=true;return r.fulfill({json:{published_version:3}});});
+  await page.goto('/CN/automation');
+  await page.getByTitle('编辑',{exact:true}).click();
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
+  await click('提交审批'); await click('驳回');
+  await expect(page.getByRole('button',{name:'确认驳回'})).toBeDisabled();
+  await page.getByLabel('驳回理由').fill('Fix timing'); await click('确认驳回');
+  await expect(page.getByText('Fix timing')).toBeVisible();
+  await click('提交审批'); await click('审批通过');
+  page.once('dialog',d=>d.accept()); await click('发布版本');
+  await expect(page.getByText(/v2 · 运行版本/)).toBeVisible();
+  page.once('dialog',d=>d.accept()); await click('回滚至此版');
+  await expect(page.getByText(/v3 · 运行版本/)).toBeVisible();
+});
+
+test('unknown automation delivery requires explicit confirmation and current version', async ({page}) => {
+  let retries=0;
+  const items=['current','obsolete'].map(id=>({id,kind:'scheduled',source:'automation',state:'failed',status:'unknown',attempts:1,updated_at:'2026-12-25'}));
+  await page.route('**/api/ops/tasks?*',r=>r.fulfill({json:{items,total:2,failed:2,active:0}}));
+  await page.route('**/api/ops/tasks/automation/*',r=>r.fulfill({json:{current:r.request().url().endsWith('/current'),version:1,due_at:'2026-12-25',reason:'delivery_unknown',steps:[{node:'action-1',action:'send_to_chat',ms:50,status:'unknown'}]}}));
+  await page.route('**/api/ops/tasks/automation/current/retry?confirm_not_received=true',r=>{retries++;return r.fulfill({json:{}});});
+  await page.goto('/CN/tasks');
+  await expect(page.getByText('执行步骤')).toHaveCount(2);
+  for(const row of await page.getByText('执行步骤').all()) await row.click();
+  await expect(page.getByText(/版本已变更/)).toBeVisible();
+  const retry=page.getByRole('button',{name:'确认未收到并补发'});
+  await expect(retry).toHaveCount(1);
+  page.once('dialog',d=>d.dismiss()); await retry.click(); expect(retries).toBe(0);
+  page.once('dialog',d=>d.accept()); await retry.click(); await expect.poll(()=>retries).toBe(1);
+});
+
 test('skill dry run excludes credentials and invalidates stale results', async ({page}) => {
   await page.route('**/api/skills', r => r.fulfill({json:[{id:'ai-assistant',name:'问答样例',name_en:'AI fixture',category:'content',tier:'free',enabled:true,commands_meta:[],secret_fields:['api_key'],config_schema:[{key:'api_key',label:'API Key',type:'text',default:''}]}]}));
   await page.route('**/chats/-123/skills', r => r.fulfill({json:[]}));

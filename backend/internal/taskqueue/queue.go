@@ -24,9 +24,31 @@ type Task struct {
 
 func Enqueue(ctx context.Context, db *pgxpool.Pool, botID, kind string, payload []byte) error {
 	key := fmt.Sprintf("%x", sha256.Sum256(append([]byte(kind+":"), payload...)))
+	return enqueue(ctx, db, botID, kind, key, payload, false)
+}
+
+// EnqueueOnce keeps the first task for a stable source event even after it is completed.
+func EnqueueOnce(ctx context.Context, db *pgxpool.Pool, botID, kind, sourceID string, payload []byte) error {
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(kind+":"+sourceID)))
+	return enqueue(ctx, db, botID, kind, key, payload, true)
+}
+
+func EnqueueOnceTx(ctx context.Context, tx pgx.Tx, botID, kind, sourceID string, payload []byte) error {
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(kind+":"+sourceID)))
+	_, err := tx.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key)
+		SELECT tenant_id,id,$2,$3,$4 FROM bots WHERE id=$1
+		ON CONFLICT DO NOTHING`, botID, kind, payload, key)
+	return err
+}
+
+func enqueue(ctx context.Context, db *pgxpool.Pool, botID, kind, key string, payload []byte, permanent bool) error {
+	conflict := "ON CONFLICT (bot_id,kind,idempotency_key) WHERE idempotency_key<>'' AND status IN ('pending','running') DO NOTHING"
+	if permanent {
+		conflict = "ON CONFLICT DO NOTHING"
+	}
 	_, err := db.Exec(ctx, `INSERT INTO worker_tasks(tenant_id,bot_id,kind,payload,idempotency_key)
 		SELECT tenant_id,id,$2,$3,$4 FROM bots WHERE id=$1
-		ON CONFLICT (bot_id,kind,idempotency_key) WHERE idempotency_key<>'' AND status IN ('pending','running') DO NOTHING`, botID, kind, payload, key)
+		`+conflict, botID, kind, payload, key)
 	return err
 }
 

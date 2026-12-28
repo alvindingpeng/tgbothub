@@ -29,6 +29,7 @@ var SkillEvents = []SkillBinding{
 	{"skill.checkin.completed", "checkin", "每日签到成功", "Check-in credited"},
 	{"skill.auto-reply.replied", "auto-reply", "关键词回复成功", "Keyword reply sent"},
 	{"skill.custom-commands.triggered", "custom-commands", "自定义命令回复成功", "Custom command replied"},
+	{"skill.commerce.paid", "commerce", "商城订单支付成功", "Store order paid"},
 }
 
 // Only non-mutating commands which cannot emit another skill event.
@@ -113,8 +114,12 @@ func (e *Engine) SkillRefs(ctx context.Context, r Rule) ([]SkillRef, []ActionIss
 					walk(nested, depth+1)
 					delete(active, key)
 				}
+			case "mute", "kick", "ban", "warn":
+				if r.Trigger.Type == TriggerScheduled {
+					issues = append(issues, ActionIssue{"no_source_user", "Scheduled events have no user", id, "error"})
+				}
 			case "delete_message", "forward":
-				if source != "" {
+				if source != "" || r.Trigger.Type == TriggerScheduled {
 					issues = append(issues, ActionIssue{"no_source_message", "Skill events have no source message. Use send to chat instead.", id, "error"})
 				}
 			}
@@ -254,7 +259,13 @@ func (e *Engine) invokeSkill(ctx context.Context, tenant, bot string, msg *teleb
 	if err != nil {
 		return "", err
 	}
-	if e.SendSkill == nil || e.SendSkill(bot, msg.Chat, command, cfg) != nil {
+	if e.SendSkill == nil {
+		return "", fmt.Errorf("/%s delivery failed", command)
+	}
+	if err := e.SendSkill(bot, msg.Chat, command, cfg); err != nil {
+		if deliveryUncertain(err) {
+			return "", ErrMissingReceipt
+		}
 		return "", fmt.Errorf("/%s delivery failed", command)
 	}
 	return "/" + command, nil

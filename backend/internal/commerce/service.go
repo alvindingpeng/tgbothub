@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/telegrambothub/backend/internal/middleware"
+	"github.com/telegrambothub/backend/internal/taskqueue"
 )
 
 type Service struct{ DB *pgxpool.Pool }
@@ -214,9 +215,10 @@ func (s Service) MarkPaid(ctx context.Context, orderID, channel, transactionID s
 		return "", err
 	}
 	defer tx.Rollback(ctx)
-	var tenantID, productID, status, orderCurrency string
+	var tenantID, productID, botID, username, orderNumber, productName, status, orderCurrency string
+	var chatID, telegramUserID int64
 	var expected int64
-	err = tx.QueryRow(ctx, `SELECT tenant_id,product_id,status,currency,ROUND(amount*100)::bigint FROM commerce_orders WHERE id=$1 AND channel=$2 FOR UPDATE`, orderID, channel).Scan(&tenantID, &productID, &status, &orderCurrency, &expected)
+	err = tx.QueryRow(ctx, `SELECT tenant_id,product_id,bot_id,chat_id,telegram_user_id,telegram_username,order_number,product_name,status,currency,ROUND(amount*100)::bigint FROM commerce_orders WHERE id=$1 AND channel=$2 FOR UPDATE`, orderID, channel).Scan(&tenantID, &productID, &botID, &chatID, &telegramUserID, &username, &orderNumber, &productName, &status, &orderCurrency, &expected)
 	if err != nil {
 		return "", fmt.Errorf("商城订单不存在")
 	}
@@ -231,6 +233,21 @@ func (s Service) MarkPaid(ctx context.Context, orderID, channel, transactionID s
 	}
 	if !strings.EqualFold(orderCurrency, currency) {
 		return "", fmt.Errorf("商城订单币种不匹配")
+	}
+	// Payment is independent of fulfillment. Restocking an already paid order must not emit a new event.
+	if status != "paid_pending_stock" {
+		eventID := "commerce:paid:" + orderID
+		payload, err := json.Marshal(map[string]any{
+			"bot_id": botID, "event_id": eventID, "trigger": "skill.commerce.paid", "chat_id": chatID,
+			"actor":  map[string]any{"id": telegramUserID, "username": username},
+			"values": map[string]any{"order_number": orderNumber, "product_name": productName, "amount": fmt.Sprintf("%d.%02d", expected/100, expected%100), "currency": orderCurrency},
+		})
+		if err != nil {
+			return "", err
+		}
+		if err = taskqueue.EnqueueOnceTx(ctx, tx, botID, "skill_event", eventID, payload); err != nil {
+			return "", err
+		}
 	}
 	var inventoryID string
 	err = tx.QueryRow(ctx, `SELECT id FROM commerce_inventory_items WHERE order_id=$1 AND tenant_id=$2 AND product_id=$3 AND status='reserved' FOR UPDATE`, orderID, tenantID, productID).Scan(&inventoryID)
@@ -261,7 +278,7 @@ func (s Service) MarkPaid(ctx context.Context, orderID, channel, transactionID s
 	if _, err = tx.Exec(ctx, `INSERT INTO commerce_pickup_codes(tenant_id,order_id,code_hash,code_ciphertext,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '30 days')`, tenantID, orderID, hash, cipher); err != nil {
 		return "", err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE commerce_orders SET status='completed',delivery_status='delivered',paid_at=NOW(),provider_transaction_id=NULLIF($2,''),updated_at=NOW() WHERE id=$1`, orderID, transactionID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE commerce_orders SET status='completed',delivery_status='delivered',paid_at=COALESCE(paid_at,NOW()),provider_transaction_id=NULLIF($2,''),updated_at=NOW() WHERE id=$1`, orderID, transactionID); err != nil {
 		return "", err
 	}
 	return code, tx.Commit(ctx)

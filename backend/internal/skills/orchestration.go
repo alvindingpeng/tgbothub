@@ -41,7 +41,7 @@ func NewRuleEngine(db *pgxpool.Pool, rdb *redis.Client, bot *telebot.Bot) *rulee
 			sent, err = bot.Send(chat, text, opts)
 		}
 		if err == nil && (sent == nil || sent.ID <= 0) {
-			return errors.New("missing message receipt")
+			return ruleengine.ErrMissingReceipt
 		}
 		return err
 	}

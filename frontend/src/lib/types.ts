@@ -226,6 +226,7 @@ export interface SchemaTriggerMeta {
   desc_i18n_key?: string;
   has_source_message: boolean;
   requires_chat_binding: boolean;
+  template_variables?: string[];
   params?: SchemaParamSpec[];
 }
 

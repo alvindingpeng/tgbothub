@@ -47,7 +47,14 @@ func (h *AutomationHandler) CreateDraft(c *gin.Context) {
 		Error(c, http.StatusBadRequest, "invalid TCA definition")
 		return
 	}
-	definition, _ := json.Marshal(req.Definition)
+	saveDraft(c, tenantID, ruleID, req.Definition, req.ChangeNote)
+}
+
+func saveDraft(c *gin.Context, tenantID, ruleID string, d automationDefinition, note string) {
+	if !AuthorizeRuleScope(c, tenantID, d.BotID, d.ChatID) || !allowSkillBindings(c, d) {
+		return
+	}
+	definition, _ := json.Marshal(d)
 	tx, err := database.Pool.Begin(context.Background())
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "create draft failed")
@@ -61,7 +68,7 @@ func (h *AutomationHandler) CreateDraft(c *gin.Context) {
 	}
 	if err == nil {
 		_, err = tx.Exec(context.Background(), `INSERT INTO automation_versions(tenant_id,rule_id,version,status,definition,change_note,created_by)
-			VALUES($1,$2,$3,'draft',$4,$5,$6)`, tenantID, ruleID, version, definition, req.ChangeNote, middleware.GetUserID(c))
+			VALUES($1,$2,$3,'draft',$4,$5,$6)`, tenantID, ruleID, version, definition, note, middleware.GetUserID(c))
 	}
 	if err != nil || tx.Commit(context.Background()) != nil {
 		Error(c, http.StatusInternalServerError, "create draft failed")
@@ -76,8 +83,10 @@ func (h *AutomationHandler) ListVersions(c *gin.Context) {
 	if !AuthorizeWorkspace(c, PermissionView) || !AuthorizeRule(c, tenantID, ruleID) {
 		return
 	}
-	rows, err := database.Pool.Query(context.Background(), `SELECT version,status,definition,change_note,created_by,created_at,published_at
-		FROM automation_versions WHERE tenant_id=$1 AND rule_id=$2 ORDER BY version DESC`, tenantID, ruleID)
+	rows, err := database.Pool.Query(c.Request.Context(), `SELECT v.version,v.status,v.definition,v.change_note,v.created_by,v.created_at,v.published_at,
+		COALESCE(a.id::text,''),COALESCE(a.status,''),COALESCE(a.rejection_reason,'')
+		FROM automation_versions v LEFT JOIN automation_approvals a USING(tenant_id,rule_id,version)
+		WHERE v.tenant_id=$1 AND v.rule_id=$2 ORDER BY v.version DESC`, tenantID, ruleID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "query versions failed")
 		return
@@ -89,9 +98,17 @@ func (h *AutomationHandler) ListVersions(c *gin.Context) {
 		var status, note string
 		var definition json.RawMessage
 		var createdBy, createdAt, publishedAt interface{}
-		if rows.Scan(&version, &status, &definition, &note, &createdBy, &createdAt, &publishedAt) == nil {
-			items = append(items, gin.H{"version": version, "status": status, "definition": definition, "change_note": note, "created_by": createdBy, "created_at": createdAt, "published_at": publishedAt})
+		var reviewID, reviewStatus, reason string
+		if rows.Scan(&version, &status, &definition, &note, &createdBy, &createdAt, &publishedAt, &reviewID, &reviewStatus, &reason) != nil {
+			Error(c, 500, "cannot read version")
+			return
 		}
+		items = append(items, gin.H{"version": version, "status": status, "definition": definition, "change_note": note, "created_by": createdBy, "created_at": createdAt, "published_at": publishedAt,
+			"review_id": reviewID, "review_status": reviewStatus, "rejection_reason": reason})
+	}
+	if rows.Err() != nil {
+		Error(c, 500, "cannot list versions")
+		return
 	}
 	c.JSON(http.StatusOK, items)
 }
@@ -116,8 +133,17 @@ func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 	}
 	defer tx.Rollback(context.Background())
 	var raw []byte
-	if err = tx.QueryRow(context.Background(), `SELECT definition FROM automation_versions WHERE tenant_id=$1 AND rule_id=$2 AND version=$3`, tenantID, ruleID, version).Scan(&raw); err != nil {
-		Error(c, http.StatusNotFound, "version not found")
+	var state string
+	if _, err = tx.Exec(c.Request.Context(), "SELECT pg_advisory_xact_lock(hashtext($1))", ruleID); err != nil {
+		Error(c, 500, "lock failed")
+		return
+	}
+	if err = tx.QueryRow(c.Request.Context(), `SELECT definition,status FROM automation_versions WHERE tenant_id=$1 AND rule_id=$2 AND version=$3 FOR UPDATE`, tenantID, ruleID, version).Scan(&raw, &state); err != nil {
+		Error(c, 404, "version not found")
+		return
+	}
+	if rollback && state != "superseded" || !rollback && state != "draft" {
+		Error(c, 409, "invalid version state")
 		return
 	}
 	if !rollback {
@@ -138,10 +164,7 @@ func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 	}
 	publishVersion := version
 	if rollback {
-		_, err = tx.Exec(context.Background(), `SELECT pg_advisory_xact_lock(hashtext($1))`, ruleID)
-		if err == nil {
-			err = tx.QueryRow(context.Background(), `SELECT COALESCE(MAX(version),0)+1 FROM automation_versions WHERE rule_id=$1`, ruleID).Scan(&publishVersion)
-		}
+		err = tx.QueryRow(context.Background(), `SELECT COALESCE(MAX(version),0)+1 FROM automation_versions WHERE rule_id=$1`, ruleID).Scan(&publishVersion)
 		if err == nil {
 			_, err = tx.Exec(context.Background(), `INSERT INTO automation_versions(tenant_id,rule_id,version,status,definition,change_note,created_by,published_at)
 				VALUES($1,$2,$3,'published',$4,$5,$6,NOW())`, tenantID, ruleID, publishVersion, raw, "rollback to version "+strconv.Itoa(version), middleware.GetUserID(c))
@@ -159,6 +182,9 @@ func (h *AutomationHandler) publishVersion(c *gin.Context, rollback bool) {
 		_, err = tx.Exec(context.Background(), `UPDATE rules SET name=$3,description=$4,bot_id=$5,chat_id=$6,trigger=$7,conditions=$8,actions=$9,
 			priority=$10,enabled=TRUE,lifecycle_status='published',published_version=$11,updated_at=NOW() WHERE id=$1 AND tenant_id=$2`,
 			ruleID, tenantID, d.Name, d.Description, d.BotID, d.ChatID, trigger, conditions, actions, d.Priority, publishVersion)
+	}
+	if err == nil {
+		_, err = tx.Exec(c.Request.Context(), `UPDATE automation_runs SET status='failed',error='version_changed',finished_at=now(),touched_at=now() WHERE tenant_id=$1 AND rule_id=$2 AND status='queued' AND version IS DISTINCT FROM $3`, tenantID, ruleID, publishVersion)
 	}
 	if err != nil || tx.Commit(context.Background()) != nil {
 		Error(c, http.StatusInternalServerError, "publish failed")

@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -28,7 +27,8 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 
 	rows, err := database.Pool.Query(context.Background(),
 		`SELECT r.id, r.tenant_id, r.bot_id, r.chat_id, r.name, r.description,
-		        r.trigger, r.conditions, r.actions, r.priority, r.enabled, r.created_at, r.updated_at
+		        r.trigger, r.conditions, r.actions, r.priority, r.enabled, r.created_at, r.updated_at, r.published_version, r.lifecycle_status,
+		        EXISTS(SELECT 1 FROM automation_approvals a WHERE a.tenant_id=r.tenant_id AND a.rule_id=r.id AND a.status='pending')
 		 FROM rules r
 		 WHERE r.tenant_id = $1
 		 ORDER BY r.priority DESC, r.created_at DESC`, userID)
@@ -38,15 +38,20 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 	}
 	defer rows.Close()
 
-	var rules []ruleengine.Rule
+	type listedRule struct {
+		ruleengine.Rule
+		Pending bool `json:"has_pending"`
+	}
+	rules := make([]listedRule, 0)
 	for rows.Next() {
-		var r ruleengine.Rule
+		var r listedRule
 		var triggerJSON, conditionsJSON, actionsJSON []byte
 		if err := rows.Scan(&r.ID, &r.TenantID, &r.BotID, &r.ChatID,
 			&r.Name, &r.Description,
 			&triggerJSON, &conditionsJSON, &actionsJSON,
-			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			continue
+			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt, &r.Version, &r.Lifecycle, &r.Pending); err != nil {
+			Error(c, 500, "cannot read rule")
+			return
 		}
 		json.Unmarshal(triggerJSON, &r.Trigger)
 		json.Unmarshal(conditionsJSON, &r.Conditions)
@@ -54,195 +59,109 @@ func (h *RuleHandler) ListRules(c *gin.Context) {
 		rules = append(rules, r)
 	}
 
-	if rules == nil {
-		rules = []ruleengine.Rule{}
+	if rows.Err() != nil {
+		Error(c, 500, "cannot list rules")
+		return
 	}
 	c.JSON(http.StatusOK, rules)
 }
 
 // CreateRule 创建规则
 func (h *RuleHandler) CreateRule(c *gin.Context) {
-	userID := middleware.GetTenantID(c)
-	plan := planutil.EffectivePlanByTenant(context.Background(), database.Pool, userID)
-	var limit, count int
-	_ = database.Pool.QueryRow(context.Background(), `SELECT COALESCE((SELECT feature_value::int FROM plan_features WHERE plan=$1 AND feature_key='max_automations'),5)`, plan).Scan(&limit)
-	_ = database.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM rules WHERE tenant_id=$1`, userID).Scan(&count)
-	if limit >= 0 && count >= limit {
-		Error(c, http.StatusPaymentRequired, "automation quota exceeded")
+	ctx, tenant := c.Request.Context(), middleware.GetTenantID(c)
+	if c.GetString("api_key_id") == "" && !AuthorizeWorkspace(c, PermissionEdit) {
 		return
 	}
-
-	var req struct {
-		Name        string                   `json:"name" binding:"required"`
-		Description string                   `json:"description"`
-		BotID       *string                  `json:"bot_id"`
-		ChatID      *int64                   `json:"chat_id"`
-		Trigger     ruleengine.TriggerConfig `json:"trigger" binding:"required"`
-		Conditions  []ruleengine.Condition   `json:"conditions"`
-		Actions     []ruleengine.Action      `json:"actions" binding:"required"`
-		Priority    int                      `json:"priority"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效: " + err.Error()})
+	var d automationDefinition
+	if c.ShouldBindJSON(&d) != nil || strings.TrimSpace(d.Name) == "" {
+		Error(c, 400, "invalid rule")
 		return
 	}
-
-	if req.Conditions == nil {
-		req.Conditions = []ruleengine.Condition{}
+	if d.Conditions == nil {
+		d.Conditions = []ruleengine.Condition{}
 	}
-	if req.Actions == nil {
-		req.Actions = []ruleengine.Action{}
-	}
-
-	if !AuthorizeRuleScope(c, userID, req.BotID, req.ChatID) {
+	if !AuthorizeRuleScope(c, tenant, d.BotID, d.ChatID) || !allowSkillBindings(c, d) {
 		return
 	}
-	if !allowSkillBindings(c, automationDefinition{BotID: req.BotID, ChatID: req.ChatID, Trigger: req.Trigger, Actions: req.Actions}) {
-		return
-	}
-
-	triggerJSON, _ := json.Marshal(req.Trigger)
-	conditionsJSON, _ := json.Marshal(req.Conditions)
-	actionsJSON, _ := json.Marshal(req.Actions)
-
-	id := uuid.New().String()
-	now := time.Now()
-
-	_, err := database.Pool.Exec(context.Background(),
-		`INSERT INTO rules (id, tenant_id, bot_id, chat_id, name, description, trigger, conditions, actions, priority, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
-		id, userID, req.BotID, req.ChatID, req.Name, req.Description,
-		triggerJSON, conditionsJSON, actionsJSON, req.Priority, now)
+	plan := planutil.EffectivePlanByTenant(ctx, database.Pool, tenant)
+	tx, err := database.Pool.Begin(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建失败: " + err.Error()})
+		Error(c, 500, "draft unavailable")
 		return
 	}
-
-	c.JSON(http.StatusCreated, ruleengine.Rule{
-		ID:          id,
-		TenantID:    userID,
-		BotID:       req.BotID,
-		ChatID:      req.ChatID,
-		Name:        req.Name,
-		Description: req.Description,
-		Trigger:     req.Trigger,
-		Conditions:  req.Conditions,
-		Actions:     req.Actions,
-		Priority:    req.Priority,
-		Enabled:     true,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	})
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE", tenant); err != nil {
+		Error(c, 500, "quota check failed")
+		return
+	}
+	var limit, count int
+	if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT feature_value::int FROM plan_features WHERE plan=$1 AND feature_key='max_automations'),5), (SELECT count(*) FROM rules WHERE tenant_id=$2)`, plan, tenant).Scan(&limit, &count); err != nil {
+		Error(c, 500, "quota check failed")
+		return
+	}
+	if limit >= 0 && count >= limit {
+		Error(c, 402, "automation quota exceeded")
+		return
+	}
+	id := uuid.NewString()
+	_, err = tx.Exec(ctx, `INSERT INTO rules(id,tenant_id,bot_id,chat_id,name,description,trigger,conditions,actions,priority,enabled,lifecycle_status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,'draft')`, id, tenant, d.BotID, d.ChatID, d.Name, d.Description, d.Trigger, d.Conditions, d.Actions, d.Priority)
+	if err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO automation_versions(tenant_id,rule_id,version,status,definition,created_by) VALUES($1,$2,1,'draft',$3,NULLIF($4,'')::uuid)`, tenant, id, d, middleware.GetUserID(c))
+	}
+	if err != nil || tx.Commit(ctx) != nil {
+		Error(c, 500, "create draft failed")
+		return
+	}
+	Audit(c, "automation.draft.create", "rule", id, gin.H{"version": 1})
+	c.JSON(201, gin.H{"id": id, "version": 1, "enabled": false, "lifecycle_status": "draft", "definition": d})
 }
 
 // UpdateRule 更新规则
 func (h *RuleHandler) UpdateRule(c *gin.Context) {
-	userID := middleware.GetTenantID(c)
-	ruleID := c.Param("id")
-
-	var req struct {
-		Name        *string                   `json:"name"`
-		Description *string                   `json:"description"`
-		Trigger     *ruleengine.TriggerConfig `json:"trigger"`
-		Conditions  *[]ruleengine.Condition   `json:"conditions"`
-		Actions     *[]ruleengine.Action      `json:"actions"`
-		Priority    *int                      `json:"priority"`
-		Enabled     *bool                     `json:"enabled"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		Error(c, http.StatusBadRequest, "参数无效")
+	tenant, id := middleware.GetTenantID(c), c.Param("id")
+	if !AuthorizeWorkspace(c, PermissionEdit) || !AuthorizeRule(c, tenant, id) {
 		return
 	}
-
-	if !AuthorizeRule(c, userID, ruleID) {
+	var d automationDefinition
+	if !loadRuleDefinition(c, &d, false) {
 		return
 	}
-	if req.Trigger != nil || req.Actions != nil || req.Enabled != nil && *req.Enabled {
-		if !allowStoredSkillBindings(c, userID, ruleID, req.Trigger, req.Actions) {
-			return
-		}
-	}
-
-	// 构建动态 UPDATE 语句
-	setClauses := []string{}
-	args := []interface{}{ruleID}
-	argIdx := 2
-
-	if req.Name != nil {
-		setClauses = append(setClauses, fmt.Sprintf("name = $%d", argIdx))
-		args = append(args, *req.Name)
-		argIdx++
-	}
-	if req.Description != nil {
-		setClauses = append(setClauses, fmt.Sprintf("description = $%d", argIdx))
-		args = append(args, *req.Description)
-		argIdx++
-	}
-	if req.Trigger != nil {
-		triggerJSON, err := json.Marshal(req.Trigger)
-		if err == nil {
-			setClauses = append(setClauses, fmt.Sprintf("trigger = $%d::jsonb", argIdx))
-			args = append(args, triggerJSON)
-			argIdx++
-		}
-	}
-	if req.Conditions != nil {
-		conditionsJSON, err := json.Marshal(req.Conditions)
-		if err == nil {
-			setClauses = append(setClauses, fmt.Sprintf("conditions = $%d::jsonb", argIdx))
-			args = append(args, conditionsJSON)
-			argIdx++
-		}
-	}
-	if req.Actions != nil {
-		actionsJSON, err := json.Marshal(req.Actions)
-		if err == nil {
-			setClauses = append(setClauses, fmt.Sprintf("actions = $%d::jsonb", argIdx))
-			args = append(args, actionsJSON)
-			argIdx++
-		}
-	}
-	if req.Priority != nil {
-		setClauses = append(setClauses, fmt.Sprintf("priority = $%d", argIdx))
-		args = append(args, *req.Priority)
-		argIdx++
-	}
-	if req.Enabled != nil {
-		setClauses = append(setClauses, fmt.Sprintf("enabled = $%d", argIdx))
-		args = append(args, *req.Enabled)
-		argIdx++
-	}
-
-	if len(setClauses) == 0 {
-		Error(c, http.StatusBadRequest, "没有提供要更新的字段")
+	// Legacy partial updates must create a reviewable version, not change the live projection.
+	var fields map[string]json.RawMessage
+	if c.ShouldBindJSON(&fields) != nil || len(fields) == 0 || fields["enabled"] != nil {
+		Error(c, 400, "use the toggle endpoint for activation")
 		return
 	}
-
-	query := fmt.Sprintf("UPDATE rules SET %s, updated_at = NOW() WHERE id = $1", strings.Join(setClauses, ", "))
-	_, err := database.Pool.Exec(context.Background(), query, args...)
-	if err != nil {
-		Error(c, http.StatusInternalServerError, "更新失败")
+	// A supplied top-level field replaces its entire value, including nested maps.
+	if fields["trigger"] != nil {
+		d.Trigger = ruleengine.TriggerConfig{}
+	}
+	if fields["actions"] != nil {
+		d.Actions = nil
+	}
+	if fields["conditions"] != nil {
+		d.Conditions = nil
+	}
+	raw, _ := json.Marshal(fields)
+	if json.Unmarshal(raw, &d) != nil || strings.TrimSpace(d.Name) == "" {
+		Error(c, 400, "invalid definition")
 		return
 	}
-
-	OKMessage(c, "规则已更新")
+	saveDraft(c, tenant, id, d, "Edited via rules API")
 }
 
-func allowStoredSkillBindings(c *gin.Context, tenant, id string, trigger *ruleengine.TriggerConfig, actions *[]ruleengine.Action) bool {
-	var d automationDefinition
-	if err := database.Pool.QueryRow(c.Request.Context(), "SELECT bot_id,chat_id,trigger,actions FROM rules WHERE id=$1 AND tenant_id=$2", id, tenant).Scan(&d.BotID, &d.ChatID, &d.Trigger, &d.Actions); err != nil {
-		Error(c, 500, "cannot verify skill bindings")
+func loadRuleDefinition(c *gin.Context, d *automationDefinition, published bool) bool {
+	var state string
+	if err := database.Pool.QueryRow(c.Request.Context(), `SELECT name,coalesce(description,''),bot_id,chat_id,trigger,conditions,actions,priority,lifecycle_status FROM rules WHERE id=$1 AND tenant_id=$2`, c.Param("id"), middleware.GetTenantID(c)).Scan(&d.Name, &d.Description, &d.BotID, &d.ChatID, &d.Trigger, &d.Conditions, &d.Actions, &d.Priority, &state); err != nil {
+		Error(c, 500, "cannot load rule")
 		return false
 	}
-	if trigger != nil {
-		d.Trigger = *trigger
+	if published && state != "published" {
+		Error(c, 409, "publish draft before enabling")
+		return false
 	}
-	if actions != nil {
-		d.Actions = *actions
-	}
-	return allowSkillBindings(c, d)
+	return true
 }
 
 // DeleteRule 删除规则
@@ -264,13 +183,13 @@ func (h *RuleHandler) DeleteRule(c *gin.Context) {
 	OKMessage(c, "规则已删除")
 }
 
-// ToggleRule 开���规则
+// ToggleRule 启停已发布的规则
 func (h *RuleHandler) ToggleRule(c *gin.Context) {
 	userID := middleware.GetTenantID(c)
 	ruleID := c.Param("id")
 
 	var req struct {
-		Enabled bool `json:"enabled"`
+		Enabled *bool `json:"enabled" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		Error(c, http.StatusBadRequest, "参数无效")
@@ -281,12 +200,13 @@ func (h *RuleHandler) ToggleRule(c *gin.Context) {
 		return
 	}
 
-	if req.Enabled && !allowStoredSkillBindings(c, userID, ruleID, nil, nil) {
+	var d automationDefinition
+	if *req.Enabled && (!loadRuleDefinition(c, &d, true) || !AuthorizeRuleScope(c, userID, d.BotID, d.ChatID) || !allowSkillBindings(c, d)) {
 		return
 	}
 	_, err := database.Pool.Exec(context.Background(),
-		`UPDATE rules SET enabled = $2, updated_at = NOW() WHERE id = $1`,
-		ruleID, req.Enabled)
+		`UPDATE rules SET enabled = $2, updated_at = NOW() WHERE id = $1 AND tenant_id=$3`,
+		ruleID, *req.Enabled, userID)
 	if err != nil {
 		Error(c, http.StatusInternalServerError, "操作失败")
 		return

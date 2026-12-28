@@ -15,7 +15,7 @@ import (
 func LoadScheduledRules(ctx context.Context, db *pgxpool.Pool, botID string) ([]Rule, error) {
 	rows, err := db.Query(ctx,
 		`SELECT id, tenant_id, bot_id, chat_id, name, description,
-		        trigger, conditions, actions, priority, enabled, created_at, updated_at
+		        trigger, conditions, actions, priority, enabled, created_at, updated_at, published_version
 		 FROM rules
 		 WHERE enabled = true AND trigger->>'type' = 'scheduled'
 		   AND tenant_id = (SELECT tenant_id FROM bots WHERE id=$1)
@@ -33,7 +33,7 @@ func LoadScheduledRules(ctx context.Context, db *pgxpool.Pool, botID string) ([]
 		if err := rows.Scan(&r.ID, &r.TenantID, &r.BotID, &r.ChatID,
 			&r.Name, &r.Description,
 			&triggerJSON, &conditionsJSON, &actionsJSON,
-			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.Priority, &r.Enabled, &r.CreatedAt, &r.UpdatedAt, &r.Version); err != nil {
 			continue
 		}
 		json.Unmarshal(triggerJSON, &r.Trigger)
@@ -53,8 +53,12 @@ func LoadScheduledRules(ctx context.Context, db *pgxpool.Pool, botID string) ([]
 // TickScheduledRules 调度器每轮调用：找出到期的「定时触发」规则并执行。
 // logger 签名与 skills/scheduler.go 的 schedLogger 一致：func(action, skill, detail string)。
 func (engine *Engine) TickScheduledRules(ctx context.Context, botID string, logger func(string, string, string)) {
-	db, rdb, bot := engine.DB, engine.Redis, engine.Bot
+	db, bot := engine.DB, engine.Bot
 	if db == nil || bot == nil {
+		return
+	}
+	if err := engine.recoverRuns(ctx, botID); err != nil {
+		logger("scheduled", "recover", err.Error())
 		return
 	}
 	rules, err := LoadScheduledRules(ctx, db, botID)
@@ -67,41 +71,25 @@ func (engine *Engine) TickScheduledRules(ctx context.Context, botID string, logg
 	}
 	now := time.Now()
 	for _, rule := range rules {
-		due, _ := scheduledDue(ctx, db, rule, now)
-		if !due {
-			continue
-		}
-		// R7 水平扩展：per-rule 分布式锁，多实例部署下同一规则到点仅执行一次。
-		lockKey := "rule_sched_lock:" + rule.ID
-		if !AcquireLock(ctx, rdb, lockKey, 60*time.Second) {
-			continue // 其它实例正在执行本规则
-		}
-		// 锁内二次校验（可能已被刚完成执行的实例更新 last_run）
-		if due2, _ := scheduledDue(ctx, db, rule, now); !due2 {
-			ReleaseLock(ctx, rdb, lockKey)
-			continue
-		}
 		rule.BotID = &botID
+		run, err := engine.claimSchedule(ctx, rule, now)
+		if err != nil {
+			logger("scheduled", "claim", err.Error())
+			continue
+		}
+		if run == nil {
+			continue
+		}
+		rule.run = run
 		results := engine.ExecuteScheduled(ctx, rule)
-		detail := strings.Join(results, "; ")
-		LogRuleExecution(ctx, db, rule.ID, botID, derefChat(rule.ChatID), 0, "", TriggerScheduled, true, "scheduled", detail)
-		saveScheduleLastRun(ctx, db, rule.ID, now)
-		ReleaseLock(ctx, rdb, lockKey) // 先写 last_run 再放锁，避免竞态重复执行
+		LogRuleExecution(ctx, db, rule.ID, botID, *rule.ChatID, 0, "", TriggerScheduled, true, "scheduled", strings.Join(results, "; "))
 	}
-}
-
-func derefChat(id *int64) int64 {
-	if id == nil {
-		return 0
-	}
-	return *id
 }
 
 // scheduledDue 判断规则是否到期，并返回下一次预计触发时间（用于日志/调度）。
-func scheduledDue(ctx context.Context, db *pgxpool.Pool, rule Rule, now time.Time) (bool, time.Time) {
+func scheduledDue(rule Rule, last, now time.Time) (bool, time.Time) {
 	cfg := rule.Trigger.Config
 	mode := getStringConfig(cfg, "mode", "interval")
-	last := getScheduleLastRun(ctx, db, rule.ID)
 
 	if mode == "daily" {
 		at := getStringConfig(cfg, "at", "09:00")
@@ -155,21 +143,4 @@ func parseHHMM(s string) int {
 		m = 0
 	}
 	return h*60 + m
-}
-
-func getScheduleLastRun(ctx context.Context, db *pgxpool.Pool, ruleID string) time.Time {
-	var t time.Time
-	err := db.QueryRow(ctx, `SELECT last_run FROM rule_schedule_state WHERE rule_id = $1`, ruleID).Scan(&t)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
-}
-
-func saveScheduleLastRun(ctx context.Context, db *pgxpool.Pool, ruleID string, t time.Time) {
-	_, _ = db.Exec(ctx,
-		`INSERT INTO rule_schedule_state (rule_id, last_run, updated_at)
-		 VALUES ($1, $2, NOW())
-		 ON CONFLICT (rule_id) DO UPDATE SET last_run = EXCLUDED.last_run, updated_at = NOW()`,
-		ruleID, t)
 }

@@ -4,6 +4,17 @@ All releases use semantic versions. Git tags are prefixed with `v`, for example
 `v1.0.0`, and the tag must match the version in the repository root `VERSION`
 file.
 
+## 1.4.0 - 2026-12-28
+
+- Preview and apply Community safety, Member onboarding or Community engagement as one change. Check prerequisites, customize verification timeouts for new instances and undo from history unless settings have changed. Menu synchronization is queued with the change.
+- Add trigger-specific event variables to Studio and automation, including JSON-safe webhook templates. Keep the runtime identity and group binding authoritative.
+
+- Save new and edited rules as inactive drafts. Review, reject with a reason, resubmit, publish and restore versions in the automation editor. Only approved versions can be published.
+- Persist scheduled automation runs, checkpoint confirmed actions and branch decisions, and charge each run once. Retry known failures up to five attempts. Uncertain outcomes require explicit confirmation in the task center.
+- Queue store payment events in the order transaction, including out-of-stock payments. Restocking does not replay the payment. Templates never receive pickup codes or inventory contents. Private redemption is not a group trigger.
+- Apply migrations 047–049 before starting workers. Keep them in place on an application rollback. A schema downgrade discards schedule metadata, combination history and event keys; back up and drain work first.
+- Exercise the approval lifecycle against an isolated API on desktop and mobile; include PostgreSQL and Redis integration checks on development and release branches.
+
 ## 1.3.0 - 2026-12-25
 
 - Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.

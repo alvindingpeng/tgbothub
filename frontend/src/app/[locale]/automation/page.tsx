@@ -3,6 +3,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import AppShell from '@/components/layout/AppShell';
 import RuleFlowEditor from './RuleFlowEditor';
+import RuleVersions, {type Revision} from './RuleVersions';
 import StudioLab from '@/components/automation/StudioLab';
 import ActionListEditor, {
   newAction as makeAction,
@@ -46,7 +47,10 @@ interface Condition {
   negate?: boolean;
 }
 // Action 类型统一由 ActionListEditor 导出（含 M3 on_error / M4 branch）
-interface Rule {
+export interface Rule {
+  lifecycle_status?:string;
+  published_version?:number;
+  has_pending?: boolean;
   id: string;
   name: string;
   description?: string;
@@ -140,6 +144,7 @@ export default function AutomationPage() {
     value: t.type,
     label: pickLabel(t.i18n_key, t.label_zh, t.label_en),
     desc: pickLabel(t.desc_i18n_key, t.desc_zh, t.desc_en),
+    variables: t.template_variables || [],
   })), [schemas, locale]);
   const schemaFields = useMemo(() => (schemas?.fields || []).map((f) => ({
     value: f.value,
@@ -275,7 +280,12 @@ export default function AutomationPage() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
-  const [versions, setVersions] = useState<Array<{version:number;status:string;change_note?:string}>>([]);
+  const [versions,setVersions]=useState<Revision[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [versionsFailed, setVersionsFailed] = useState(false);
+  const [writing,setWriting]=useState('');
+  const [logsFailed,setLogsFailed]=useState(false);
+  const [pendingOnly,setPendingOnly]=useState(false);
   const [comments, setComments] = useState<Array<{id:string;body:string;author_name?:string;resolved:boolean}>>([]);
   const [commentBody, setCommentBody] = useState('');
   const [debugResult, setDebugResult] = useState<{issues?: Array<Record<string, unknown>>; steps?: Array<Record<string, unknown>>} | null>(null);
@@ -409,6 +419,7 @@ export default function AutomationPage() {
   const fetchRules = async () => {
     setLoading(true);
     try {
+      setLoadError('');
       const res = await api.get('/rules');
       setRules(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
@@ -456,7 +467,14 @@ export default function AutomationPage() {
   const runSimulation = async () => {
     setDebugging(true);
     try {
-      const res = await api.post('/automations/simulate', { definition: buildPayload(), event: { event_type: triggerType, text: 'preview', user_id: 1, chat_id: Number(targetChat) || undefined } });
+      const event = {
+        event_type: triggerType, chat_id: Number(targetChat) || undefined,
+        ...(triggerType !== 'scheduled' && { user_id: 1, username: 'preview' }),
+        ...(triggerType === 'skill.commerce.paid'
+          ? { order_number: 'DEMO-001', product_name: zh ? '示例商品' : 'Sample product', amount: '5.00', currency: 'USD' }
+          : triggerType !== 'scheduled' && { message_id: 1, text: 'preview' }),
+      };
+      const res = await api.post('/automations/simulate', { definition: buildPayload(), event });
       setDebugResult(res.data);
       setVisibleSteps((res.data.steps || []).length ? 1 : 0);
     } finally {
@@ -482,6 +500,9 @@ export default function AutomationPage() {
     setScheduleTz('');
     setEditingId(null);
     setDraftVersion(null);
+    setVersions([]);
+    setComments([]);
+    setCommentBody('');
     setError('');
   };
 
@@ -490,11 +511,34 @@ export default function AutomationPage() {
     setShowModal(true);
   };
 
-  const openEdit = async (rule: Rule, focus = '') => {
-    setDraftVersion(null);
+  useEffect(() => {
+    if (!editingId) return;
+    let current = true;
+    const base = '/automations/' + editingId;
+    setVersionsFailed(false);
+    api.get(base + '/versions').then(({data}) => {
+      if (current) setVersions(Array.isArray(data) ? data : []);
+    }).catch(() => { if (current) setVersionsFailed(true); });
+    api.get(base + '/comments').then(({data}) => {
+      if (current) setComments(Array.isArray(data) ? data : []);
+    }).catch(() => { /* shared error toast */ });
+    return () => { current = false; };
+  }, [editingId, revision]);
+
+  const refreshVersions = () => {
+    setVersions([]);
+    setRevision(n => n + 1);
+    void fetchRules();
+  };
+  const openEdit = (rule: Rule, focus = '') => {
+    setEditingId(rule.id);
+    loadDefinition(rule, rule.published_version ?? (rule.lifecycle_status === 'draft' ? 1 : null), focus);
+    setShowModal(true);
+  };
+  const loadDefinition = (rule: Revision['definition'], version: number | null, focus = '') => {
+    setDraftVersion(version);
     setFocusNodeId(focus);
     if (focus) setVisualMode(true);
-    setEditingId(rule.id);
     setName(rule.name);
     setDescription(rule.description || '');
     setScopeBot(rule.bot_id || '');
@@ -518,10 +562,6 @@ export default function AutomationPage() {
     setScheduleAt((tCfg.at as string) || '09:00');
     setScheduleTz((tCfg.tz as string) || '');
     setError('');
-    setShowModal(true);
-    const [versionRes, commentRes] = await Promise.allSettled([api.get(`/automations/${rule.id}/versions`),api.get(`/automations/${rule.id}/comments`)]);
-    setVersions(versionRes.status === 'fulfilled' && Array.isArray(versionRes.value.data) ? versionRes.value.data : []);
-    setComments(commentRes.status === 'fulfilled' && Array.isArray(commentRes.value.data) ? commentRes.value.data : []);
   };
 
   const addComment = async () => {
@@ -568,7 +608,7 @@ export default function AutomationPage() {
       triggerType === 'scheduled'
         ? scheduleMode === 'interval'
           ? { mode: 'interval', interval: scheduleInterval }
-          : { mode: 'daily', at: scheduleAt, tz: scheduleTz }
+          : { mode: 'daily', at: scheduleAt, tz: scheduleTz || userTz }
         : {};
 
     const payload: Record<string, unknown> = {
@@ -596,16 +636,12 @@ export default function AutomationPage() {
     const payload = buildPayload();
     setSaving(true);
     try {
-      if (editingId) {
-		const res = await api.post(`/automations/${editingId}/drafts`, { definition: payload, change_note: 'Edited in automation studio' });
-		setDraftVersion(Number(res.data.version));
-		return;
-      } else {
-        await api.post('/rules', payload);
-      }
-      setShowModal(false);
-      resetForm();
-      await fetchRules();
+      const {data} = editingId
+        ? await api.post('/automations/' + editingId + '/drafts', {definition: payload, change_note: 'Edited in automation studio'})
+        : await api.post('/rules', payload);
+      setEditingId(editingId || data.id);
+      setDraftVersion(data.version);
+      refreshVersions();
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : tr('retry');
       setError(tr('saveFailed') + msg);
@@ -614,38 +650,22 @@ export default function AutomationPage() {
     }
   };
 
-  const requestApproval = async () => {
-    if (!editingId || !draftVersion) return;
-    setSaving(true);
-    try {
-      await api.post(`/automations/${editingId}/approvals`, { version: draftVersion, note: 'Ready for review' });
-      setShowModal(false);
-      resetForm();
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : tr('retry'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleToggle = async (id: string, currentEnabled: boolean) => {
     const newEnabled = !currentEnabled;
-    setRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: newEnabled } : r)));
+    setWriting(id);
     try {
       await api.post(`/rules/${id}/toggle`, { enabled: newEnabled });
-    } catch {
-      /* optimistic, keep local state on failure */
-    }
+      setRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: newEnabled } : r)));
+    } catch { /* shared error toast */ } finally { setWriting(''); }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm(tr('confirmDelete'))) return;
-    setRules((prev) => prev.filter((r) => r.id !== id));
+    setWriting(id);
     try {
       await api.delete(`/rules/${id}`);
-    } catch {
-      /* optimistic */
-    }
+      setRules((prev) => prev.filter((r) => r.id !== id));
+    } catch { /* shared error toast */ } finally { setWriting(''); }
   };
 
   // ============ 日志 ============
@@ -653,18 +673,20 @@ export default function AutomationPage() {
     setLogRule(rule);
     setShowLogs(true);
     setLogsLoading(true);
+    setLogsFailed(false);
     setLogs([]);
     try {
       const res = await api.get(`/rules/${rule.id}/logs`);
       setLogs(Array.isArray(res.data) ? res.data : []);
     } catch {
-      setLogs([]);
+      setLogsFailed(true);
     } finally {
       setLogsLoading(false);
     }
   };
 
   const triggerDesc = TRIGGERS.find((t) => t.value === triggerType)?.desc || '';
+  const pending = rules.filter(r => r.has_pending);
 
   return (
     <AppShell
@@ -712,6 +734,8 @@ export default function AutomationPage() {
 
       {loading ? (
         <div className="text-sm text-text-muted">{tr('loading')}</div>
+      ) : loadError ? (
+        <button className="text-sm text-accent" onClick={fetchRules}>{tr('retry')}</button>
       ) : rules.length === 0 ? (
         <div className="bg-card border border-border rounded-card shadow-sm p-12 flex flex-col items-center justify-center">
           <div className="w-14 h-14 rounded-xl flex items-center justify-center bg-tertiary mb-4">
@@ -727,13 +751,17 @@ export default function AutomationPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="text-sm text-text-secondary">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
             {tr('listCount', { n: rules.length })}
             <span className="mx-2">·</span>
             <span className="text-success">{tr('listEnabled', { n: rules.filter((r) => r.enabled).length })}</span>
+            <button aria-pressed={pendingOnly} className="rounded-md bg-tertiary px-2 py-1 text-xs aria-pressed:text-accent" onClick={() => setPendingOnly(!pendingOnly)}>
+              {pendingOnly ? (zh ? '全部规则' : 'All rules') : (zh ? '待审批' : 'Pending review') + ' (' + pending.length + ')'}
+            </button>
           </div>
 
-          {rules.map((rule) => (
+          {pendingOnly && !pending.length && <p className="text-sm">{zh ? '没有待审批的规则' : 'No pending reviews'}</p>}
+          {(pendingOnly ? pending : rules).map((rule) => (
             <div
               key={rule.id}
               className={cn(
@@ -741,7 +769,7 @@ export default function AutomationPage() {
                 rule.enabled ? 'border-success/40' : 'border-border',
               )}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
                 <div className="flex items-start gap-3 flex-1 min-w-0">
                   <div
                     className={cn(
@@ -753,7 +781,10 @@ export default function AutomationPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold">{rule.name}</span>
+                      <span className="text-sm font-semibold break-all">{rule.name}</span>
+                      {rule.lifecycle_status === 'draft' && <span className="text-xs">{zh ? '未发布草稿' : 'Unpublished draft'}</span>}
+                      {rule.published_version && <span className="text-xs">v{rule.published_version}</span>}
+                      {rule.has_pending && <button className="text-xs text-accent" onClick={() => openEdit(rule)}>{zh ? '待审批' : 'Pending review'}</button>}
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-medium">
                         {triggerLabel(rule.trigger?.type)}
                       </span>
@@ -812,6 +843,7 @@ export default function AutomationPage() {
                   </button>
                   <button
                     onClick={() => handleDelete(rule.id)}
+                    disabled={!!writing}
                     className="p-1.5 rounded-md hover:bg-tertiary transition-colors text-text-secondary hover:text-danger"
                     title={tr('titleDelete')}
                   >
@@ -819,11 +851,13 @@ export default function AutomationPage() {
                   </button>
                   <button
                     onClick={() => handleToggle(rule.id, rule.enabled)}
+                    disabled={!!writing || rule.lifecycle_status === 'draft'}
+                    role="switch" aria-checked={rule.enabled}
                     className={cn(
                       'relative w-10 h-[22px] rounded-[11px] transition-colors cursor-pointer ml-1',
                       rule.enabled ? 'bg-success' : 'bg-border-light',
                     )}
-                    title={rule.enabled ? tr('togglePause') : tr('toggleEnable')}
+                    title={rule.lifecycle_status === 'draft' ? (zh ? '请先审批发布' : 'Publish first') : rule.enabled ? tr('togglePause') : tr('toggleEnable')}
                   >
                     <span
                       className={cn(
@@ -847,9 +881,11 @@ export default function AutomationPage() {
               <div>
                 <h3 className="text-lg font-bold">{editingId ? tr('modalEdit') : tr('modalCreate')}</h3>
                 <p className="text-xs text-text-muted mt-0.5">{tr('modalSub')}</p>
+                {draftVersion && <p role="status" className="text-xs text-accent">{zh ? '编辑基于' : 'Editing from'} v{draftVersion} · {zh ? '修改后另存为草稿' : 'Changes save as a new draft'}</p>}
               </div>
               <button
                 onClick={() => { setShowModal(false); resetForm(); }}
+                disabled={saving} aria-label={tr('cancel')}
                 className="p-1.5 rounded-md hover:bg-tertiary text-text-muted"
               >
                 <X className="w-5 h-5" />
@@ -965,6 +1001,7 @@ export default function AutomationPage() {
                       <label className="block text-xs font-medium mb-1">{tr('formFreq')}</label>
                       <select
                         value={scheduleMode}
+                        aria-label={tr('formFreq')}
                         onChange={(e) => setScheduleMode(e.target.value as 'interval' | 'daily')}
                         className="w-full px-3 py-2.5 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
                       >
@@ -997,6 +1034,7 @@ export default function AutomationPage() {
                           <label className="block text-xs font-medium mb-1">{tr('formTimezone')}</label>
                           <select
                             value={scheduleTz}
+                            aria-label={tr('formTimezone')}
                             onChange={(e) => setScheduleTz(e.target.value)}
                             className="w-full px-3 py-2.5 rounded-lg border border-border bg-tertiary text-sm focus:outline-none focus:border-accent"
                           >
@@ -1170,11 +1208,20 @@ export default function AutomationPage() {
               )}
 
 			  {editingId && (
-				<div className="grid md:grid-cols-2 gap-3 border border-border rounded-lg p-3">
-				  <div><div className="text-xs font-semibold mb-2">Versions</div><div className="max-h-28 overflow-auto space-y-1">{versions.map(v=><div key={v.version} className="text-xs text-text-secondary">v{v.version} · {v.status} {v.change_note ? `· ${v.change_note}` : ''}</div>)}</div></div>
-				  <div><div className="text-xs font-semibold mb-2">Team comments</div><div className="max-h-20 overflow-auto space-y-1">{comments.map(x=><div key={x.id} className="text-xs text-text-secondary"><b>{x.author_name || 'Member'}:</b> {x.body}</div>)}</div><div className="flex gap-2 mt-2"><input value={commentBody} onChange={e=>setCommentBody(e.target.value)} className="flex-1 px-2 py-1 rounded border border-border bg-secondary text-xs" placeholder="Add comment"/><button onClick={addComment} className="px-2 py-1 rounded bg-tertiary text-xs">Send</button></div></div>
-				</div>
-			  )}
+                <div className="space-y-4 border border-border rounded-lg p-3">
+                  {versionsFailed ? <button onClick={refreshVersions} className="text-xs text-accent">{zh ? '重新加载版本' : 'Retry loading versions'}</button> :
+                    <RuleVersions id={editingId} zh={zh} versions={versions} selected={draftVersion}
+                      load={v => loadDefinition(v.definition, v.version)} refresh={refreshVersions} />}
+                  <div className="text-xs font-semibold">{zh ? '团队评论' : 'Team comments'}</div>
+                  <div className="max-h-20 overflow-auto space-y-1">
+                    {comments.map(x => <p key={x.id} className="text-xs break-words"><b>{x.author_name || (zh ? '成员' : 'Member')}:</b> {x.body}</p>)}
+                  </div>
+                  <div className="flex gap-2">
+                    <input value={commentBody} onChange={e => setCommentBody(e.target.value)} className="min-w-0 flex-1 px-2 py-1 rounded border border-border bg-secondary text-xs" aria-label={zh ? '添加评论' : 'Add comment'} placeholder={zh ? '添加评论' : 'Add comment'}/>
+                    <button onClick={addComment} className="px-2 py-1 rounded bg-tertiary text-xs">{zh ? '发送' : 'Send'}</button>
+                  </div>
+                </div>
+              )}
 
               <div className="flex gap-3 pt-1">
                 <button
@@ -1182,14 +1229,9 @@ export default function AutomationPage() {
                   disabled={saving || !name.trim() || !actions.length}
                   className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-accent hover:bg-accent-hover disabled:opacity-50"
                 >
-                  {saving ? tr('saveLoading') : editingId ? tr('saveEdit') : tr('saveCreate')}
+                  {saving ? tr('saveLoading') : (zh ? '保存为草稿' : 'Save draft')}
                 </button>
-				{editingId && draftVersion && (
-				  <button onClick={requestApproval} disabled={saving} className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-success hover:opacity-90 disabled:opacity-50">
-					Submit v{draftVersion} for approval
-				  </button>
-				)}
-                <button
+                <button disabled={saving}
                   onClick={() => { setShowModal(false); resetForm(); }}
                   className="px-4 py-2 rounded-lg text-sm font-medium bg-tertiary text-text-secondary"
                 >{tr('cancel')}</button>
@@ -1291,6 +1333,8 @@ export default function AutomationPage() {
             <div className="p-4">
               {logsLoading ? (
                 <div className="text-sm text-text-muted">{tr('loading')}</div>
+              ) : logsFailed ? (
+                <button className="text-sm text-accent" onClick={() => openLogs(logRule)}>{tr('retry')}</button>
               ) : logs.length === 0 ? (
                 <div className="text-sm text-text-muted text-center py-8">{tr('logsEmpty')}</div>
               ) : (

@@ -13,7 +13,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: process.env.E2E_BASE_URL ? undefined : {
-    command: 'npm run dev',
+    command: process.env.CI ? 'npm run start -- --hostname 127.0.0.1' : 'npm run dev',
     url: 'http://127.0.0.1:3000/CN',
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
