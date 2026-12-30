@@ -265,17 +265,37 @@ test('studio shows failed worker and Telegram deployment details', async ({ page
   await expect(page.getByText('Telegram setMyCommands rejected the request')).toBeVisible();
 });
 
-test('studio publish validation failures show field-level issues', async ({ page }) => {
+test('quick-button publish validation shows the field reason instead of a generic error', async ({ page }) => {
+  const quickMenu = {
+    ...impactMenu,
+    buttons: [{
+      ...impactMenu.buttons[0],
+      behavior: { type: 'run_actions', run_actions: { actions: [{ type: 'call_skill', config: { command: 'rules' } }] } },
+    }],
+  };
+  const issuePath = 'menus[0].buttons[0].behavior.run_actions.actions';
+  const issueMessage = '该按钮引用的技能未在当前群组启用';
+  const config = studioConfig([], [quickMenu]);
+  const pageErrors: Error[] = [];
+  page.on('pageerror', error => pageErrors.push(error));
   await page.route('**/api/**', async route => {
-    if (route.request().url().endsWith('/interaction/publish')) {
-      return route.fulfill({ status: 422, json: { error: 'interaction validation failed', issues: [{ severity: 'error', code: 'duplicate_command', path: 'commands[2].name', message: '命令名重复', message_en: 'Duplicate command name' }] } });
+    const url = route.request().url();
+    if (url.endsWith('/interaction/publish')) {
+      return route.fulfill({ status: 422, json: { error: 'interaction validation failed', issues: [{ severity: 'error', code: 'skill_unavailable', path: issuePath, message: issueMessage, message_en: 'The skill used by this button is not enabled in this group' }] } });
     }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(route.request().url())) });
+    if (url.endsWith('/interaction')) return route.fulfill({ status: 200, json: config });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(url)) });
   });
   await page.goto('/CN/studio/e2e-bot/1');
+  await page.getByRole('tab', { name: /^菜单 \d+$/ }).click();
+  await page.getByText('Main', { exact: true }).click();
+  await page.getByRole('button', { name: 'expand' }).click();
+  await page.getByText('按钮文字（中文）').locator('..').locator('input').fill('更新后的按钮');
   await page.getByRole('button', { name: /发布|Publish/ }).click();
-  await expect(page.getByText('commands[2].name')).toBeVisible();
-  await expect(page.getByText('命令名重复')).toBeVisible();
+  await expect(page.getByText(issuePath, { exact: true })).toBeVisible();
+  await expect(page.getByText(issueMessage, { exact: true })).toBeVisible();
+  await expect(page.getByText('interaction validation failed', { exact: true })).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });
 
 test('automation exposes the Studio validation lab', async ({ page }) => {

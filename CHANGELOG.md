@@ -25,6 +25,10 @@ file.
 
 - Show the field path and reason returned by interaction publish validation in Studio. Keep the draft in place and avoid an unhandled browser rejection when publish is blocked.
 
+## 1.4.3 - 2026-12-30
+
+- Show the first server-side validation path and reason in the Studio publish error banner, including quick-button action issues. Add the missing bilingual behavior labels used by the button preview.
+
 ## 1.3.0 - 2026-12-25
 
 - Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.

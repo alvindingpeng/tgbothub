@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import { useParams } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import AppShell from '@/components/layout/AppShell';
 import { useInteractionConfig } from '@/lib/useInteractionConfig';
 import CommandTable from '@/components/interaction/CommandTable';
@@ -23,6 +23,7 @@ export default function InteractionPage() {
   const params = useParams();
   const botId = String(params.botId);
   const chatId = String(params.chatId);
+  const locale = useLocale();
   const tr = useTranslations('interaction');
 
   const [tab, setTab] = useState<Tab>('commands');
@@ -106,14 +107,16 @@ export default function InteractionPage() {
     window.setTimeout(() => setImportedNote(null), 4000);
   };
 
-  // surface a localized message for plan-limited publish/rollback
-  const errorText = error
-    ? error.includes('不可发布')
-      ? tr('publishProOnly')
-      : error.includes('不可回滚')
-        ? tr('rollbackProOnly')
-        : error
-    : null;
+  // surface field-level validation details and localized plan messages
+  const firstValidationIssue = error === 'interaction validation failed' ? issues[0] : undefined;
+  let errorText = error;
+  if (firstValidationIssue) {
+    errorText = `${firstValidationIssue.path}: ${locale === 'zh-CN' ? firstValidationIssue.message : firstValidationIssue.message_en || firstValidationIssue.message}`;
+  } else if (error?.includes('不可发布')) {
+    errorText = tr('publishProOnly');
+  } else if (error?.includes('不可回滚')) {
+    errorText = tr('rollbackProOnly');
+  }
 
   const tabBtn = (id: Tab, label: string, count: number | null, Icon: typeof Terminal) => (
     <button
