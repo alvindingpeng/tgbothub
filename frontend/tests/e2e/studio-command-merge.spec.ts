@@ -15,3 +15,15 @@ test('Studio preserves overrides and imports the live menu scope for new command
   expect(updated.skill_enabled).toBeUndefined();
   expect(updated.enabled).toBe(true);
 });
+
+test('Studio restores menu-only mode for legacy builtin commands without changing custom commands', () => {
+  const builtin = { skill_id: 'checkin', command_name: 'checkin', description: 'Sign', admin_only: false, visible: true, in_menu: true, skill_enabled: true };
+  const legacy = { ...commandFromBuiltin(builtin, 0), menu_only: undefined };
+  const custom = { ...legacy, menu_only: false };
+  const legacyCustom = { ...legacy, skill_id: undefined };
+  const { commands, added } = mergeBuiltinCommands([legacy, custom, legacyCustom], [builtin]);
+  expect(added).toBe(0);
+  expect(commands[0].menu_only).toBe(true);
+  expect(commands[1].menu_only).toBe(false);
+  expect(commands[2].menu_only).toBeUndefined();
+});

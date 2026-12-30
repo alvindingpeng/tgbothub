@@ -60,6 +60,15 @@ export function mergeBuiltinCommands(
   const taken = new Set(existing.map((c) => commandName(c.name)));
   let order = existing.length;
   const appended: InteractionCommand[] = [];
+  let changed = false;
+  const synced = existing.map((command) => {
+    const builtin = builtins.find((item) => commandName(item.command_name) === commandName(command.name));
+    if (builtin && command.skill_id === builtin.skill_id && command.menu_only === undefined && (command.actions ?? []).length === 0) {
+      changed = true;
+      return { ...command, menu_only: true };
+    }
+    return command;
+  });
 
   for (const item of builtins) {
     const name = commandName(item.command_name);
@@ -70,8 +79,8 @@ export function mergeBuiltinCommands(
     order += 1;
   }
 
-  if (appended.length === 0) return { commands: existing, added: 0 };
-  return { commands: [...existing, ...appended], added: appended.length };
+  if (appended.length === 0 && !changed) return { commands: existing, added: 0 };
+  return { commands: [...synced, ...appended], added: appended.length };
 }
 
 /**

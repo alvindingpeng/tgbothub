@@ -29,6 +29,10 @@ file.
 
 - Show the first server-side validation path and reason in the Studio publish error banner, including quick-button action issues. Add the missing bilingual behavior labels used by the button preview.
 
+## 1.4.4 - 2026-12-30
+
+- Restore menu-only handling for previously imported built-in commands when saved Studio configs lack the flag, without changing explicit custom commands.
+
 ## 1.3.0 - 2026-12-25
 
 - Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.
