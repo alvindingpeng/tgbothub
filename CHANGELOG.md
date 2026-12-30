@@ -21,6 +21,10 @@ file.
 - Track pickup-code delivery attempts and ambiguous Telegram outcomes. Authorized workspace editors can reopen a completed order for buyer retry, with a confirmation warning and a guard against reopening a recent in-flight send.
 - Apply migration 050 before starting workers. Keep it during an application rollback. A schema downgrade converts unresolved sends to failed and removes delivery diagnostics.
 
+## 1.4.2 - 2026-12-30
+
+- Show the field path and reason returned by interaction publish validation in Studio. Keep the draft in place and avoid an unhandled browser rejection when publish is blocked.
+
 ## 1.3.0 - 2026-12-25
 
 - Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.

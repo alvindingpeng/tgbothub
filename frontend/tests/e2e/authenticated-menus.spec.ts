@@ -265,6 +265,19 @@ test('studio shows failed worker and Telegram deployment details', async ({ page
   await expect(page.getByText('Telegram setMyCommands rejected the request')).toBeVisible();
 });
 
+test('studio publish validation failures show field-level issues', async ({ page }) => {
+  await page.route('**/api/**', async route => {
+    if (route.request().url().endsWith('/interaction/publish')) {
+      return route.fulfill({ status: 422, json: { error: 'interaction validation failed', issues: [{ severity: 'error', code: 'duplicate_command', path: 'commands[2].name', message: '命令名重复', message_en: 'Duplicate command name' }] } });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(route.request().url())) });
+  });
+  await page.goto('/CN/studio/e2e-bot/1');
+  await page.getByRole('button', { name: /发布|Publish/ }).click();
+  await expect(page.getByText('commands[2].name')).toBeVisible();
+  await expect(page.getByText('命令名重复')).toBeVisible();
+});
+
 test('automation exposes the Studio validation lab', async ({ page }) => {
   await page.goto('/CN/automation');
   await page.getByRole('button', { name: /create|新建|创建/i }).first().click();

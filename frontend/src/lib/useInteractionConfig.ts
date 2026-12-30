@@ -25,6 +25,12 @@ function extractError(e: unknown): string {
   return ax?.response?.data?.error || ax?.message || 'request failed';
 }
 
+function extractIssues(e: unknown): InteractionValidationIssue[] | null {
+  const ax = e as { response?: { data?: { issues?: unknown } } };
+  const issues = ax?.response?.data?.issues;
+  return Array.isArray(issues) ? issues as InteractionValidationIssue[] : null;
+}
+
 const emptyConfig = (botId: string, chatId: string): InteractionConfig => ({
   schema_version: 1,
   bot_id: botId,
@@ -205,9 +211,13 @@ export function useInteractionConfig(botId: string, chatId: string) {
         await load();
         await loadVersions();
       } catch (e: unknown) {
+        const publishIssues = extractIssues(e);
+        if (publishIssues) {
+          setIssues(publishIssues);
+          setValidated(true);
+        }
         await loadVersions();
         setError(extractError(e));
-        throw e;
       } finally {
         setPublishing(false);
       }
