@@ -103,6 +103,23 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	if _, err := db.Exec(ctx, string(migration)); err != nil {
 		t.Fatalf("migration up 049 after down: %v", err)
 	}
+	deliveryMigration, err := os.ReadFile("../../migrations/050_commerce_delivery_recovery.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(deliveryMigration)); err != nil {
+		t.Fatal(err)
+	}
+	deliveryDown, err := os.ReadFile("../../migrations/down/050_commerce_delivery_recovery.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(deliveryDown)); err != nil {
+		t.Fatalf("migration down 050: %v", err)
+	}
+	if _, err := db.Exec(ctx, string(deliveryMigration)); err != nil {
+		t.Fatalf("migration up 050 after down: %v", err)
+	}
 	middleware.InitEncryption(strings.Repeat("commerce-test-key-", 2))
 
 	tenantID, botID, storeID, productID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -195,12 +212,24 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	if err != nil || pickupCode == "" {
 		t.Fatalf("reserved inventory was not delivered: %v", err)
 	}
-	if err := svc.Redeem(ctx, botID, 5002, pickupCode, func(string) error { return context.DeadlineExceeded }); err == nil {
-		t.Fatal("failed Telegram reply must not consume the pickup code")
+	if err := svc.Redeem(ctx, botID, 5002, pickupCode, func(string) error { return context.DeadlineExceeded }); err == nil || !strings.Contains(err.Error(), "待核验") {
+		t.Fatalf("unconfirmed Telegram reply must be recorded for recovery: %v", err)
 	}
 	var claimed bool
-	if err := db.QueryRow(ctx, `SELECT claimed_at IS NOT NULL FROM commerce_pickup_codes WHERE order_id=$1`, replacement.ID).Scan(&claimed); err != nil || claimed {
-		t.Fatalf("pickup code was claimed despite reply failure: claimed=%v err=%v", claimed, err)
+	if err := db.QueryRow(ctx, `SELECT pc.claimed_at IS NOT NULL AND o.delivery_status='unknown' AND pc.delivery_attempts=1 FROM commerce_pickup_codes pc JOIN commerce_orders o ON o.id=pc.order_id WHERE pc.order_id=$1`, replacement.ID).Scan(&claimed); err != nil || !claimed {
+		t.Fatalf("unconfirmed delivery state was not preserved: ok=%v err=%v", claimed, err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE commerce_orders SET delivery_status='sending',updated_at=NOW() WHERE id=$1`, replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReopenDelivery(ctx, tenantID, botID, -1001, replacement.ID); err == nil {
+		t.Fatal("an in-flight delivery must not be reopened")
+	}
+	if _, err := db.Exec(ctx, `UPDATE commerce_orders SET updated_at=NOW()-INTERVAL '3 minutes' WHERE id=$1`, replacement.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReopenDelivery(ctx, tenantID, botID, -1001, replacement.ID); err != nil {
+		t.Fatalf("manual delivery recovery failed: %v", err)
 	}
 	var delivered string
 	if err := svc.Redeem(ctx, botID, 5002, pickupCode, func(secret string) error { delivered = secret; return nil }); err != nil {
@@ -208,6 +237,10 @@ func TestCommerceReservationsAndRedeemRetry(t *testing.T) {
 	}
 	if delivered == "" {
 		t.Fatal("successful pickup did not deliver product content")
+	}
+	var attempts int
+	if err := db.QueryRow(ctx, `SELECT delivery_attempts FROM commerce_pickup_codes WHERE order_id=$1`, replacement.ID).Scan(&attempts); err != nil || attempts != 2 {
+		t.Fatalf("delivery recovery did not preserve attempts: count=%d err=%v", attempts, err)
 	}
 	if err := svc.Redeem(ctx, botID, 5002, pickupCode, func(string) error { t.Fatal("duplicate pickup"); return nil }); err == nil {
 		t.Fatal("duplicate pickup succeeded")

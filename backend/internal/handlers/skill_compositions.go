@@ -30,10 +30,16 @@ type compositionState struct {
 }
 
 type compositionSnapshot struct {
-	Exists     bool   `json:"exists"`
-	Enabled    bool   `json:"enabled"`
-	Revision   string `json:"revision"`
-	ConfigHash string `json:"config_hash,omitempty"`
+	Exists     bool               `json:"exists"`
+	Enabled    bool               `json:"enabled"`
+	Revision   string             `json:"revision"`
+	ConfigHash string             `json:"config_hash,omitempty"`
+	RulesJoin  *rulesJoinSettings `json:"rules_join,omitempty"`
+}
+
+type rulesJoinSettings struct {
+	ShowOnJoin  *bool `json:"show_on_join"`
+	ForceAccept *bool `json:"force_accept"`
 }
 
 type compositionSkillPreview struct {
@@ -71,6 +77,10 @@ func compositionDefaults(m skills.SkillManifest) map[string]any {
 		_ = json.Unmarshal(raw, &cfg)
 	}
 	skills.NormalizeConfig(m.ID, cfg)
+	if m.ID == "rules" {
+		cfg["show_on_join"] = true
+		cfg["force_accept"] = true
+	}
 	return cfg
 }
 
@@ -255,7 +265,7 @@ func (h *SkillHandler) ApplyComposition(c *gin.Context) {
 	for _, id := range composition.Skills {
 		registered, _ := h.registry.Get(id)
 		state := states[id]
-		before[id] = snapshotOf(state)
+		before[id] = snapshotOf(id, state)
 		if !state.Exists {
 			cfg := compositionDefaults(registered.Manifest())
 			if id == "captcha" && req.CaptchaTimeout != nil {
@@ -263,7 +273,13 @@ func (h *SkillHandler) ApplyComposition(c *gin.Context) {
 			}
 			_, err = tx.Exec(ctx, `INSERT INTO skill_instances(bot_id,chat_id,skill_id,config,enabled) VALUES($1,$2,$3,$4,true)`, bot, chat, id, cfg)
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE skill_instances SET enabled=true,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id)
+			if composition.ID == "member-onboarding" && id == "rules" {
+				cfg := cloneConfig(state.Config)
+				cfg["show_on_join"], cfg["force_accept"] = true, true
+				_, err = tx.Exec(ctx, `UPDATE skill_instances SET config=$4,enabled=true,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id, cfg)
+			} else {
+				_, err = tx.Exec(ctx, `UPDATE skill_instances SET enabled=true,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id)
+			}
 		}
 		if err != nil {
 			Error(c, http.StatusConflict, "组合应用失败，请重新预检")
@@ -277,7 +293,7 @@ func (h *SkillHandler) ApplyComposition(c *gin.Context) {
 	}
 	after := map[string]compositionSnapshot{}
 	for id, state := range afterStates {
-		after[id] = snapshotOf(state)
+		after[id] = snapshotOf(id, state)
 	}
 	rawBefore, err := json.Marshal(before)
 	if err != nil {
@@ -381,7 +397,7 @@ func (h *SkillHandler) RevertComposition(c *gin.Context) {
 		return
 	}
 	for _, id := range composition.Skills {
-		if !snapshotMatches(after[id], current[id]) {
+		if !snapshotMatches(id, after[id], current[id]) {
 			Error(c, http.StatusConflict, "技能应用后已被修改，拒绝覆盖")
 			return
 		}
@@ -389,7 +405,13 @@ func (h *SkillHandler) RevertComposition(c *gin.Context) {
 	for _, id := range composition.Skills {
 		state := before[id]
 		if state.Exists {
-			_, err = tx.Exec(ctx, `UPDATE skill_instances SET enabled=$4,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id, state.Enabled)
+			if id == "rules" && state.RulesJoin != nil {
+				cfg := cloneConfig(current[id].Config)
+				restoreRuleJoinSettings(cfg, state.RulesJoin)
+				_, err = tx.Exec(ctx, `UPDATE skill_instances SET config=$4,enabled=$5,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id, cfg, state.Enabled)
+			} else {
+				_, err = tx.Exec(ctx, `UPDATE skill_instances SET enabled=$4,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id, state.Enabled)
+			}
 		} else {
 			// Keep the generated instance disabled so a revert never deletes config history or work created after apply.
 			_, err = tx.Exec(ctx, `UPDATE skill_instances SET enabled=false,updated_at=now() WHERE bot_id=$1 AND chat_id=$2 AND skill_id=$3`, bot, chat, id)
@@ -411,7 +433,7 @@ func (h *SkillHandler) RevertComposition(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"reverted": true, "run_id": runID})
 }
 
-func snapshotOf(state compositionState) compositionSnapshot {
+func snapshotOf(id string, state compositionState) compositionSnapshot {
 	snapshot := compositionSnapshot{Exists: state.Exists, Enabled: state.Enabled, Revision: state.Revision}
 	if state.Exists {
 		raw, err := json.Marshal(state.Config)
@@ -419,16 +441,46 @@ func snapshotOf(state compositionState) compositionSnapshot {
 			sum := sha256.Sum256(raw)
 			snapshot.ConfigHash = hex.EncodeToString(sum[:])
 		}
+		if id == "rules" {
+			snapshot.RulesJoin = &rulesJoinSettings{}
+			if value, ok := state.Config["show_on_join"].(bool); ok {
+				snapshot.RulesJoin.ShowOnJoin = &value
+			}
+			if value, ok := state.Config["force_accept"].(bool); ok {
+				snapshot.RulesJoin.ForceAccept = &value
+			}
+		}
 	}
 	return snapshot
 }
 
-func snapshotMatches(expected compositionSnapshot, current compositionState) bool {
-	actual := snapshotOf(current)
+func snapshotMatches(id string, expected compositionSnapshot, current compositionState) bool {
+	actual := snapshotOf(id, current)
 	if expected.Exists != actual.Exists || expected.Enabled != actual.Enabled || expected.Revision != actual.Revision {
 		return false
 	}
 	return expected.ConfigHash == actual.ConfigHash
+}
+
+func cloneConfig(config map[string]any) map[string]any {
+	copy := make(map[string]any, len(config)+2)
+	for key, value := range config {
+		copy[key] = value
+	}
+	return copy
+}
+
+func restoreRuleJoinSettings(config map[string]any, settings *rulesJoinSettings) {
+	if settings.ShowOnJoin == nil {
+		delete(config, "show_on_join")
+	} else {
+		config["show_on_join"] = *settings.ShowOnJoin
+	}
+	if settings.ForceAccept == nil {
+		delete(config, "force_accept")
+	} else {
+		config["force_accept"] = *settings.ForceAccept
+	}
 }
 
 func equalStringMaps(a, b map[string]string) bool {

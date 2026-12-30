@@ -121,6 +121,7 @@ export const createCommerceProduct = (botId: string, chatId: string, data: Recor
 export const updateCommerceProductStatus = (botId: string, chatId: string, productId: string, status: 'published'|'archived') => api.put(`${commerceBase(botId, chatId)}/products/${productId}/status`, {status}).then(r => r.data);
 export const addCommerceInventory = (botId: string, chatId: string, productId: string, items: string[]) => api.post(`${commerceBase(botId, chatId)}/products/${productId}/inventory`, {items}).then(r => r.data);
 export const getCommerceOrders = (botId: string, chatId: string) => api.get(`${commerceBase(botId, chatId)}/orders`).then(r => r.data);
+export const reopenCommerceDelivery = (botId: string, chatId: string, orderId: string) => api.post(`${commerceBase(botId, chatId)}/orders/${orderId}/reopen-delivery`).then(r => r.data);
 
 // ============ Profile ============
 export const changePassword = (oldPassword: string, newPassword: string) =>

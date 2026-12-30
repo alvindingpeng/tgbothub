@@ -396,6 +396,19 @@ func (i *Instance) ProcessSkillEvent(ctx context.Context, event SkillEvent) erro
 	if !valid {
 		return fmt.Errorf("skill event scope is unavailable")
 	}
+	chat, user := &telebot.Chat{ID: event.ChatID}, &event.Actor
+	switch event.Trigger {
+	case "skill.captcha.passed":
+		ctx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
+		if err := skills.ContinueOnboardingAfterVerification(ctx, chat, user); err != nil {
+			return err
+		}
+	case "skill.rules.accepted":
+		ctx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
+		if err := skills.SendOnboardingWelcome(ctx, chat, user); err != nil {
+			return err
+		}
+	}
 	return i.evaluateRulesForEvent(ctx, &telebot.Message{ID: event.MessageID, Chat: &telebot.Chat{ID: event.ChatID}, Sender: &event.Actor}, event.Trigger, event.EventID, event.Values)
 }
 

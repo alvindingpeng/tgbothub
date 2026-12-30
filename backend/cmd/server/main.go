@@ -368,6 +368,7 @@ func main() {
 			authed.PUT("/bots/:id/chats/:chatId/commerce/products/:productId/status", commerceHandler.UpdateProductStatus)
 			authed.POST("/bots/:id/chats/:chatId/commerce/products/:productId/inventory", commerceHandler.AddInventory)
 			authed.GET("/bots/:id/chats/:chatId/commerce/orders", commerceHandler.Orders)
+			authed.POST("/bots/:id/chats/:chatId/commerce/orders/:orderId/reopen-delivery", commerceHandler.ReopenDelivery)
 			authed.GET("/bots/:id/two-way-inbox", twoWayHandler.Get)
 			authed.PUT("/bots/:id/two-way-inbox", twoWayHandler.Update)
 			authed.GET("/bots/:id/two-way-inbox/conversations", twoWayHandler.Conversations)

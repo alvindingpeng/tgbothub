@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('skill composition preview, apply and safe revert', async ({page}) => {
   const composition = {
     id: 'member-onboarding', name: '新成员引导', name_en: 'Member onboarding',
-    description: '入群验证和欢迎流程', description_en: 'Join verification and welcome flow', skills: ['captcha', 'welcome'],
+    description: '验证、确认群规后欢迎成员', description_en: 'Verify, confirm rules and welcome members in order', skills: ['captcha', 'rules', 'welcome'],
   };
   const item = {id:'captcha',name:'入群验证',name_en:'Captcha',enabled:false,commands:['/captcha_status'],required_permissions:['can_restrict_members'],missing:[]};
   let activeRun: {id:string;composition_id:string;created_at:string;reverted_at:string|null}|null = null;
@@ -17,12 +17,13 @@ test('skill composition preview, apply and safe revert', async ({page}) => {
   await page.route('**/api/skills', r => r.fulfill({json:[
     {id:'captcha',name:'入群验证',name_en:'Captcha',category:'moderation',tier:'free',enabled:true,commands_meta:[],config_schema:[]},
     {id:'welcome',name:'欢迎',name_en:'Welcome',category:'member',tier:'free',enabled:true,commands_meta:[],config_schema:[]},
+    {id:'rules',name:'群规',name_en:'Rules',category:'content',tier:'free',enabled:true,commands_meta:[],config_schema:[]},
   ]}));
   await page.route('**/skill-compositions', r => r.fulfill({json:[composition]}));
   await page.route('**/skill-compositions/runs', r => r.fulfill({json:activeRun ? [activeRun] : []}));
-  await page.route('**/skill-compositions/member-onboarding/preview', r => r.fulfill({json:{composition,revisions:{captcha:'new',welcome:'new'},skills:[item,{...item,id:'welcome',name:'欢迎',name_en:'Welcome',commands:[],required_permissions:null}],missing:[],can_apply:true}}));
+  await page.route('**/skill-compositions/member-onboarding/preview', r => r.fulfill({json:{composition,revisions:{captcha:'new',rules:'rules:1',welcome:'new'},skills:[item,{...item,id:'rules',name:'群规',name_en:'Rules',enabled:true,commands:[],required_permissions:['can_restrict_members']},{...item,id:'welcome',name:'欢迎',name_en:'Welcome',commands:[],required_permissions:null}],missing:[],can_apply:true}}));
   await page.route('**/skill-compositions/member-onboarding/apply', async r => {
-    expect(r.request().postDataJSON()).toEqual({revisions:{captcha:'new',welcome:'new'},captcha_timeout:180});
+    expect(r.request().postDataJSON()).toEqual({revisions:{captcha:'new',rules:'rules:1',welcome:'new'},captcha_timeout:180});
     applyAttempts++;
     if (applyAttempts === 1) {
       await r.fulfill({status:409,json:{error:'技能状态已变化，请重新预检',request_id:'composition-conflict'}});
@@ -38,7 +39,7 @@ test('skill composition preview, apply and safe revert', async ({page}) => {
   await page.goto('/CN/skills/config/e2e-bot/-123');
   await page.getByRole('button',{name:/预检方案|Preview composition/}).click();
   await expect(page.getByText(/命令: \/captcha_status|Commands: \/captcha_status/)).toBeVisible();
-  await expect(page.getByText(/2 \/ 2/)).toBeVisible();
+  await expect(page.getByText(/3 \/ 3/)).toBeVisible();
   const timeout = page.getByRole('spinbutton',{name:/验证超时|Verification timeout/});
   await timeout.fill('5');
   const apply = page.getByRole('button',{name:/确认应用组合|Apply composition/});

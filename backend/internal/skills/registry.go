@@ -84,16 +84,17 @@ type SkillCommand struct {
 var ErrBlocked = errors.New("message blocked by moderation")
 
 type SkillContext struct {
-	BotID          string
-	ConfigRevision string
-	ChatID         int64
-	Config         map[string]interface{}
-	Bot            *telebot.Bot
-	DB             *pgxpool.Pool
-	Redis          *redis.Client
-	Logger         func(action, skill, detail string)
-	LiveConfig     func(string, int64) (map[string]any, bool)
-	Emit           func(string, *telebot.User)
+	BotID              string
+	ConfigRevision     string
+	ChatID             int64
+	Config             map[string]interface{}
+	Bot                *telebot.Bot
+	DB                 *pgxpool.Pool
+	Redis              *redis.Client
+	Logger             func(action, skill, detail string)
+	LiveConfig         func(string, int64) (map[string]any, bool)
+	Emit               func(string, *telebot.User)
+	OnboardingVerified bool
 }
 
 func (ctx SkillContext) emit(event string, user *telebot.User) {

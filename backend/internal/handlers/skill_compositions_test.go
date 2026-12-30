@@ -25,3 +25,21 @@ func TestCompositionDefaultsAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberOnboardingCompositionRequiresOrderedSteps(t *testing.T) {
+	composition, ok := skills.FindComposition("member-onboarding")
+	if !ok || len(composition.Skills) != 3 || composition.Skills[0] != "captcha" || composition.Skills[1] != "rules" || composition.Skills[2] != "welcome" {
+		t.Fatalf("unexpected onboarding steps: %#v", composition.Skills)
+	}
+	registry := skills.NewRegistry()
+	for _, skill := range skills.Builtins() {
+		if err := registry.Register(skill); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules, _ := registry.Get("rules")
+	config := compositionDefaults(rules.Manifest())
+	if config["show_on_join"] != true || config["force_accept"] != true {
+		t.Fatalf("onboarding rules must require confirmation: %#v", config)
+	}
+}

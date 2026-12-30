@@ -13,7 +13,7 @@ type Composition struct {
 
 var compositions = []Composition{
 	{ID: "community-safety", Name: "社区安全", NameEn: "Community safety", Description: "组合垃圾消息、刷屏、入群验证、警告和内容过滤。", DescriptionEn: "Combine spam, flood, join verification, warnings and content filtering.", Skills: []string{"anti-spam", "anti-flood", "captcha", "warn-system", "content-filter"}},
-	{ID: "member-onboarding", Name: "新成员引导", NameEn: "Member onboarding", Description: "组合入群验证和欢迎流程。", DescriptionEn: "Combine join verification and welcome flows.", Skills: []string{"captcha", "welcome"}},
+	{ID: "member-onboarding", Name: "新成员引导", NameEn: "Member onboarding", Description: "按入群验证、确认群规、发送欢迎语的顺序引导成员。", DescriptionEn: "Guide members through verification, rules confirmation and welcome in order.", Skills: []string{"captcha", "rules", "welcome"}},
 	{ID: "community-engagement", Name: "社区互动", NameEn: "Community engagement", Description: "组合自动回复、投票、签到和抽奖。", DescriptionEn: "Combine auto replies, polls, check-ins and lotteries.", Skills: []string{"auto-reply", "polls", "checkin", "lottery"}},
 }
 

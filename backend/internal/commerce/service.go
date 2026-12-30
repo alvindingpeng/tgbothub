@@ -330,14 +330,53 @@ func (s Service) Redeem(ctx context.Context, botID string, telegramUserID int64,
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE commerce_pickup_codes SET claimed_at=NOW() WHERE id=$1`, pickupID)
+	_, err = tx.Exec(ctx, `UPDATE commerce_pickup_codes SET claimed_at=NOW(),delivery_attempts=delivery_attempts+1,delivery_last_error='' WHERE id=$1`, pickupID)
 	if err == nil {
-		_, err = tx.Exec(ctx, `UPDATE commerce_orders SET delivery_status='claimed',updated_at=NOW() WHERE id=$1`, orderID)
+		_, err = tx.Exec(ctx, `UPDATE commerce_orders SET delivery_status='sending',updated_at=NOW() WHERE id=$1`, orderID)
 	}
 	if err != nil {
 		return err
 	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
 	if err = deliver(secret); err != nil {
+		_, _ = s.DB.Exec(ctx, `UPDATE commerce_orders SET delivery_status='unknown',updated_at=NOW() WHERE id=$1 AND delivery_status='sending'`, orderID)
+		_, _ = s.DB.Exec(ctx, `UPDATE commerce_pickup_codes SET delivery_last_error='Telegram delivery was not confirmed' WHERE id=$1`, pickupID)
+		return fmt.Errorf("商品发送结果待核验，请联系商城管理员恢复")
+	}
+	if _, err = s.DB.Exec(ctx, `UPDATE commerce_orders SET delivery_status='claimed',updated_at=NOW() WHERE id=$1 AND delivery_status='sending'`, orderID); err != nil {
+		return fmt.Errorf("商品已发送但状态待核验，请联系商城管理员恢复")
+	}
+	return nil
+}
+
+func (s Service) ReopenDelivery(ctx context.Context, tenantID, botID string, chatID int64, orderID string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var status string
+	var stale bool
+	err = tx.QueryRow(ctx, `SELECT delivery_status,updated_at<NOW()-INTERVAL '2 minutes' FROM commerce_orders WHERE id=$1 AND tenant_id=$2 AND bot_id=$3 AND chat_id=$4 AND status='completed' FOR UPDATE`, orderID, tenantID, botID, chatID).Scan(&status, &stale)
+	if err != nil {
+		return fmt.Errorf("订单不存在或不可恢复")
+	}
+	if status != "sending" && status != "unknown" && status != "failed" {
+		return fmt.Errorf("订单当前无需恢复")
+	}
+	if status == "sending" && !stale {
+		return fmt.Errorf("发送仍在处理，请稍后刷新订单")
+	}
+	tag, err := tx.Exec(ctx, `UPDATE commerce_pickup_codes SET claimed_at=NULL,expires_at=GREATEST(expires_at,NOW()+INTERVAL '30 days'),delivery_last_error='' WHERE order_id=$1 AND claimed_at IS NOT NULL`, orderID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("订单提货码不可恢复")
+	}
+	if _, err = tx.Exec(ctx, `UPDATE commerce_orders SET delivery_status='pending',updated_at=NOW() WHERE id=$1`, orderID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

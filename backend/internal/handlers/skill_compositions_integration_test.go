@@ -86,6 +86,7 @@ func TestSkillCompositionApplyAndSafeRevert(t *testing.T) {
 		{`INSERT INTO bots(id,tenant_id,user_id,token_enc) VALUES($1,$2,$2,'fixture')`, []any{bot, user}},
 		{`INSERT INTO chats(bot_id,id,title) VALUES($1,-951,'composition test')`, []any{bot}},
 		{`INSERT INTO skill_instances(bot_id,chat_id,skill_id,config,enabled) VALUES($1,-951,'welcome','{}',false)`, []any{bot}},
+		{`INSERT INTO skill_instances(bot_id,chat_id,skill_id,config,enabled) VALUES($1,-951,'rules','{"show_on_join":true,"force_accept":false,"rules_text":"keep this private"}',true)`, []any{bot}},
 	} {
 		if _, err := db.Exec(ctx, query.sql, query.args...); err != nil {
 			t.Fatal(err)
@@ -148,7 +149,7 @@ func TestSkillCompositionApplyAndSafeRevert(t *testing.T) {
 	if err := json.Unmarshal(request("POST", base+"/preview", "{}", http.StatusOK), &preview); err != nil {
 		t.Fatal(err)
 	}
-	if !preview.CanApply || len(preview.Revisions) != 2 {
+	if !preview.CanApply || len(preview.Revisions) != 3 {
 		t.Fatalf("unexpected preview: %+v", preview)
 	}
 	for _, item := range preview.Skills {
@@ -195,21 +196,29 @@ func TestSkillCompositionApplyAndSafeRevert(t *testing.T) {
 	if err = db.QueryRow(ctx, `SELECT before_state::text,after_state::text FROM skill_composition_runs WHERE id=$1`, applied.RunID).Scan(&beforeSnapshot, &afterSnapshot); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(beforeSnapshot+afterSnapshot, `"config"`) || !strings.Contains(afterSnapshot, `"config_hash"`) {
+	if strings.Contains(beforeSnapshot+afterSnapshot, `"config"`) || !strings.Contains(afterSnapshot, `"config_hash"`) || !strings.Contains(beforeSnapshot, `"rules_join"`) || strings.Contains(beforeSnapshot, "keep this private") {
 		t.Fatalf("composition snapshots should store only state and a config hash: before=%s after=%s", beforeSnapshot, afterSnapshot)
 	}
+	var forceAccept bool
+	var rulesText string
+	if err = db.QueryRow(ctx, `SELECT (config->>'force_accept')::boolean,config->>'rules_text' FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id='rules'`, bot).Scan(&forceAccept, &rulesText); err != nil || !forceAccept || rulesText != "keep this private" {
+		t.Fatalf("onboarding should require confirmation and preserve existing rules: enabled=%t text=%q err=%v", forceAccept, rulesText, err)
+	}
 	var enabled int
-	if err = db.QueryRow(ctx, `SELECT count(*) FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id IN ('captcha','welcome') AND enabled`, bot).Scan(&enabled); err != nil || enabled != 2 {
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id IN ('captcha','rules','welcome') AND enabled`, bot).Scan(&enabled); err != nil || enabled != 3 {
 		t.Fatalf("composition did not enable both skills: count=%d err=%v", enabled, err)
 	}
 	runBase := "/api/bots/" + bot + "/chats/-951/skill-compositions/runs/" + applied.RunID + "/revert"
 	request("POST", runBase, "{}", http.StatusOK)
-	if err = db.QueryRow(ctx, `SELECT count(*) FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND enabled`, bot).Scan(&enabled); err != nil || enabled != 0 {
-		t.Fatalf("revert did not restore disabled state: count=%d err=%v", enabled, err)
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id IN ('captcha','welcome') AND enabled`, bot).Scan(&enabled); err != nil || enabled != 0 {
+		t.Fatalf("revert did not restore newly enabled skills: count=%d err=%v", enabled, err)
 	}
 	var exists bool
 	if err = db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id='captcha' AND NOT enabled)`, bot).Scan(&exists); err != nil || !exists {
 		t.Fatalf("new instance should remain disabled after safe revert: exists=%t err=%v", exists, err)
+	}
+	if err = db.QueryRow(ctx, `SELECT (config->>'force_accept')::boolean,config->>'rules_text' FROM skill_instances WHERE bot_id=$1 AND chat_id=-951 AND skill_id='rules'`, bot).Scan(&forceAccept, &rulesText); err != nil || forceAccept || rulesText != "keep this private" {
+		t.Fatalf("revert should restore prior rules settings without changing content: enabled=%t text=%q err=%v", forceAccept, rulesText, err)
 	}
 	request("POST", runBase, "{}", http.StatusConflict)
 	if err := json.Unmarshal(request("POST", base+"/preview", "{}", http.StatusOK), &preview); err != nil {

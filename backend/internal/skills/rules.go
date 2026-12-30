@@ -131,6 +131,9 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 	if msg.Chat == nil || msg.UserJoined == nil || ctx.Bot == nil {
 		return nil
 	}
+	if shouldDeferRules(ctx, msg) {
+		return nil
+	}
 
 	// 检查是否开启入群显示群规
 	showOnJoin := getBoolConfig(ctx.Config, "show_on_join", true)
@@ -156,9 +159,6 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 
 	if IsRichHTML(rulesText) {
 		// 富文本群规：渲染为图片发送
-		if _, e := ctx.Bot.Send(msg.Chat, fmt.Sprintf("👋 欢迎 %s 加入本群！", displayName)); e != nil {
-			ctx.Logger("error", "rules", fmt.Sprintf("发送欢迎语失败: %v", e))
-		}
 		sentMsg, err = SendRichContent(ctx, msg.Chat, rulesText, nil)
 		if err != nil {
 			return err
@@ -172,14 +172,13 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 			}
 		}
 	} else {
-		welcomeText := fmt.Sprintf("👋 欢迎 %s 加入本群！\n\n%s", displayName, rulesText)
 		var inlineKeys [][]telebot.InlineButton
 		if forceAccept {
 			inlineKeys = [][]telebot.InlineButton{
 				{{Data: callbackData, Text: acceptButtonText}},
 			}
 		}
-		sentMsg, err = ctx.Bot.Send(msg.Chat, welcomeText, &telebot.SendOptions{
+		sentMsg, err = ctx.Bot.Send(msg.Chat, rulesText, &telebot.SendOptions{
 			ParseMode:   telebot.ModeMarkdown,
 			ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: inlineKeys},
 		})
@@ -215,6 +214,9 @@ func (s *Rules) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error {
 	}
 
 	ctx.Logger("welcomed", "rules", fmt.Sprintf("向 %s 发送了群规", displayName))
+	if !forceAccept {
+		return SendOnboardingWelcome(ctx, msg.Chat, msg.UserJoined)
+	}
 	return nil
 }
 

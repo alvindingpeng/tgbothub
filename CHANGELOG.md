@@ -15,6 +15,12 @@ file.
 - Apply migrations 047–049 before starting workers. Keep them in place on an application rollback. A schema downgrade discards schedule metadata, combination history and event keys; back up and drain work first.
 - Exercise the approval lifecycle against an isolated API on desktop and mobile; include PostgreSQL and Redis integration checks on development and release branches.
 
+## 1.4.1 - 2026-12-30
+
+- Sequence group onboarding through CAPTCHA, rules confirmation and the configured welcome message. The onboarding composition enables rules display and confirmation. Reverting a composition restores the prior rules settings.
+- Track pickup-code delivery attempts and ambiguous Telegram outcomes. Authorized workspace editors can reopen a completed order for buyer retry, with a confirmation warning and a guard against reopening a recent in-flight send.
+- Apply migration 050 before starting workers. Keep it during an application rollback. A schema downgrade converts unresolved sends to failed and removes delivery diagnostics.
+
 ## 1.3.0 - 2026-12-25
 
 - Connect five skill events to automations and allow four read-only skill commands in Studio and scheduled rules.

@@ -104,6 +104,9 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 	if msg.UsersJoined == nil || len(msg.UsersJoined) == 0 {
 		return nil
 	}
+	if shouldDeferWelcome(ctx, msg) {
+		return nil
+	}
 
 	// 清理原始系统入群消息
 	cleanEnabled := false

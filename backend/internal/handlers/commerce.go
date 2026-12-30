@@ -259,7 +259,7 @@ func (h *CommerceHandler) Orders(c *gin.Context) {
 	if !ok {
 		return
 	}
-	rows, err := database.Pool.Query(c, `SELECT o.id,o.order_number,o.product_name,o.amount::float8,o.currency,o.status,o.delivery_status,o.telegram_user_id,o.telegram_username,o.created_at FROM commerce_orders o WHERE o.tenant_id=$1 AND o.bot_id=$2 AND o.chat_id=$3 ORDER BY o.created_at DESC LIMIT 100`, middleware.GetTenantID(c), botID, chatID)
+	rows, err := database.Pool.Query(c, `SELECT o.id,o.order_number,o.product_name,o.amount::float8,o.currency,o.status,o.delivery_status,o.telegram_user_id,o.telegram_username,o.created_at,COALESCE(pc.delivery_attempts,0),COALESCE(pc.delivery_last_error,'') FROM commerce_orders o LEFT JOIN commerce_pickup_codes pc ON pc.order_id=o.id WHERE o.tenant_id=$1 AND o.bot_id=$2 AND o.chat_id=$3 ORDER BY o.created_at DESC LIMIT 100`, middleware.GetTenantID(c), botID, chatID)
 	if err != nil {
 		Error(c, 500, "查询订单失败")
 		return
@@ -270,12 +270,28 @@ func (h *CommerceHandler) Orders(c *gin.Context) {
 		var id, num, name, currency, status, delivery, username string
 		var amount float64
 		var tg int64
+		var attempts int
+		var deliveryError string
 		var created time.Time
-		if rows.Scan(&id, &num, &name, &amount, &currency, &status, &delivery, &tg, &username, &created) == nil {
-			items = append(items, gin.H{"id": id, "order_number": num, "product_name": name, "amount": amount, "currency": currency, "status": status, "delivery_status": delivery, "telegram_user_id": tg, "telegram_username": username, "created_at": created})
+		if rows.Scan(&id, &num, &name, &amount, &currency, &status, &delivery, &tg, &username, &created, &attempts, &deliveryError) == nil {
+			items = append(items, gin.H{"id": id, "order_number": num, "product_name": name, "amount": amount, "currency": currency, "status": status, "delivery_status": delivery, "delivery_attempts": attempts, "delivery_error": deliveryError, "telegram_user_id": tg, "telegram_username": username, "created_at": created})
 		}
 	}
 	c.JSON(200, items)
+}
+
+func (h *CommerceHandler) ReopenDelivery(c *gin.Context) {
+	botID, chatID, ok := commerceScope(c)
+	if !ok || !AuthorizeWorkspace(c, PermissionEdit) {
+		return
+	}
+	orderID := c.Param("orderId")
+	if err := h.service.ReopenDelivery(c.Request.Context(), middleware.GetTenantID(c), botID, chatID, orderID); err != nil {
+		Error(c, http.StatusConflict, err.Error())
+		return
+	}
+	Audit(c, "commerce.delivery.reopen", "commerce_order", orderID, gin.H{"chat_id": chatID})
+	OKMessage(c, "已重新开放提货码，请提醒买家再次提货")
 }
 
 func (h *CommerceHandler) StripeCallback(c *gin.Context) {
