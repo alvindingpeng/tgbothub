@@ -135,6 +135,9 @@ func (i *Instance) dispatch(update telebot.Update) (err error) {
 			return i.safeHandle("message", "captcha", func() error { return (&skills.Captcha{}).HandleMessage(ctx, msg) })
 		}
 	}
+	if cb := update.Callback; cb != nil && (skills.IsCaptchaCallback(cb.Data) || strings.HasPrefix(cb.Data, "rules_accept:")) {
+		return i.processCallback(cb)
+	}
 	// telebot v3 routes poll updates but skips incoming messages containing a poll.
 	if update.Message != nil && update.Message.Poll != nil {
 		i.processMessage(update.Message)
@@ -389,27 +392,33 @@ func (i *Instance) ProcessSkillEvent(ctx context.Context, event SkillEvent) erro
 	if event.BotID != i.ID || event.EventID == "" || event.ChatID == 0 || event.Actor.ID <= 0 || ruleengine.SkillFor(event.Trigger, ruleengine.SkillEvents) == "" {
 		return fmt.Errorf("invalid skill event")
 	}
-	var valid bool
-	if err := database.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM bots b JOIN chats c ON c.bot_id=b.id WHERE b.id=$1 AND b.tenant_id=$2 AND c.id=$3)`, i.ID, i.TenantID, event.ChatID).Scan(&valid); err != nil {
+	chat, err := i.registeredChat(ctx, event.ChatID)
+	if err != nil {
 		return err
 	}
-	if !valid {
-		return fmt.Errorf("skill event scope is unavailable")
-	}
-	chat, user := &telebot.Chat{ID: event.ChatID}, &event.Actor
+	user := &event.Actor
 	switch event.Trigger {
 	case "skill.captcha.passed":
-		ctx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
-		if err := skills.ContinueOnboardingAfterVerification(ctx, chat, user); err != nil {
+		skillCtx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
+		if err := skills.ContinueOnboardingAfterVerification(skillCtx, chat, user); err != nil {
 			return err
 		}
 	case "skill.rules.accepted":
-		ctx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
-		if err := skills.SendOnboardingWelcome(ctx, chat, user); err != nil {
+		skillCtx := i.buildSkillContext(&telebot.Message{ID: event.MessageID, Chat: chat, Sender: user}, event.ChatID)
+		if err := skills.SendOnboardingWelcome(skillCtx, chat, user); err != nil {
 			return err
 		}
 	}
-	return i.evaluateRulesForEvent(ctx, &telebot.Message{ID: event.MessageID, Chat: &telebot.Chat{ID: event.ChatID}, Sender: &event.Actor}, event.Trigger, event.EventID, event.Values)
+	return i.evaluateRulesForEvent(ctx, &telebot.Message{ID: event.MessageID, Chat: chat, Sender: &event.Actor}, event.Trigger, event.EventID, event.Values)
+}
+
+func (i *Instance) registeredChat(ctx context.Context, chatID int64) (*telebot.Chat, error) {
+	chat := &telebot.Chat{ID: chatID}
+	err := database.Pool.QueryRow(ctx, `SELECT c.title,c.type FROM bots b JOIN chats c ON c.bot_id=b.id WHERE b.id=$1 AND b.tenant_id=$2 AND c.id=$3`, i.ID, i.TenantID, chatID).Scan(&chat.Title, &chat.Type)
+	if err != nil {
+		return nil, fmt.Errorf("skill event scope is unavailable: %w", err)
+	}
+	return chat, nil
 }
 
 func (i *Instance) processUserJoin(msg *telebot.Message) {
@@ -489,13 +498,13 @@ func eventUser(u *telebot.User) map[string]interface{} {
 	}
 }
 
-func (i *Instance) processCallback(cb *telebot.Callback) {
+func (i *Instance) processCallback(cb *telebot.Callback) error {
 	if cb == nil || cb.Message == nil || cb.Message.Chat == nil || cb.Sender == nil {
-		return
+		return nil
 	}
 
 	if i.handleStudioCallback(cb) {
-		return
+		return nil
 	}
 
 	// 处理按钮面板回调
@@ -503,7 +512,7 @@ func (i *Instance) processCallback(cb *telebot.Callback) {
 		cmdName := strings.TrimPrefix(cb.Data, "menu_cmd:")
 		log.Printf("🔧 按钮回调: /%s chat_id=%d", cmdName, cb.Message.Chat.ID)
 		i.handleMenuCallback(cb, cmdName)
-		return
+		return nil
 	}
 
 	owner := ""
@@ -518,18 +527,18 @@ func (i *Instance) processCallback(cb *telebot.Callback) {
 	skill, ok := i.Registry.Get(owner)
 	if !ok {
 		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "按钮已失效"})
-		return
+		return nil
 	}
 	ctx := i.buildSkillContext(cb.Message, cb.Message.Chat.ID)
 	ctx.Config, ok = i.ScheduledSkillConfig(owner, ctx.ChatID)
 	if !ok {
 		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{Text: "该技能已暂停"})
-		return
+		return nil
 	}
 	if owner == "rules" {
 		_ = i.Bot.Respond(cb, &telebot.CallbackResponse{})
 	}
-	i.safeHandle("callback", owner, func() error { return skill.HandleCallback(ctx, cb) })
+	return i.safeHandle("callback", owner, func() error { return skill.HandleCallback(ctx, cb) })
 }
 
 // ============ 辅助方法 ============
@@ -559,6 +568,9 @@ func (i *Instance) buildSkillContext(msg *telebot.Message, chatID int64) skills.
 			if err := i.enqueueSkillEvent(msg, chatID, trigger, actor); err != nil {
 				log.Printf("skill event enqueue failed bot=%s trigger=%s: %v", i.ID, trigger, err)
 			}
+		},
+		EmitRequired: func(trigger string, actor *telebot.User) error {
+			return i.enqueueSkillEvent(msg, chatID, trigger, actor)
 		},
 		Logger: func(action, skillName, detail string) {
 			skills.LogMessage(i.ID, msg.Chat.ID, action, skillName)

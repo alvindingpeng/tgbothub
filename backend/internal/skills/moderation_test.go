@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +28,41 @@ func testRedis(t *testing.T) *redis.Client {
 		t.Fatal(err)
 	}
 	return rdb
+}
+
+func TestCaptchaPassKeepsSessionWhenFollowUpCannotBeQueued(t *testing.T) {
+	rdb := testRedis(t)
+	botID := strconv.FormatInt(time.Now().UnixNano(), 36)
+	chat := &telebot.Chat{ID: -82001, Type: telebot.ChatSuperGroup, Title: "fixture"}
+	user := &telebot.User{ID: 82002}
+	key := captchaKey(botID, chat.ID, user.ID)
+	defer rdb.Del(context.Background(), key)
+	session := captchaSession{Mode: "text", MessageID: 0, WelcomeSkillEnabled: true}
+	d := joinDeadline{Chat: chat.ID, User: user.ID, CaptchaMessage: session.MessageID}
+	if err := (&Captcha{}).saveSession(rdb, botID, d, session, 60); err != nil {
+		t.Fatal(err)
+	}
+	ctx := SkillContext{BotID: botID, ChatID: chat.ID, Redis: rdb, Config: map[string]interface{}{"welcome_after": false}, Logger: func(string, string, string) {}}
+	var attempts int
+	ctx.EmitRequired = func(string, *telebot.User) error {
+		attempts++
+		if attempts == 1 {
+			return errors.New("queue unavailable")
+		}
+		return nil
+	}
+	if err := (&Captcha{}).passCaptcha(ctx, chat, user, key, session); err == nil {
+		t.Fatal("expected follow-up enqueue failure")
+	}
+	if exists, err := rdb.Exists(context.Background(), key).Result(); err != nil || exists != 1 {
+		t.Fatalf("failed enqueue consumed the verification session: exists=%d err=%v", exists, err)
+	}
+	if err := (&Captcha{}).passCaptcha(ctx, chat, user, key, session); err != nil {
+		t.Fatalf("retry after queue recovery: %v", err)
+	}
+	if exists, err := rdb.Exists(context.Background(), key).Result(); err != nil || exists != 0 {
+		t.Fatalf("successful enqueue did not consume the session: exists=%d err=%v", exists, err)
+	}
 }
 
 func TestAITriggerAndHistory(t *testing.T) {

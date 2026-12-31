@@ -94,6 +94,7 @@ type SkillContext struct {
 	Logger             func(action, skill, detail string)
 	LiveConfig         func(string, int64) (map[string]any, bool)
 	Emit               func(string, *telebot.User)
+	EmitRequired       func(string, *telebot.User) error
 	OnboardingVerified bool
 }
 
@@ -101,6 +102,13 @@ func (ctx SkillContext) emit(event string, user *telebot.User) {
 	if ctx.Emit != nil && user != nil {
 		ctx.Emit(event, user)
 	}
+}
+
+func (ctx SkillContext) emitRequired(event string, user *telebot.User) error {
+	if ctx.EmitRequired != nil && user != nil {
+		return ctx.EmitRequired(event, user)
+	}
+	return nil
 }
 
 // ============ Skill 接口（增强版） ============

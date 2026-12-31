@@ -63,7 +63,7 @@ export function mergeBuiltinCommands(
   let changed = false;
   const synced = existing.map((command) => {
     const builtin = builtins.find((item) => commandName(item.command_name) === commandName(command.name));
-    if (builtin && command.skill_id === builtin.skill_id && command.menu_only === undefined && (command.actions ?? []).length === 0) {
+    if (builtin && command.skill_id === builtin.skill_id && command.menu_only !== true && (command.actions ?? []).length === 0) {
       changed = true;
       return { ...command, menu_only: true };
     }

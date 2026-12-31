@@ -132,7 +132,7 @@ func (s *Welcome) HandleMemberJoin(ctx SkillContext, msg *telebot.Message) error
 		markup.InlineKeyboard = rows
 	}
 	opts := &telebot.SendOptions{ReplyMarkup: markup}
-	if !cleanEnabled && getBoolConfig(ctx.Config, "send_as_reply", false) {
+	if !cleanEnabled && msg.ID > 0 && getBoolConfig(ctx.Config, "send_as_reply", false) {
 		opts.ReplyTo, opts.AllowWithoutReply = msg, true
 	}
 

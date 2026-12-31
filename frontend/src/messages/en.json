@@ -2172,7 +2172,7 @@
     "rollbackConfirm": "Roll back to version {v}? The current draft will be replaced.",
     "publishing": "Publishing...",
     "deploymentStatusApplied": "Applied",
-    "deploymentStatusFailed": "Sync failed; previous version restored",
+    "deploymentStatusFailed": "Sync failed; automatic retry is scheduled",
     "deploymentStatusPending": "Waiting for sync",
     "workerApplied": "Worker loaded",
     "telegramSynced": "Telegram synced",

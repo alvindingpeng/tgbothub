@@ -428,10 +428,6 @@ func (s *Captcha) HandleMemberLeave(ctx SkillContext, msg *telebot.Message) erro
 // ============ 验证通过/失败处理 ============
 
 func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebot.User, key string, session captchaSession) error {
-	claimed, err := captchaAttempt(ctx.Redis, key, session.MessageID, true)
-	if err != nil || claimed != 0 {
-		return err
-	}
 	memberRestore := &telebot.ChatMember{
 		User: user,
 		Rights: telebot.Rights{
@@ -446,6 +442,16 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 		if err := ctx.Bot.Restrict(chat, memberRestore); err != nil {
 			return err
 		}
+	}
+	if err := ctx.emitRequired("skill.captcha.passed", user); err != nil {
+		return err
+	}
+	claimed, err := captchaAttempt(ctx.Redis, key, session.MessageID, true)
+	if err != nil {
+		return err
+	}
+	if claimed != 0 {
+		return fmt.Errorf("captcha verification was already completed")
 	}
 
 	// 删除验证消息
@@ -466,7 +472,6 @@ func (s *Captcha) passCaptcha(ctx SkillContext, chat *telebot.Chat, user *telebo
 	}
 
 	ctx.Logger("passed", "captcha", fmt.Sprintf("%s 验证通过", GetUserDisplayName(user)))
-	ctx.emit("skill.captcha.passed", user)
 	return nil
 }
 

@@ -136,13 +136,10 @@ func getChatMemberCount(bot *telebot.Bot, chatID int64) int {
 // bot 实例可传 nil，此时 member_count 保持原值（不强行置 0）。
 func EnsureChatRegistered(botID string, chat *telebot.Chat, bot *telebot.Bot) {
 	title := chat.Title
-	if title == "" {
-		title = "Private Chat"
-	}
 	memberCount := FetchChatMemberCount(bot, chat.ID, string(chat.Type))
 	database.Pool.Exec(context.Background(),
 		`INSERT INTO chats (id, bot_id, title, type, member_count)
-		 VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (bot_id, id) DO UPDATE SET title = $3, type = $4, member_count = CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at = NOW()`,
+		 VALUES ($1, $2, CASE WHEN $3 <> '' THEN $3 ELSE 'Private Chat' END, $4, $5)
+		 ON CONFLICT (bot_id, id) DO UPDATE SET title = CASE WHEN $3 <> '' THEN $3 ELSE chats.title END, type = CASE WHEN $4 <> '' THEN $4 ELSE chats.type END, member_count = CASE WHEN $5 > 0 THEN $5 ELSE chats.member_count END, updated_at = NOW()`,
 		chat.ID, botID, title, string(chat.Type), memberCount)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,8 +66,18 @@ type studioMenu struct {
 	Title    string              `json:"title"`
 	Enabled  bool                `json:"enabled"`
 	Header   studioHeader        `json:"header"`
+	Layout   studioMenuLayout    `json:"layout"`
 	Buttons  []studioButton      `json:"buttons"`
 	OnEnter  []ruleengine.Action `json:"on_enter"`
+}
+type studioMenuLayout struct {
+	Columns    int `json:"columns"`
+	Pagination struct {
+		Enabled  bool `json:"enabled"`
+		PageSize int  `json:"page_size"`
+	} `json:"pagination"`
+	ShowBack  bool `json:"show_back"`
+	ShowClose bool `json:"show_close"`
 }
 type studioHeader struct {
 	Mode      string `json:"mode"`
@@ -75,11 +86,21 @@ type studioHeader struct {
 	MediaURL  string `json:"media_url"`
 }
 type studioButton struct {
-	ID       string         `json:"id"`
-	Text     string         `json:"text"`
-	Enabled  bool           `json:"enabled"`
-	Row      int            `json:"row"`
-	Behavior studioBehavior `json:"behavior"`
+	ID        string                 `json:"id"`
+	Text      string                 `json:"text"`
+	Enabled   bool                   `json:"enabled"`
+	Row       int                    `json:"row"`
+	Col       int                    `json:"col"`
+	Behavior  studioBehavior         `json:"behavior"`
+	Condition *studioButtonCondition `json:"condition"`
+}
+type studioButtonCondition struct {
+	Enabled bool                       `json:"enabled"`
+	If      ruleengine.BranchCondition `json:"if"`
+}
+type studioAfter struct {
+	Type         string `json:"type"`
+	TargetMenuID string `json:"target_menu_id"`
 }
 type studioBehavior struct {
 	Type     string `json:"type"`
@@ -87,14 +108,50 @@ type studioBehavior struct {
 		TargetMenuID string `json:"target_menu_id"`
 	} `json:"navigate"`
 	Command *struct {
-		CommandName string `json:"command_name"`
-		Args        string `json:"args"`
+		CommandName    string `json:"command_name"`
+		Args           string `json:"args"`
+		AnswerCallback struct {
+			Text      string `json:"text"`
+			ShowAlert bool   `json:"show_alert"`
+		} `json:"answer_callback"`
+		After *studioAfter `json:"after"`
 	} `json:"command"`
 	URL *struct {
 		Href string `json:"href"`
 	} `json:"url"`
+	WebApp *struct {
+		Href string `json:"href"`
+	} `json:"web_app"`
+	Share *struct {
+		Query string `json:"query"`
+	} `json:"share"`
+	SwitchInlineCurrent *struct {
+		Query             string `json:"query"`
+		AllowUserChats    bool   `json:"allow_user_chats"`
+		AllowBotChats     bool   `json:"allow_bot_chats"`
+		AllowGroupChats   bool   `json:"allow_group_chats"`
+		AllowChannelChats bool   `json:"allow_channel_chats"`
+	} `json:"switch_inline_current"`
+	SwitchInlineChosen *struct {
+		Query             string `json:"query"`
+		AllowUserChats    bool   `json:"allow_user_chats"`
+		AllowBotChats     bool   `json:"allow_bot_chats"`
+		AllowGroupChats   bool   `json:"allow_group_chats"`
+		AllowChannelChats bool   `json:"allow_channel_chats"`
+	} `json:"switch_inline_chosen"`
+	LoginURL *struct {
+		URL                string `json:"url"`
+		ForwardText        string `json:"forward_text"`
+		BotUsername        string `json:"bot_username"`
+		RequestWriteAccess bool   `json:"request_write_access"`
+	} `json:"login_url"`
 	RunActions *struct {
-		Actions []ruleengine.Action `json:"actions"`
+		Actions        []ruleengine.Action `json:"actions"`
+		AnswerCallback struct {
+			Text      string `json:"text"`
+			ShowAlert bool   `json:"show_alert"`
+		} `json:"answer_callback"`
+		After *studioAfter `json:"after"`
 	} `json:"run_actions"`
 }
 
@@ -191,6 +248,10 @@ func (i *Instance) showStudioMenu(msg *telebot.Message) bool {
 }
 
 func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
+	return i.sendStudioMenuPage(msg, menu, 0)
+}
+
+func (i *Instance) sendStudioMenuPage(msg *telebot.Message, menu studioMenu, page int) bool {
 	chatID := msg.Chat.ID
 	cfg, _ := i.loadStudioConfig(chatID)
 	commands := make(map[string]studioCommand)
@@ -198,10 +259,9 @@ func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
 		commands[strings.TrimPrefix(cmd.Name, "/")] = cmd
 	}
 	live := make(map[string]bool)
-	rowMap := map[int][]telebot.InlineButton{}
-	maxRow := -1
+	buttons := make([]studioButton, 0, len(menu.Buttons))
 	for _, button := range menu.Buttons {
-		if !button.Enabled {
+		if !button.Enabled || !i.studioButtonConditionMatches(button.Condition, msg) {
 			continue
 		}
 		if button.Behavior.Type == "command" && button.Behavior.Command != nil {
@@ -223,16 +283,64 @@ func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
 				}
 			}
 		}
-		item := telebot.InlineButton{Text: button.Text}
-		if button.Behavior.Type == "url" && button.Behavior.URL != nil {
-			item.URL = button.Behavior.URL.Href
-		} else {
-			item.Data = "studio:" + menu.ID + ":" + button.ID
+		buttons = append(buttons, button)
+	}
+	sort.SliceStable(buttons, func(a, b int) bool {
+		if buttons[a].Row != buttons[b].Row {
+			return buttons[a].Row < buttons[b].Row
 		}
-		rowMap[button.Row] = append(rowMap[button.Row], item)
-		if button.Row > maxRow {
-			maxRow = button.Row
+		return buttons[a].Col < buttons[b].Col
+	})
+	pageCount := 1
+	if menu.Layout.Pagination.Enabled {
+		buttons, page, pageCount = studioButtonPage(buttons, page, menu.Layout.Pagination.PageSize)
+	}
+	rowMap := map[int][]telebot.InlineButton{}
+	maxRow := -1
+	columns := menu.Layout.Columns
+	if columns < 1 || columns > 8 {
+		columns = 8
+	}
+	rowCounts := map[int]int{}
+	lastRowByButtonRow := map[int]int{}
+	for _, button := range buttons {
+		item := studioInlineButton(button, menu.ID)
+		row, seen := lastRowByButtonRow[button.Row]
+		if !seen {
+			row = button.Row
 		}
+		if rowCounts[row] >= columns {
+			row++
+		}
+		lastRowByButtonRow[button.Row] = row
+		rowMap[row] = append(rowMap[row], item)
+		rowCounts[row]++
+		if row > maxRow {
+			maxRow = row
+		}
+	}
+	if menu.Layout.Pagination.Enabled && len(buttons) > 0 {
+		pageSize := menu.Layout.Pagination.PageSize
+		if pageSize < 1 {
+			pageSize = 8
+		}
+		if page > 0 {
+			rowMap[maxRow+1] = append(rowMap[maxRow+1], telebot.InlineButton{Text: "‹", Data: "studio:" + menu.ID + ":__page:" + strconv.Itoa(page-1)})
+		}
+		if page+1 < pageCount {
+			rowMap[maxRow+1] = append(rowMap[maxRow+1], telebot.InlineButton{Text: "›", Data: "studio:" + menu.ID + ":__page:" + strconv.Itoa(page+1)})
+		}
+		if pageCount > 1 {
+			maxRow++
+		}
+	}
+	if menu.Layout.ShowBack && menu.ParentID != nil {
+		rowMap[maxRow+1] = append(rowMap[maxRow+1], telebot.InlineButton{Text: "‹ Back", Data: "studio:" + menu.ID + ":__back"})
+		maxRow++
+	}
+	if menu.Layout.ShowClose {
+		rowMap[maxRow+1] = append(rowMap[maxRow+1], telebot.InlineButton{Text: "✕ Close", Data: "studio:" + menu.ID + ":__close"})
+		maxRow++
 	}
 	keyboard := make([][]telebot.InlineButton, 0, maxRow+1)
 	for row := 0; row <= maxRow; row++ {
@@ -241,7 +349,9 @@ func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
 		}
 	}
 	text := strings.TrimSpace(menu.Header.Text)
-	if text == "" {
+	if menu.Header.Mode == "none" {
+		text = " "
+	} else if text == "" {
 		text = menu.Title
 	}
 	options := &telebot.SendOptions{ReplyMarkup: &telebot.ReplyMarkup{InlineKeyboard: keyboard}, ParseMode: menu.Header.ParseMode}
@@ -256,6 +366,113 @@ func (i *Instance) sendStudioMenu(msg *telebot.Message, menu studioMenu) bool {
 		skills.NewRuleEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:menu:"+menu.ID, chatID, menu.OnEnter), msg)
 	}
 	return err == nil
+}
+
+func studioButtonPage(buttons []studioButton, page, pageSize int) ([]studioButton, int, int) {
+	if pageSize < 1 {
+		pageSize = 8
+	}
+	pageCount := (len(buttons) + pageSize - 1) / pageSize
+	if pageCount == 0 {
+		return buttons, 0, 0
+	}
+	page = max(0, min(page, pageCount-1))
+	start := page * pageSize
+	end := min(start+pageSize, len(buttons))
+	return buttons[start:end], page, pageCount
+}
+
+func studioInlineButton(button studioButton, menuID string) telebot.InlineButton {
+	item := telebot.InlineButton{Text: button.Text}
+	switch button.Behavior.Type {
+	case "url":
+		if button.Behavior.URL != nil {
+			item.URL = button.Behavior.URL.Href
+		}
+	case "web_app":
+		if button.Behavior.WebApp != nil {
+			item.WebApp = &telebot.WebApp{URL: button.Behavior.WebApp.Href}
+		}
+	case "share":
+		if button.Behavior.Share != nil {
+			item.InlineQuery = button.Behavior.Share.Query
+		}
+	case "switch_inline_current":
+		if button.Behavior.SwitchInlineCurrent != nil {
+			item.InlineQueryChat = button.Behavior.SwitchInlineCurrent.Query
+		}
+	case "switch_inline_chosen":
+		if b := button.Behavior.SwitchInlineChosen; b != nil {
+			item.InlineQueryChosenChat = &telebot.SwitchInlineQuery{Query: b.Query, AllowUserChats: b.AllowUserChats, AllowBotChats: b.AllowBotChats, AllowGroupChats: b.AllowGroupChats, AllowChannelChats: b.AllowChannelChats}
+		}
+	case "login_url":
+		if b := button.Behavior.LoginURL; b != nil {
+			item.Login = &telebot.Login{URL: b.URL, Text: b.ForwardText, Username: b.BotUsername, WriteAccess: b.RequestWriteAccess}
+		}
+	default:
+		item.Data = "studio:" + menuID + ":" + button.ID
+	}
+	return item
+}
+
+func (i *Instance) studioButtonConditionMatches(condition *studioButtonCondition, msg *telebot.Message) bool {
+	if condition == nil || !condition.Enabled {
+		return true
+	}
+	if msg == nil {
+		return false
+	}
+	if err := ruleengine.ValidateBranchCondition(condition.If); err != nil {
+		return false
+	}
+	value := ""
+	if condition.If.Source == "var" {
+		if database.Pool == nil || i.TenantID == "" {
+			return false
+		}
+		if err := database.Pool.QueryRow(context.Background(), `SELECT value FROM workspace_variables WHERE tenant_id=$1 AND key=$2`, i.TenantID, condition.If.Key).Scan(&value); err != nil {
+			return false
+		}
+	} else {
+		switch condition.If.Key {
+		case "text":
+			value = msg.Text
+		case "caption":
+			value = msg.Caption
+		case "message_type":
+			if msg.Photo != nil {
+				value = "photo"
+			} else if msg.Video != nil {
+				value = "video"
+			} else if msg.Document != nil {
+				value = "document"
+			} else if msg.Sticker != nil {
+				value = "sticker"
+			} else if msg.Animation != nil {
+				value = "animation"
+			} else if msg.Voice != nil {
+				value = "voice"
+			} else if msg.Audio != nil {
+				value = "audio"
+			} else if msg.Text != "" {
+				value = "text"
+			}
+		default:
+			if msg.Sender != nil {
+				switch condition.If.Key {
+				case "username":
+					value = msg.Sender.Username
+				case "user_id":
+					value = strconv.FormatInt(msg.Sender.ID, 10)
+				case "first_name":
+					value = msg.Sender.FirstName
+				case "last_name":
+					value = msg.Sender.LastName
+				}
+			}
+		}
+	}
+	return ruleengine.BranchConditionMatches(condition.If, value)
 }
 
 func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
@@ -289,9 +506,35 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 				response.Text = "没有菜单访问权限"
 				return true
 			}
+			if parts[2] == "__close" {
+				_, _ = i.Bot.EditReplyMarkup(cb.Message, &telebot.ReplyMarkup{})
+				return true
+			}
+			if parts[2] == "__back" && menu.ParentID != nil {
+				for _, target := range cfg.Menus {
+					if target.ID == *menu.ParentID && target.Enabled && studioCommandAllowed(i.Bot, &msg, target.Access) {
+						if i.sendStudioMenu(&msg, target) {
+							_ = i.Bot.Delete(cb.Message)
+						}
+						return true
+					}
+				}
+				return true
+			}
+			if strings.HasPrefix(parts[2], "__page:") {
+				page, err := strconv.Atoi(strings.TrimPrefix(parts[2], "__page:"))
+				if err == nil && i.sendStudioMenuPage(&msg, menu, page) {
+					_ = i.Bot.Delete(cb.Message)
+				}
+				return true
+			}
 			for _, button := range menu.Buttons {
 				if button.ID != parts[2] || !button.Enabled {
 					continue
+				}
+				if !i.studioButtonConditionMatchesCallback(button.Condition, &msg) {
+					response.Text, response.ShowAlert = "按钮条件不满足", true
+					return true
 				}
 				if button.Behavior.Type == "navigate" && button.Behavior.Navigate != nil {
 					for _, target := range cfg.Menus {
@@ -311,12 +554,19 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 					target := button.Behavior.Command
 					if !i.runButtonCommand(cb, target.CommandName, target.Args, true) {
 						_, _ = i.Bot.Send(cb.Message.Chat, "⚠️ 命令不可用，请刷新菜单。")
+						return true
 					}
+					response.Text, response.ShowAlert = target.AnswerCallback.Text, target.AnswerCallback.ShowAlert
+					i.applyStudioAfter(&msg, menu, target.After)
 					return true
 				}
 				if button.Behavior.Type == "run_actions" && button.Behavior.RunActions != nil {
-
-					skills.NewRuleEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, button.Behavior.RunActions.Actions), &msg)
+					actions := button.Behavior.RunActions
+					results := skills.NewRuleEngine(database.Pool, database.Redis, i.Bot).ExecuteActions(context.Background(), i.studioRule("studio:button:"+button.ID, msg.Chat.ID, actions.Actions), &msg)
+					response.Text, response.ShowAlert = actions.AnswerCallback.Text, actions.AnswerCallback.ShowAlert
+					if studioActionsSucceeded(results) {
+						i.applyStudioAfter(&msg, menu, actions.After)
+					}
 					return true
 				}
 			}
@@ -324,6 +574,52 @@ func (i *Instance) handleStudioCallback(cb *telebot.Callback) bool {
 	}
 	response.Text = "菜单已更新，请重新打开"
 	return true
+}
+
+func (i *Instance) studioButtonConditionMatchesCallback(condition *studioButtonCondition, msg *telebot.Message) bool {
+	if condition == nil || !condition.Enabled || condition.If.Source == "var" {
+		return i.studioButtonConditionMatches(condition, msg)
+	}
+	// Telegram callbacks carry the rendered menu message, not the original update;
+	// only re-check user-derived fields here and leave message-derived display conditions intact.
+	switch condition.If.Key {
+	case "username", "user_id", "first_name", "last_name":
+		return i.studioButtonConditionMatches(condition, msg)
+	default:
+		return true
+	}
+}
+
+func studioActionsSucceeded(results []string) bool {
+	for _, result := range results {
+		if strings.HasPrefix(result, "❌") {
+			return false
+		}
+	}
+	return true
+}
+
+func (i *Instance) applyStudioAfter(msg *telebot.Message, current studioMenu, after *studioAfter) {
+	if after == nil {
+		return
+	}
+	switch after.Type {
+	case "close":
+		_, _ = i.Bot.EditReplyMarkup(msg, &telebot.ReplyMarkup{})
+	case "navigate":
+		cfg, ok := i.loadStudioConfig(msg.Chat.ID)
+		if !ok {
+			return
+		}
+		for _, target := range cfg.Menus {
+			if target.ID == after.TargetMenuID && target.Enabled && studioCommandAllowed(i.Bot, msg, target.Access) {
+				if i.sendStudioMenu(msg, target) {
+					_ = i.Bot.Delete(msg)
+				}
+				return
+			}
+		}
+	}
 }
 
 func studioRateLimitAllowed(botID string, msg *telebot.Message, cmd studioCommand) bool {

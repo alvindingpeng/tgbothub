@@ -25,7 +25,9 @@ func Enqueue(ctx context.Context, tx pgx.Tx, tenantID, kind, key string, payload
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload)
-		VALUES($1,$2,$3,$4) ON CONFLICT(idempotency_key) DO NOTHING`, tenantID, kind, key, raw)
+		VALUES($1,$2,$3,$4) ON CONFLICT(idempotency_key) DO UPDATE SET
+		status='pending',attempts=0,available_at=NOW(),locked_at=NULL,locked_by=NULL,last_error='',updated_at=NOW()
+		WHERE outbox_events.status='dead'`, tenantID, kind, key, raw)
 	return err
 }
 

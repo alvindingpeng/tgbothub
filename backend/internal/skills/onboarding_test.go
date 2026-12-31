@@ -27,6 +27,15 @@ func TestOnboardingWelcomeWaitsForVerificationAndRules(t *testing.T) {
 	}
 }
 
+func TestJoinMessagePreservesGroupIdentityAndSyntheticFields(t *testing.T) {
+	chat := &telebot.Chat{ID: -1001, Type: telebot.ChatSuperGroup, Title: "Original group"}
+	user := &telebot.User{ID: 42}
+	msg := joinMessage(chat, user)
+	if msg.ID != 0 || msg.Chat != chat || msg.Chat.Title != "Original group" || msg.Chat.Type != telebot.ChatSuperGroup || msg.UserJoined != user || len(msg.UsersJoined) != 1 || msg.UsersJoined[0].ID != user.ID {
+		t.Fatalf("unexpected synthetic join message: %+v", msg)
+	}
+}
+
 func TestOnboardingWelcomeWaitsForRulesWhenCaptchaIsDisabled(t *testing.T) {
 	msg := &telebot.Message{Chat: &telebot.Chat{ID: -1001}, UserJoined: &telebot.User{ID: 42}}
 	ctx := SkillContext{LiveConfig: func(id string, _ int64) (map[string]any, bool) {

@@ -419,8 +419,12 @@ func (h *InteractionHandler) HandleOutbox(ctx context.Context, event outbox.Even
 	}
 	_, _ = database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='pending',sync_error=$5 WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, payload.TenantID, payload.BotID, payload.ChatID, payload.Version, err.Error())
 	if event.Attempts >= event.MaxAttempts {
-		if restoreErr := h.failInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, payload.Version, payload.PreviousVersion, err); restoreErr != nil {
-			return fmt.Errorf("%v; restore previous version: %w", err, restoreErr)
+		// Keep the published snapshot authoritative. Telegram may have accepted one
+		// command scope before another scope failed, so reverting only the database
+		// would falsely claim the previous menu is live. Reconcile will revive this
+		// dead outbox event and retry both scopes idempotently.
+		if markErr := h.failInteractionDeployment(ctx, payload.TenantID, payload.BotID, payload.ChatID, payload.Version, payload.PreviousVersion, err); markErr != nil {
+			return fmt.Errorf("%v; record failed deployment: %w", err, markErr)
 		}
 	}
 	return err
@@ -538,23 +542,9 @@ func (h *InteractionHandler) completeInteractionDeployment(ctx context.Context, 
 }
 
 func (h *InteractionHandler) failInteractionDeployment(ctx context.Context, tenantID, botID string, chatID int64, failedVersion, previousVersion int, syncErr error) error {
-	tx, err := database.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='superseded',deployment_status='failed',sync_error=$5 WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, tenantID, botID, chatID, failedVersion, syncErr.Error())
-	if err == nil && previousVersion > 0 {
-		_, err = tx.Exec(ctx, `UPDATE interaction_versions SET status='published' WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4`, tenantID, botID, chatID, previousVersion)
-	}
-	if err == nil && previousVersion > 0 {
-		_, err = tx.Exec(ctx, `UPDATE interaction_configs c SET config=v.config,checksum=v.checksum,version=c.version+1,updated_at=NOW()
-			FROM interaction_versions v WHERE c.tenant_id=$1 AND c.bot_id=$2 AND c.chat_id=$3
-			AND v.tenant_id=$1 AND v.bot_id=$2 AND v.chat_id=$3 AND v.version=$4`, tenantID, botID, chatID, previousVersion)
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
+	_ = previousVersion // retained in the signature for existing callers; no unsafe DB-only rollback.
+	_, err := database.Pool.Exec(ctx, `UPDATE interaction_versions SET deployment_status='failed',sync_error=$5
+		WHERE tenant_id=$1 AND bot_id=$2 AND chat_id=$3 AND version=$4 AND status='published'`, tenantID, botID, chatID, failedVersion, syncErr.Error())
 	return err
 }
 

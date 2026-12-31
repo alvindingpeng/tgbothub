@@ -61,8 +61,9 @@ func TestSkillOrchestration(t *testing.T) {
 	exec("INSERT INTO users(id,email,name,password_hash) VALUES($1,'orch@example.invalid','fixture','fixture')", tenant)
 	exec("INSERT INTO tenants(id,name,plan) VALUES($1,'fixture','pro')", tenant)
 	exec("INSERT INTO bots(id,tenant_id,user_id,token_enc) VALUES($1,$2,$2,'fixture')", bot, tenant)
-	exec("INSERT INTO chats(bot_id,id,type) VALUES($1,-123,'supergroup'),($1,-124,'group')", bot)
+	exec("INSERT INTO chats(bot_id,id,title,type) VALUES($1,-123,'Main Group','supergroup'),($1,-124,'Other Group','group'),($1,-125,'Preserved Group','supergroup')", bot)
 	exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,enabled,config) VALUES ($1,-123,'rules',true,'{"rules_text":"group rules","force_accept":true}'),($1,-123,'checkin',true,'{}'),($1,-123,'lottery',true,'{}')`, bot)
+	exec(`INSERT INTO skill_instances(bot_id,chat_id,skill_id,enabled,config) VALUES ($1,-125,'welcome',true,'{"welcome_text":"Welcome to {chat_title}"}')`, bot)
 	exec(`INSERT INTO rules(tenant_id,bot_id,chat_id,name,trigger,conditions,actions) VALUES ($1,$2,-123,'rank','{"type":"skill.rules.accepted"}','[{"field":"user_id","operator":"equals","value":"42"}]','[{"type":"call_skill","config":{"command":"checkin_rank"},"on_error":"stop"}]')`, tenant, bot)
 	exec(`INSERT INTO rules(tenant_id,name,trigger) VALUES($1,'different workspace','{"type":"skill.rules.accepted"}')`, uuid.NewString())
 	rules, err := ruleengine.LoadRules(ctx, db, bot, chat)
@@ -70,7 +71,7 @@ func TestSkillOrchestration(t *testing.T) {
 	if len(rules) != 1 {
 		t.Fatalf("want one tenant-scoped rule, got %d", len(rules))
 	}
-	var sends atomic.Int32
+	var sends, onboardingSends atomic.Int32
 	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "sendMessage") {
@@ -80,6 +81,9 @@ func TestSkillOrchestration(t *testing.T) {
 			}
 			if strings.Contains(body.Text, "还没有人签到") || body.Text == "group rules" || strings.Contains(body.Text, "当前没有进行中的抽奖") || strings.Contains(body.Text, "Weekly poll") || body.Text == "parallel event" || body.Text == "TBH-ORDER-42 · fixture product · 5.00 USD · alice" {
 				sends.Add(1)
+			}
+			if body.Text == "Welcome to Preserved Group" {
+				onboardingSends.Add(1)
 			}
 			fmt.Fprint(w, `{"ok":true,"result":{"message_id":42,"chat":{"id":-123,"type":"supergroup"}}}`)
 		} else {
@@ -91,6 +95,19 @@ func TestSkillOrchestration(t *testing.T) {
 	check(err)
 	inst := &Instance{ID: bot, TenantID: tenant, Bot: tb, Registry: skills.NewRegistry()}
 	check(inst.Registry.Register(&skills.Rules{}))
+	check(inst.Registry.Register(&skills.Welcome{}))
+	identityEvent := SkillEvent{BotID: bot, EventID: "registered-chat-identity", Trigger: "skill.rules.accepted", ChatID: -125, MessageID: 31, Actor: telebot.User{ID: 43}}
+	check(inst.ProcessSkillEvent(ctx, identityEvent))
+	var title, chatType string
+	check(db.QueryRow(ctx, `SELECT title,type FROM chats WHERE bot_id=$1 AND id=-125`, bot).Scan(&title, &chatType))
+	if title != "Preserved Group" || chatType != "supergroup" || onboardingSends.Load() != 1 {
+		t.Fatalf("post-verification onboarding lost group identity: title=%q type=%q sends=%d", title, chatType, onboardingSends.Load())
+	}
+	skills.EnsureChatRegistered(bot, &telebot.Chat{ID: -125}, nil)
+	check(db.QueryRow(ctx, `SELECT title,type FROM chats WHERE bot_id=$1 AND id=-125`, bot).Scan(&title, &chatType))
+	if title != "Preserved Group" || chatType != "supergroup" {
+		t.Fatalf("incomplete synthetic chat overwrote registered identity: title=%q type=%q", title, chatType)
+	}
 	engine := skills.NewRuleEngine(db, rdb, tb)
 	rule := rules[0]
 	event := map[string]any{"user_id": 42, "chat_id": -124}
@@ -129,8 +146,26 @@ func TestSkillOrchestration(t *testing.T) {
 	key := "rules:accept:" + bot + ":-123:42"
 	check(rdb.Set(ctx, key, "once", time.Minute).Err())
 	cb := &telebot.Callback{ID: "ack", Data: "rules_accept:-123:42:once", Message: &telebot.Message{ID: 18, Chat: &telebot.Chat{ID: chat, Type: telebot.ChatSuperGroup}, Sender: &telebot.User{ID: 99}}, Sender: &telebot.User{ID: 42}}
-	inst.processCallback(cb)
-	inst.processCallback(cb)
+	exec(`CREATE FUNCTION fail_skill_event_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.kind='skill_event' THEN RAISE EXCEPTION 'fixture queue unavailable'; END IF; RETURN NEW; END $$`)
+	exec(`CREATE TRIGGER fail_skill_event_insert BEFORE INSERT ON worker_tasks FOR EACH ROW EXECUTE FUNCTION fail_skill_event_insert()`)
+	if err := inst.Dispatch(telebot.Update{ID: 701, Callback: cb}); err == nil {
+		t.Fatal("expected callback to report a failed follow-up enqueue")
+	}
+	if value, err := rdb.Get(ctx, key).Result(); err != nil || value != "once" {
+		t.Fatalf("queue failure consumed the rules confirmation: value=%q err=%v", value, err)
+	}
+	exec(`DROP TRIGGER fail_skill_event_insert ON worker_tasks`)
+	exec(`DROP FUNCTION fail_skill_event_insert()`)
+	if err := inst.Dispatch(telebot.Update{ID: 701, Callback: cb}); err != nil {
+		t.Fatalf("confirmation retry after queue recovery: %v", err)
+	}
+	inst.Dispatch(telebot.Update{ID: 701, Callback: cb})
+	stale := *cb
+	stale.ID, stale.Data = "ack-stale", "rules_accept:-123:42:old-token"
+	stale.Message = &telebot.Message{ID: 19, Chat: cb.Message.Chat, Sender: cb.Message.Sender}
+	if err := inst.Dispatch(telebot.Update{ID: 702, Callback: &stale}); err != nil {
+		t.Fatalf("stale confirmation callback: %v", err)
+	}
 	var pending int
 	check(db.QueryRow(ctx, "SELECT count(*) FROM worker_tasks WHERE kind='skill_event' AND status='pending'").Scan(&pending))
 	if pending != 1 || sends.Load() != 0 {

@@ -2172,7 +2172,7 @@
     "rollbackConfirm": "回滚到版本 {v}？当前草稿将被替换。",
     "publishing": "发布中…",
     "deploymentStatusApplied": "已生效",
-    "deploymentStatusFailed": "同步失败，已恢复旧版本",
+    "deploymentStatusFailed": "同步失败，系统将自动重试",
     "deploymentStatusPending": "等待同步",
     "workerApplied": "Worker 已加载",
     "telegramSynced": "Telegram 已同步",

@@ -72,6 +72,43 @@ func TestEnqueueIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestEnqueueRevivesDeadEventButKeepsSucceededEventIdempotent(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tenant := uuid.NewString()
+	for _, key := range []string{"dead", "succeeded"} {
+		_, err := pool.Exec(ctx, `INSERT INTO outbox_events(tenant_id,kind,idempotency_key,payload,status,attempts,last_error)
+			VALUES($1,'test',$2,'{}',$3,8,'old failure')`, tenant, key, map[string]string{"dead": "dead", "succeeded": "succeeded"}[key])
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = Enqueue(ctx, tx, tenant, "test", key, map[string]int{"value": 2}); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var deadStatus, deadError, succeededStatus string
+	var deadAttempts, succeededAttempts int
+	if err := pool.QueryRow(ctx, `SELECT status,attempts,last_error FROM outbox_events WHERE idempotency_key='dead'`).Scan(&deadStatus, &deadAttempts, &deadError); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT status,attempts FROM outbox_events WHERE idempotency_key='succeeded'`).Scan(&succeededStatus, &succeededAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if deadStatus != "pending" || deadAttempts != 0 || deadError != "" {
+		t.Fatalf("dead event was not cleanly revived: status=%q attempts=%d error=%q", deadStatus, deadAttempts, deadError)
+	}
+	if succeededStatus != "succeeded" || succeededAttempts != 8 {
+		t.Fatalf("successful event was unexpectedly replayed: status=%q attempts=%d", succeededStatus, succeededAttempts)
+	}
+}
+
 func TestConcurrentDeliveryClaimsOnce(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

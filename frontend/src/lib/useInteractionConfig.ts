@@ -95,8 +95,9 @@ export function useInteractionConfig(botId: string, chatId: string) {
       } else {
         // 已有命令：刷新技能元数据（skill_enabled 等），否则技能后来启用/停用了，
         // 左侧列表徽标仍是导入那一刻的陈旧快照，会和详情页的「启用命令」勾选看起来自相矛盾。
-        const merged = mergeBuiltinCommands(syncBuiltinMeta(cfg?.commands ?? [], list), list);
-        setConfig({ ...cfg, commands: merged.commands });
+        const merged = mergeBuiltinCommands(cfg?.commands ?? [], list);
+        const commands = syncBuiltinMeta(merged.commands, list);
+        setConfig({ ...cfg, commands });
         setAutoFilled(merged.added);
       }
     } catch (e: unknown) {
@@ -112,10 +113,10 @@ export function useInteractionConfig(botId: string, chatId: string) {
     if (!config) return 0;
     const current = config.commands ?? [];
     // 补导入的同时刷新已有命令的技能元数据，否则刚启用的技能其旧命令仍挂着「技能未启用」
-    const synced = syncBuiltinMeta(current, builtins);
-    const merged = mergeBuiltinCommands(synced, builtins);
-    if (merged.added === 0 && synced === current) return 0;
-    setConfig({ ...config, commands: merged.commands });
+    const merged = mergeBuiltinCommands(current, builtins);
+    const commands = syncBuiltinMeta(merged.commands, builtins);
+    if (merged.added === 0 && commands === current) return 0;
+    setConfig({ ...config, commands });
     setValidated(false);
     return merged.added;
   }, [config, builtins]);
@@ -134,6 +135,16 @@ export function useInteractionConfig(botId: string, chatId: string) {
     loadVersions();
   }, [load, loadVersions]);
 
+  // Publishing and Telegram application are separate steps. Keep the visible
+  // deployment state current while a published version is pending or being
+  // retried after a partial/temporary Telegram failure.
+  useEffect(() => {
+    const needsRefresh = versions.some(v => v.status === 'published' && v.deployment_status !== 'applied');
+    if (!needsRefresh) return;
+    const timer = window.setInterval(() => { void loadVersions(); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [versions, loadVersions]);
+
   useEffect(() => {
     let revision = 0;
     const refresh = async () => {
@@ -144,7 +155,8 @@ export function useInteractionConfig(botId: string, chatId: string) {
         setBuiltins(list);
         setConfig(prev => {
           if (!prev) return prev;
-          const { commands } = mergeBuiltinCommands(syncBuiltinMeta(prev.commands, list), list);
+          const merged = mergeBuiltinCommands(prev.commands, list);
+          const commands = syncBuiltinMeta(merged.commands, list);
           return commands === prev.commands ? prev : { ...prev, commands };
         });
         setValidated(false);
@@ -263,6 +275,7 @@ export function useInteractionConfig(botId: string, chatId: string) {
     setConfig,
     patch,
     load,
+    refreshVersions: loadVersions,
     save,
     validate,
     publish,

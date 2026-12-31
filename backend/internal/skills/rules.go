@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -105,8 +106,22 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 		return nil
 	}
 
-	// 标记已确认：清除待确认状态（让超时踢人定时器失效）
+	// Queue the continuation before consuming the confirmation so a DB outage
+	// leaves the button usable for a retry.
 	key := rulesPendingKey(ctx.BotID, chatID, expectedUserID)
+	pending, err := ctx.Redis.Get(context.Background(), key).Result()
+	if err != nil {
+		if err == redis.Nil {
+			return nil
+		}
+		return err
+	}
+	if pending != parts[3] {
+		return nil
+	}
+	if err := ctx.emitRequired("skill.rules.accepted", cb.Sender); err != nil {
+		return err
+	}
 	if removed, err := ctx.Redis.Eval(context.Background(), claimRulesPending, []string{key}, parts[3]).Int(); err != nil || removed != 1 {
 		return err
 	}
@@ -117,7 +132,6 @@ func (s *Rules) HandleCallback(ctx SkillContext, cb *telebot.Callback) error {
 	_, _ = ctx.Bot.Send(cb.Message.Chat, fmt.Sprintf("✅ %s 已确认阅读群规", displayName))
 
 	ctx.Logger("accepted", "rules", fmt.Sprintf("用户 %s 确认了群规", displayName))
-	ctx.emit("skill.rules.accepted", cb.Sender)
 	return nil
 }
 
