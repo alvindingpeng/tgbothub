@@ -246,7 +246,7 @@ test('studio shows failed worker and Telegram deployment details', async ({ page
     if (url.includes('/interaction/versions')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{
         version: 7,
-        status: 'superseded',
+        status: 'published',
         note: 'failed release',
         created_by: 'e2e-user',
         created_at: '2026-08-11T00:00:00Z',
@@ -261,7 +261,7 @@ test('studio shows failed worker and Telegram deployment details', async ({ page
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload(url)) });
   });
   await page.goto('/CN/studio/e2e-bot/1');
-  await expect(page.getByText('同步失败，已恢复旧版本')).toBeVisible();
+  await expect(page.getByText('同步失败，系统将自动重试')).toBeVisible();
   await expect(page.getByText('Telegram setMyCommands rejected the request')).toBeVisible();
 });
 
